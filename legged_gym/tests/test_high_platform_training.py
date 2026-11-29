@@ -156,26 +156,23 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_two_values(
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
     assert restored.rewards.scales.stand_still == -3.1
     expected_scales = platform_reward_scales()
-    if target_key in (PLATFORM_V1_EXPERIMENT, PLATFORM_V3_EXPERIMENT, PLATFORM_V4_EXPERIMENT,
-                      PLATFORM_V5_EXPERIMENT, PLATFORM_V6_EXPERIMENT, *SKILL_EXPERIMENT_KEYS):
+    if target_key != PLATFORM_EXPERIMENT:
         expected_scales = platform_v1_reward_scales()
         if target_key in (PLATFORM_V3_EXPERIMENT, PLATFORM_V4_EXPERIMENT):
             expected_scales["run_still"] = -.10
-        assert restored.rewards.platform_base_height_target == (.54 if target_key == PLATFORM_V4_EXPERIMENT else .52)
+        expected_platform_height = {
+            PLATFORM_V2_EXPERIMENT: .55, PLATFORM_V4_EXPERIMENT: .54, PLATFORM_V6_EXPERIMENT: .55,
+        }.get(target_key, .52)
+        assert restored.rewards.platform_base_height_target == expected_platform_height
         assert getattr(restored.rewards, "platform_reward_profile", None) is None
-    elif target_key == PLATFORM_V2_EXPERIMENT:
-        expected_scales = dict(platform_v1_reward_scales(), run_still=-.10, hip_default=-6.,
-                               stand_still=-2.25, orientation=-1.5, ang_vel_xz=-.15)
-        assert restored.rewards.platform_reward_profile == "shared_platform"
-        assert restored.rewards.platform_base_height_target == .55
     assert restored.rewards.platform_scales == expected_scales
-    expected_height = {PLATFORM_V2_EXPERIMENT: .55, PLATFORM_V4_EXPERIMENT: .54}.get(
+    expected_height = {PLATFORM_V2_EXPERIMENT: .55, PLATFORM_V4_EXPERIMENT: .54, PLATFORM_V6_EXPERIMENT: .55}.get(
         target_key, source_cfg.rewards.base_height_target,
     )
     assert restored.rewards.base_height_target == expected_height
     assert not getattr(restored.rewards, "platform_climb", False)
     assert restored.terrain.curriculum_rule == ("wf" if target_key == PLATFORM_EXPERIMENT else "dreamwaq")
-    expected_cap = 9 if target_key in (PLATFORM_V5_EXPERIMENT, PLATFORM_V6_EXPERIMENT, *SKILL_EXPERIMENT_KEYS) else None
+    expected_cap = 9 if target_key in (PLATFORM_V5_EXPERIMENT, *SKILL_EXPERIMENT_KEYS) else None
     assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
     assert (restored.terrain.num_rows, restored.terrain.difficulty_reference_rows) == (20, 10)
     for kind in ("platform_pit", "platform_block"):
@@ -256,9 +253,8 @@ def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v2_warm_st
     assert cfg.rewards.platform_scales["ang_vel_xy"] == -.05
     assert "ang_vel_xz" not in cfg.rewards.platform_scales
     group.configure_environment(cfg)
-    assert cfg.rewards.platform_reward_profile == "shared_platform"
-    assert cfg.rewards.platform_scales["ang_vel_xz"] == -.15
-    assert "ang_vel_xy" not in cfg.rewards.platform_scales
+    assert getattr(cfg.rewards, "platform_reward_profile", None) is None
+    assert cfg.rewards.platform_scales == platform_v1_reward_scales()
     assert cfg.rewards.scales.ang_vel_xy == -.2
 
 
@@ -273,6 +269,7 @@ def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v2_warm_st
     (PLATFORM_V4_EXPERIMENT, PLATFORM_V2_EXPERIMENT),
     (PLATFORM_V1_EXPERIMENT, PLATFORM_V5_EXPERIMENT),
     (PLATFORM_V5_EXPERIMENT, PLATFORM_V1_EXPERIMENT),
+    (PLATFORM_V1_EXPERIMENT, PLATFORM_V6_EXPERIMENT),
     (PLATFORM_V5_EXPERIMENT, PLATFORM_V6_EXPERIMENT),
     (PLATFORM_V1_EXPERIMENT, SKILL_V2_EXPERIMENT),
 ])
@@ -305,7 +302,7 @@ def test_platform_group_transfer_requires_warm_start_and_preserves_compatible_we
     if target_key == SKILL_V2_EXPERIMENT:
         args.map_encoder_checkpoint = stage_one_artifact(tmp_path)
     env, restored = cpu_task_registry.make_env(task, args=args)
-    expected_cap = 9 if target_key in (PLATFORM_V5_EXPERIMENT, PLATFORM_V6_EXPERIMENT, *SKILL_EXPERIMENT_KEYS) else None
+    expected_cap = 9 if target_key in (PLATFORM_V5_EXPERIMENT, *SKILL_EXPERIMENT_KEYS) else None
     assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
     assert restored.rewards.platform_scales == target_env_cfg.rewards.platform_scales
     assert restored.rewards.base_height_target == target_env_cfg.rewards.base_height_target
@@ -396,10 +393,16 @@ def test_v3_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_co
 
 
 @pytest.mark.parametrize("command_x,posture_weight", [(.8, -.10), (0., -2.25)])
-def test_v2_scores_identical_states_equally_on_stairs_pit_and_block(
+def test_legacy_v2_shared_reward_snapshot_scores_identical_states_equally_on_stairs_pit_and_block(
         actual_config_module, cpu_task_registry, robot, command_x, posture_weight):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment(PLATFORM_V2_EXPERIMENT).configure_environment(cfg)
+    legacy_scales = dict(platform_v1_reward_scales(), run_still=-.10, hip_default=-6.,
+                         stand_still=-2.25, orientation=-1.5, ang_vel_xz=-.15)
+    cpu_task_registry.restore_environment_config(cfg, {"rewards": {
+        "platform_reward_profile": "shared_platform", "platform_scales": legacy_scales,
+        "base_height_target": .55, "platform_base_height_target": .55,
+    }})
     robot.cfg = cfg
     robot.platform_scales = {key: value * robot.dt for key, value in cfg.rewards.platform_scales.items()}
     robot.reward_scales = config_dict(cpu_task_registry, cfg.rewards.scales)

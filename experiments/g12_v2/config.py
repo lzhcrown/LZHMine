@@ -1,6 +1,6 @@
-"""Train all terrains with 0.55 m clearance and stronger posture penalties."""
+"""Train G12 v1 with a target base clearance of 0.55 m on all terrains."""
 
-from experiments.g12_v4.config import POLICY, configure_environment as configure_v4
+from experiments.g12_v1.config import POLICY, configure_environment as configure_v1
 from experiments.registry import PLATFORM_V2_EXPERIMENT
 
 
@@ -12,23 +12,12 @@ RUNNER = {
     "run_name": KEY,
     "wandb_group": KEY,
     "wandb_tags": ["nezha", "cts", KEY],
-    "wandb_notes": (
-        "Shared v4 platform rewards with 0.55 m clearance and hip, standing posture, "
-        "and tilt penalties at 75% of the G7 ordinary-terrain weights. "
-        "The roll and yaw rate penalty weight is -0.15."
-    ),
+    "wandb_notes": "G12 v1 with a 0.55 m target base clearance on both ordinary and high-platform terrain.",
 }
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
 
 
 def configure_environment(cfg):
-    configure_v4(cfg)
-    cfg.rewards.platform_reward_profile = "shared_platform"
-    cfg.rewards.platform_scales.update(
-        hip_default=-6.0,
-        stand_still=-2.25,
-        orientation=-1.5,
-        ang_vel_xz=-0.15,
-    )
+    configure_v1(cfg)
     cfg.rewards.base_height_target = 0.55
     cfg.rewards.platform_base_height_target = cfg.rewards.base_height_target

@@ -182,15 +182,11 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert "base_height" not in platform_env.rewards.platform_scales
     assert v1_env.rewards.platform_scales["base_height"] == -10.
     assert "highplatform_yaw" not in v1_env.rewards.platform_scales
-    expected_v2 = config_dict(cpu_task_registry, v4_env)
-    expected_v2["rewards"].update(
-        platform_reward_profile="shared_platform", base_height_target=.55, platform_base_height_target=.55,
-    )
-    expected_v2["rewards"]["platform_scales"].update(
-        hip_default=-6., stand_still=-2.25, orientation=-1.5, ang_vel_xz=-.15,
-    )
+    expected_v2 = config_dict(cpu_task_registry, v1_env)
+    expected_v2["rewards"].update(base_height_target=.55, platform_base_height_target=.55)
     assert config_dict(cpu_task_registry, v2_env) == expected_v2
-    assert config_dict(cpu_task_registry, v2_train.policy) == config_dict(cpu_task_registry, v4_train.policy)
+    assert config_dict(cpu_task_registry, v2_train.policy) == config_dict(cpu_task_registry, v1_train.policy)
+    assert config_dict(cpu_task_registry, v2_train.algorithm) == config_dict(cpu_task_registry, v1_train.algorithm)
     assert v2_train.policy.critic_task_count == v1_train.policy.critic_task_count == platform_train.policy.critic_task_count
     expected_v3 = config_dict(cpu_task_registry, v1_env)
     assert expected_v3["rewards"]["platform_scales"]["run_still"] == -.05
@@ -208,14 +204,18 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v5["terrain"]["ordinary_max_level"] = 9
     assert config_dict(cpu_task_registry, v5_env) == expected_v5
     assert config_dict(cpu_task_registry, v5_train.policy) == config_dict(cpu_task_registry, v1_train.policy)
-    expected_map = config_dict(cpu_task_registry, v5_env)
-    expected_map["env"].update(observation_config=add_skill_id(default_observation_config(), privileged_only=True),
-                               num_one_step_privileged_obs=296, num_privileged_obs=296)
-    assert config_dict(cpu_task_registry, v6_env) == expected_map
+    teacher_observations = dict(observation_config=add_skill_id(default_observation_config(), privileged_only=True),
+                                num_one_step_privileged_obs=296, num_privileged_obs=296)
+    expected_v6 = config_dict(cpu_task_registry, v1_env)
+    expected_v6["env"].update(teacher_observations)
+    expected_v6["rewards"].update(base_height_target=.55, platform_base_height_target=.55)
+    assert config_dict(cpu_task_registry, v6_env) == expected_v6
     assert config_dict(cpu_task_registry, v6_train.policy) == dict(
-        config_dict(cpu_task_registry, v5_train.policy), observation_dims=[3, 3, 3, 16, 16, 16],
+        config_dict(cpu_task_registry, v1_train.policy), observation_dims=[3, 3, 3, 16, 16, 16],
         num_critic_obs=296, critic_type="task_mlp", critic_expert_num=0)
-    assert config_dict(cpu_task_registry, v6_train.algorithm) == config_dict(cpu_task_registry, v5_train.algorithm)
+    assert config_dict(cpu_task_registry, v6_train.algorithm) == config_dict(cpu_task_registry, v1_train.algorithm)
+    expected_map = config_dict(cpu_task_registry, v5_env)
+    expected_map["env"].update(teacher_observations)
     assert config_dict(cpu_task_registry, map_env) == expected_map
     assert config_dict(cpu_task_registry, map_train.policy) == dict(
         config_dict(cpu_task_registry, v5_train.policy),

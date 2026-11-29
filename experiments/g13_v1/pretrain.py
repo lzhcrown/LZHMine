@@ -1,6 +1,7 @@
 """Stage 1: learn a compact terrain descriptor by reconstructing masked WF height scans."""
 
 import argparse
+from datetime import datetime
 import math
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT / "rsl_rl"))
 
 import torch
 from torch import nn
+from torch.utils.tensorboard import SummaryWriter
 
 from experiments.g13_v1.terrain_scans import HEIGHT_SCALE, TERRAIN_NAMES, make_scan_dataset
 from rsl_rl.modules.frozen_terrain_encoder import (
@@ -87,7 +89,7 @@ def save_checkpoint(path, encoder, args, epoch, metrics):
         "sampling": "balanced active families, stratified levels, 65% edge-biased centers",
         "root_clearance_m": [0.35, 0.70],
         "train_tile_seed": args.seed, "validation_tile_seed": args.seed + 1,
-        "training": {k: v for k, v in vars(args).items() if k != "output"},
+        "training": {k: v for k, v in vars(args).items() if k not in ("output", "log_dir")},
         "best_epoch": epoch, "selection_metric": "masked_mae_cm", "validation": metrics,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,27 +116,41 @@ def pretrain(args):
                             nn.Linear(128, 256), nn.ELU(), nn.Linear(256, HEIGHT_CELLS)).to(device)
     optimizer = torch.optim.Adam(list(encoder.parameters()) + list(decoder.parameters()), lr=args.lr)
     best, best_epoch = None, 0
-    for epoch in range(1, args.epochs + 1):
-        encoder.train()
-        decoder.train()
-        for indices in torch.randperm(len(train), generator=rng).split(args.batch_size):
-            target = train[indices]
-            values, mask = corrupt(target, rng, True)
-            mask = mask.to(device)
-            reconstructed = decoder(encoder(values.to(device), mask))
-            loss = reconstruction_loss(reconstructed, target.to(device), mask)
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-        metrics = evaluate(encoder, decoder, validation, args.batch_size, device)
-        score = metrics["masked_mae_cm"]
-        if not math.isfinite(score):
-            raise RuntimeError("Nonfinite validation error at epoch {}".format(epoch))
-        if best is None or score < best["masked_mae_cm"]:
-            best, best_epoch = metrics, epoch
-            save_checkpoint(args.output, encoder, args, epoch, metrics)
-        print("epoch {:3d}/{:d}  val masked MAE {:.3f} cm  clean MAE {:.3f} cm".format(
-            epoch, args.epochs, score, metrics["clean_mae_cm"]), flush=True)
+    log_dir = getattr(args, "log_dir", None)
+    if log_dir is None:
+        run_name = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + f"_seed{args.seed}"
+        log_dir = args.output.parent / "pretrain_tb" / run_name
+    with SummaryWriter(log_dir=str(log_dir)) as writer:
+        print("TensorBoard log: {}".format(log_dir), flush=True)
+        for epoch in range(1, args.epochs + 1):
+            encoder.train()
+            decoder.train()
+            loss_sum = torch.zeros((), device=device)
+            for indices in torch.randperm(len(train), generator=rng).split(args.batch_size):
+                target = train[indices]
+                values, mask = corrupt(target, rng, True)
+                mask = mask.to(device)
+                reconstructed = decoder(encoder(values.to(device), mask))
+                loss = reconstruction_loss(reconstructed, target.to(device), mask)
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+                loss_sum += loss.detach() * len(indices)
+            metrics = evaluate(encoder, decoder, validation, args.batch_size, device)
+            score = metrics["masked_mae_cm"]
+            if not math.isfinite(score):
+                raise RuntimeError("Nonfinite validation error at epoch {}".format(epoch))
+            if best is None or score < best["masked_mae_cm"]:
+                best, best_epoch = metrics, epoch
+                save_checkpoint(args.output, encoder, args, epoch, metrics)
+            writer.add_scalar("Train/reconstruction_loss", (loss_sum / len(train)).item(), epoch)
+            for metric in ("masked_mae_cm", "clean_mae_cm", "mean_fill_mae_cm"):
+                writer.add_scalar(f"Validation/{metric}", metrics[metric], epoch)
+                for terrain, values in metrics["by_terrain"].items():
+                    writer.add_scalar(f"Terrain/{terrain}/{metric}", values[metric], epoch)
+            writer.flush()
+            print("epoch {:3d}/{:d}  val masked MAE {:.3f} cm  clean MAE {:.3f} cm".format(
+                epoch, args.epochs, score, metrics["clean_mae_cm"]), flush=True)
     print("Best epoch {} saved to {}".format(best_epoch, args.output))
     print("{:16s} {:>12s} {:>14s} {:>12s}".format("terrain", "masked_cm", "mean_fill_cm", "clean_cm"))
     for name, result in list(best["by_terrain"].items()) + [("all", best)]:
@@ -146,6 +162,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument("--output", type=Path, default=ROOT / "logs/g13_v1/terrain_encoder.pt",
                         help="Best encoder weights and validation metadata")
+    parser.add_argument("--log-dir", type=Path,
+                        help="TensorBoard run directory (default: a new run under OUTPUT_DIR/pretrain_tb)")
     parser.add_argument("--samples", type=int, default=8192, help="Training scans")
     parser.add_argument("--val-samples", type=int, default=1536, help="Scans from separate WF tiles and poses")
     parser.add_argument("--epochs", type=int, default=64, help="Training passes")

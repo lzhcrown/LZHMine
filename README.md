@@ -68,21 +68,18 @@ G12 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.
 
 G12 的日志与检查点写入 `logs/nezha_moe_cts/g12_high_platform/`。从旧 G7 检查点用 `--init_from` 会启用新版 20 级地图。用 `--resume` 续训会恢复检查点保存的地图，包括旧版 10 级课程。TensorBoard 的 `Train/ordinary_reward` 和 `Train/high_platform_reward` 分别记录各自最近 100 个完整回合的平均累计奖励。机器人接近所属训练地形边界时按截断处理，以免驶入相邻地形后继续沿用前一地形的奖励。
 
-### G12 高台实验 v1 与 v2
+### G12 v1 与 v2 机身目标净高对照
 
-`g12_v1` 对应提交 `95a92ef`，普通地形使用 G7 奖励，凸台和凹台使用独立的高台奖励。新版 `g12_v2` 基于 `g12_v4`，将 v4 的 16 项高台奖励用于平地、楼梯、坡地、凸台和凹台，全地形目标机身净高为 0.55 m。地形仍决定指令采样范围和 Critic 价值输出。详见 [v2 配置](experiments/g12_v2/config.py) 和 [v4 配置](experiments/g12_v4/config.py)。
+`g12_v2` 以 `g12_v1`（对应提交 `95a92ef`）为基线，唯一的实验变量是机身目标净高。两版在常规地形使用 G7 奖励，在凸台和凹台使用 v1 高台奖励，并沿用相同的奖励权重、速度指令、观测和网络配置。[v1 配置](experiments/g12_v1/config.py) · [v2 配置](experiments/g12_v2/config.py)
 
-| 设置 | `g12_v4`（对照） | 新版 `g12_v2` |
+| 训练地形 | `g12_v1` 目标净高 | `g12_v2` 目标净高 |
 |---|---|---|
-| 指令采样 | 高台前进 0.5–1.0 m/s，横向和偏航角速度指令为 0，约每 5 秒重采样；常规地形使用各自的 WF 指令 | 同 v4 |
-| 目标机身净高 | 全地形 0.54 m | 全地形 0.55 m，净高误差平方权重固定为 −10 |
-| 髋外展偏差 / 静止站姿 / 机身倾斜 | 常规地形 −8 / −3 / −2，高台 −0.5 / −0.5 / −0.5 | 全地形 −6 / −2.25 / −1.5，分别取 v4 常规地形权重的 75% |
-| 常规地形奖励 | G7 常规奖励，含轮地接触项与净高、垂向速度权重调度 | 与高台共用固定权重，包括运动站姿的绝对偏差和 −0.10、垂向速度平方 −2、滚转和偏航角速度平方和 −0.15 |
-| 回报计算 | 高台各项直接求和，小计最低为 0，最后加入失败终止项；常规地形各项分别限幅 | 所有地形采用 v4 的高台求和方式，失败终止项权重 −0.8；躯干碰撞在所有地形均计入碰撞项 |
+| 平地、楼梯、坡地等常规地形 | 0.50 m | **0.55 m** |
+| 凸台和凹台 | 0.52 m | **0.55 m** |
 
 两个版本均使用 20 级地图和 Dreamwaq M20 的升降级规则。重置前，取机身末位置与出生参考点的水平距离 `D`。9 m 地块上，`D > 4.5 m` 升一级。其余回合若 `D < 0.5 × 回合时长上限 × 末步平面指令速率` 则降一级，否则保持原级。凸台的出生参考点在台前低处。课程等级衡量水平移动能力，固定高度评估可单独统计登顶后在另一侧平稳落地的成功率。原 `g12_high_platform` 使用同一套地形高度和深度公式，按回合内的最远水平位移超过 4.0 m 晋级。
 
-比较 v1 和 v2 时，两条命令可使用同一个 G7 检查点、种子和训练轮数。`--resume` 会恢复检查点保存的奖励配置。从已有权重开始训练并应用新版 v2 的奖励配置时使用 `--init_from`。
+比较 v1 和 v2 时，两条命令可使用同一个 G7 检查点、种子和训练轮数。
 
 ```bash
 .venv/bin/python experiments/g12_v1/train.py \
@@ -91,7 +88,7 @@ G12 的日志与检查点写入 `logs/nezha_moe_cts/g12_high_platform/`。从旧
   --init_from /path/to/g7/model_20000.pt --num_envs 4096 --max_iterations 3000 --seed 10
 ```
 
-从头训练可将 `--init_from` 及其路径换成 `--from_scratch`。从已有 v1 策略开始 v2 实验时，用 v2 的 `train.py --init_from /path/to/v1/model_XXXX.pt`，它会载入已有权重、重新初始化优化器并应用 v2 配置。`--resume` 按检查点中保存的实验标识和环境配置续训。若此前已用过渡配置以 `g12_v1` 名义训练，其检查点仍带 `g12_v1` 标识，可通过 v1 入口恢复当次训练，也可通过 v2 的 `--init_from` 开始新版实验。
+从头训练可将 `--init_from` 及其路径换成 `--from_scratch`。从已有 v1 策略开始 v2 实验时，用 v2 的 `train.py --init_from /path/to/g12_v1/model_XXXX.pt`，它会载入权重、重新初始化优化器并应用 0.55 m 配置。`--resume` 会恢复检查点保存的环境配置，包括旧版 v2 当次使用的奖励。
 
 每版的训练、Isaac Gym 回放、导出和 MuJoCo 仿真入口分别为对应实验目录中的 `train.py`、`play.py`、`export.py` 和 `simulate.py`。日志和检查点写入 `logs/nezha_moe_cts/<版本>/`，默认导出位置为 `deploy/deploy_mujoco/nezha/policy/<版本>/policy.pt`，其中 `<版本>` 为 `g12_v1` 或 `g12_v2`。以下示例读取上传到 `logs/<版本>/model_20000.pt` 的检查点，分别回放两个版本的 50 cm 凸台并保存轨迹。记录时，`terminal=1` 的行用 `termination_reason` 标明平稳落地（`stable_landing`）、跌倒（`fall`）或超时（`time_limit`）。只观看时可省略 `--platform_trace` 及其路径。
 
@@ -142,11 +139,11 @@ done
 
 ### G12 v6 教师任务编号与独立 Critic
 
-`g12_v6` 继承 v5 的两套奖励、速度指令和课程。平地、楼梯及其他常规地形使用任务编号 0，最高 9 级。凸台和凹台使用任务编号 1，最高 19 级。v5 已按地形选择奖励，并从同一个 MoE Critic 的两个输出中选出对应价值。v6 把同一地形编号加入教师输入，并给每类地形分配独立的价值网络。[v6 配置](experiments/g12_v6/config.py)
+`g12_v6` 以 `g12_v1` 为基线，沿用两套奖励的权重、速度指令和地形课程。平地、楼梯及其他常规地形使用任务编号 0，凸台和凹台使用任务编号 1，两类课程均为 **0–19 级**。机身目标净高统一为 **0.55 m**（v1 常规地形为 0.50 m，高台为 0.52 m）。教师接收任务编号，每类地形使用独立的价值网络。[v6 配置](experiments/g12_v6/config.py)
 
 | 模块 | v6 的输入和作用 |
 | --- | --- |
-| 教师 | 在 v5 的 295 维特权观测末尾追加一位任务编号，得到 296 维。原有的 187 个局部高程采样值直接随其余观测送入教师 MLP。 |
+| 教师 | 在 v1 的 295 维特权观测末尾追加一位任务编号，得到 296 维。原有的 187 个局部高程采样值直接随其余观测送入教师 MLP。 |
 | 学生与共享 Actor | 学生用 4 帧、每帧 57 维的本体观测与速度指令估计教师隐变量。共享 Actor 据隐变量和当前帧生成 16 维动作。学生与 Actor 各有 8 个专家。导出的学生策略只需 228 维历史。 |
 | Critic | 两个参数独立的 MLP 分别估计常规和高台回报。每条样本的 296 维特权观测与对应隐变量进入所属任务的 Critic。 |
 
@@ -157,7 +154,7 @@ done
   --num_envs 4096 --max_iterations 20000 --seed 10 --run_name g12_v6_proprio_s10
 ```
 
-TensorBoard 的 `Loss/value_ordinary` 和 `Loss/value_high_platform` 分别记录两个 Critic 的预测损失。与 v5 比较时，两组使用同一种子、训练预算和速度指令，对照学生在连续楼梯上的动作、100 cm 凸台通过率和台面上的腿部姿态。v6 同时引入教师任务编号和独立 Critic，比较结果反映二者的合并效果。
+TensorBoard 的 `Loss/value_ordinary` 和 `Loss/value_high_platform` 分别记录两个 Critic 的预测损失。与 G12 v1 比较时，两组使用同一种子、训练预算和速度指令，对照学生在连续楼梯上的动作、100 cm 凸台通过率和台面上的腿部姿态。这个对照同时包含教师任务编号、独立 Critic 和目标净高三项变化。
 
 ### G13 v1 主实验 · 先训练高程图编码器，再冻结编码器学习运动
 
@@ -181,6 +178,14 @@ G13 沿用 G12 v5 的两套奖励、速度指令和地形课程。平地、楼�
 .venv/bin/python experiments/g13_v1/pretrain.py \
   --epochs 64 --seed 10 --output logs/g13_v1/terrain_encoder.pt
 ```
+
+每次预训练会在输出权重旁边的 `pretrain_tb/` 新建一个运行目录，按 epoch 写入 TensorBoard。可以在训练期间用第二个终端查看曲线。
+
+```bash
+.venv/bin/tensorboard --logdir logs/g13_v1/pretrain_tb --host 127.0.0.1 --port 6006
+```
+
+在 Scalars 中，`Validation/masked_mae_cm` 表示独立验证集上被遮挡采样点的平均绝对高度误差，单位为 cm，权重按这条曲线的最低点保存。`Validation/mean_fill_mae_cm` 是把每张图可见点的平均高度填入遮挡区所得的基线。`Validation/clean_mae_cm` 衡量完整高程图的重建误差。用 `Terrain/stairs_up/`、`Terrain/stairs_down/`、`Terrain/platform_block/` 和 `Terrain/platform_pit/` 可以比较四种地形各自的三项指标。`Train/reconstruction_loss` 记录每轮的加权训练损失。需要指定事件目录时可传 `--log-dir`。
 
 **第二阶段学习动作。** v1 教师将 16 维地形特征与其余 109 维特权输入拼接，Critic 读取完整特权观测。动作网络从头训练，学生同步学习匹配教师隐变量。第一阶段的解码器只用于训练时的地图重建。[v1 配置](experiments/g13_v1/config.py)
 
