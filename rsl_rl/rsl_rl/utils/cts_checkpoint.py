@@ -40,6 +40,11 @@ def normalize_policy_config(policy_config):
         ("critic_type", "critic_expert_num", "mlp"),
     ):
         module_type = policy.setdefault(type_key, legacy_type)
+        if type_key == "actor_type" and module_type == "task_moe":
+            count = policy.setdefault(count_key, 2)
+            if type(count) is not int or count != 2 or policy.get("critic_type") != "task_mlp":
+                raise ValueError("task_moe requires two task action heads paired with the task_mlp critic")
+            continue
         if type_key == "critic_type" and module_type == "task_mlp":
             if task_count != 2:
                 raise ValueError("task_mlp requires critic_task_count=2 (ordinary and high platform)")
@@ -182,6 +187,11 @@ def validate_cts_checkpoint(checkpoint):
     expected_heads = {"0", "1"} if policy["critic_type"] == "task_mlp" else set()
     if task_heads != expected_heads:
         raise ValueError("Checkpoint critic_type or task value heads disagree with saved weights")
+    action_heads = {key.split(".", 3)[2] for key in state if key.startswith("actor.heads.")}
+    task_actor = policy["actor_type"] == "task_moe"
+    if (action_heads != ({"0", "1"} if task_actor else set())
+            or any(key.startswith("actor.gate.") for key in state) != task_actor):
+        raise ValueError("Checkpoint actor_type or task action heads disagree with saved weights")
     has_map_attention = any(key.startswith("teacher_encoder.map_attention.") for key in state)
     if has_map_attention != policy["teacher_map_attention"]:
         raise ValueError("Checkpoint teacher_map_attention disagrees with saved weights")
@@ -213,7 +223,7 @@ def validate_cts_checkpoint(checkpoint):
             raise ValueError("Checkpoint residual action scales disagree with metadata")
     spec = checkpoint["observation_config"]
     validate_observation_config(spec)
-    if checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") == "g12_v6":
+    if task_actor or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") == "g12_v6":
         validate_teacher_task_scan(spec)
     for key in DIMENSION_KEYS:
         if key not in policy:

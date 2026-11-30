@@ -1,1 +1,1 @@
-"""G12 v2 with shared platform rewards and stronger posture penalties."""
+"""G12 with the M20 highplatform reward on platform terrain."""

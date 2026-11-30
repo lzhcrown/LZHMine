@@ -20,7 +20,7 @@ class MoECTS:
         student_encoder_learning_rate=0.001, max_grad_norm=1.0,
         use_clipped_value_loss=True, schedule="adaptive", desired_kl=0.01,
         teacher_env_ratio=0.75, normalize_advantage_per_mini_batch=False,
-        device="cpu", temporal_loss_coef=0.0,
+        device="cpu", temporal_loss_coef=0.0, task_gate_supervision_coef=0.0,
     ):
         if num_envs < 2 or not 0 < teacher_env_ratio < 1:
             raise ValueError("CTS requires at least two environments and a teacher ratio in (0, 1)")
@@ -30,6 +30,10 @@ class MoECTS:
             raise ValueError("CTS requires a feed-forward policy")
         if not math.isfinite(temporal_loss_coef) or temporal_loss_coef < 0:
             raise ValueError("temporal_loss_coef must be finite and nonnegative")
+        if not math.isfinite(task_gate_supervision_coef) or task_gate_supervision_coef < 0:
+            raise ValueError("task_gate_supervision_coef must be finite and nonnegative")
+        if task_gate_supervision_coef and actor_critic.actor_type != "task_moe":
+            raise ValueError("task_gate_supervision_coef requires a task_moe Actor")
         self.actor_critic = actor_critic.to(device)
         self.policy = self.actor_critic
         self.device = device
@@ -62,6 +66,7 @@ class MoECTS:
         self.entropy_coef = entropy_coef
         self.load_balance_coef = load_balance_coef
         self.temporal_loss_coef = float(temporal_loss_coef)
+        self.task_gate_supervision_coef = float(task_gate_supervision_coef)
         self.max_grad_norm = max_grad_norm
         self.use_clipped_value_loss = use_clipped_value_loss
         self.schedule = schedule
@@ -95,8 +100,9 @@ class MoECTS:
         results = []
         for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False)):
             history, privileged = obs[indices], critic_obs[indices]
-            actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher)
             labels = platform_mask[indices] if platform_mask is not None else None
+            actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher,
+                                           platform_mask=labels if is_teacher else None)
             results.append((
                 actions, self.actor_critic.evaluate(history, privileged, is_teacher, labels),
                 self.actor_critic.get_actions_log_prob(actions),
@@ -146,7 +152,8 @@ class MoECTS:
             obs = batch["observations"][selection]
             privileged = batch["critic_observations"][selection]
             labels = batch["platform_mask"][selection] if "platform_mask" in batch else None
-            self.actor_critic.act(obs, privileged, is_teacher=is_teacher)
+            self.actor_critic.act(obs, privileged, is_teacher=is_teacher,
+                                  platform_mask=labels if is_teacher else None)
             results.append((
                 self.actor_critic.get_actions_log_prob(batch["actions"][selection]),
                 self.actor_critic.evaluate(obs, privileged, is_teacher, labels),
@@ -187,10 +194,14 @@ class MoECTS:
             selected_valid = valid[selection]
             if not bool(selected_valid.any()):
                 continue
+            routing = {}
+            if is_teacher and self.actor_critic.actor_type == "task_moe":
+                # Valid pairs belong to one episode, whose task is fixed at reset.
+                routing["platform_mask"] = batch["platform_mask"][selection][selected_valid]
             previous_means, _, _, _ = self.actor_critic.action_mean_with_diagnostics(
                 batch["previous_observations"][selection][selected_valid],
                 batch["previous_critic_observations"][selection][selected_valid],
-                is_teacher=is_teacher,
+                is_teacher=is_teacher, **routing,
             )
             difference = current_means[selection][selected_valid] - previous_means
             squared_error = squared_error + difference.square().sum()
@@ -214,6 +225,11 @@ class MoECTS:
         if self.actor_critic.critic_type == "task_mlp":
             task_value_errors = torch.zeros(2, device=self.device)
             task_value_counts = torch.zeros(2, device=self.device, dtype=torch.long)
+        task_routing = self.actor_critic.actor_type == "task_moe"
+        if task_routing:
+            # Per true task: samples, correct argmax predictions, sum of platform weights.
+            student_gate_stats = torch.zeros(2, 3, device=self.device)
+            gate_loss_sum = torch.zeros((), device=self.device)
         residual_squared_sum = residual_saturated = residual_elements = 0
         residual_abs_max = 0.0
         routing_stats = {
@@ -260,6 +276,17 @@ class MoECTS:
                 task_value_counts += task_masks.sum(dim=1)
             entropy_mean = entropy.mean()
             loss = surrogate + self.value_loss_coef * value_loss - self.entropy_coef * entropy_mean
+            if task_routing:
+                student_gate = actor_weights[split:]
+                student_task = batch["platform_mask"][split:].long()
+                matched_weight = student_gate.gather(1, student_task[:, None])
+                gate_loss = -matched_weight.clamp_min(torch.finfo(matched_weight.dtype).tiny).log().mean()
+                loss = loss + self.task_gate_supervision_coef * gate_loss
+                with torch.no_grad():
+                    gate_loss_sum += gate_loss * student_task.numel()
+                    correct = student_gate.argmax(dim=-1) == student_task
+                    metrics = torch.stack((torch.ones_like(student_gate[:, 1]), correct, student_gate[:, 1]), dim=1)
+                    student_gate_stats.index_add_(0, student_task, metrics)
             if self.temporal_loss_coef > 0:
                 temporal_loss, valid_count = self._temporal_loss(batch, means)
                 loss = loss + self.temporal_loss_coef * temporal_loss
@@ -326,6 +353,12 @@ class MoECTS:
                                           task_value_errors.tolist(), task_value_counts.tolist()):
                 if count:
                     totals[name] = error / count
+        if task_routing:
+            totals["actor_student_task_gate_nll"] = (gate_loss_sum / student_gate_stats[:, 0].sum()).item()
+            for name, (count, correct, weight) in zip(("ordinary", "high_platform"), student_gate_stats.tolist()):
+                if count:
+                    totals["actor_student_" + name + "_routing_accuracy"] = correct / count
+                    totals["actor_student_" + name + "_platform_weight"] = weight / count
         totals["mean_latent_loss"] /= student_updates
         if self.actor_critic.residual_enabled:
             totals["residual_rms"] = math.sqrt(residual_squared_sum / residual_elements)

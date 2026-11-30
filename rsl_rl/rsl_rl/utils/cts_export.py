@@ -12,7 +12,7 @@ from torch import nn
 class CTSStudentExporter(nn.Module):
     """Input is already preprocessed, term-major history; no internal cache."""
 
-    __constants__ = ["actor_is_moe"]
+    __constants__ = ["actor_is_moe", "actor_supports_residual"]
 
     def __init__(self, actor_critic, observation_config=None, control_config=None):
         super().__init__()
@@ -35,7 +35,8 @@ class CTSStudentExporter(nn.Module):
         self.num_experts = int(actor_critic.expert_num)
         self.student_encoder_type = actor_critic.student_encoder_type
         self.actor_type = actor_critic.actor_type
-        self.actor_is_moe = self.actor_type == "moe"
+        self.actor_is_moe = self.actor_type in ("moe", "task_moe")
+        self.actor_supports_residual = self.actor_type == "moe"
         self.actor_expert_num = int(actor_critic.actor_expert_num)
         self.critic_type = actor_critic.critic_type
         self.critic_expert_num = int(actor_critic.critic_expert_num)
@@ -88,7 +89,7 @@ class CTSStudentExporter(nn.Module):
 
     @torch.jit.export
     def get_residual_action_scales(self) -> torch.Tensor:
-        if self.actor_is_moe:
+        if self.actor_supports_residual:
             return self.actor.residual_action_scales.clone()
         return self.current_obs_indices.new_empty((0,), dtype=torch.float32)
 

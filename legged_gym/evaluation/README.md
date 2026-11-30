@@ -20,16 +20,16 @@ cd /home/crown/LZHMine
   --group g1_student_moe --checkpoint 20000 --viewer --no-record \
   --terrain-types platform_45cm --episodes-per-env 3 --speed 1.0
 
-# G12 分别观看单阶高 35 cm 的凸形楼梯和顶面 5×5 m、高 50 cm 的方台
+# G12 v1 分别观看单阶高 35 cm 的凸形楼梯和顶面 5×5 m、高 50 cm 的方台
 for terrain in stairs_convex_35cm platform_50cm; do
   .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-    --group g12_high_platform --checkpoint 20000 --viewer --no-record \
+    --group g12_v1 --checkpoint 20000 --viewer --no-record \
     --terrain-types "$terrain" --speed 0.8 --episodes-per-env 1 || break
 done
 
-# G12 v3 同时观看六种高台，每种一个机器人
+# G12 v1 同时观看六种高台，每种一个机器人
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group g12_v3 --checkpoint -1 --viewer --no-record --speed 0.8 \
+  --group g12_v1 --checkpoint -1 --viewer --no-record --speed 0.8 \
   --terrain-types platform_85cm,platform_90cm,platform_95cm,platform_100cm,platform_105cm,platform_110cm
 
 # 单组同时展示十种地形，每种一个机器人
@@ -52,17 +52,19 @@ for terrain in flat stairs_concave_{35,25,30}cm stairs_convex_{35,25,30}cm platf
 done
 ```
 
-组名可用 `g0_mlp`、`g1_student_moe`、`g2_actor_moe`、`g3_student_actor_moe`、`g4_critic_moe`、`g5_student_critic_moe`、`g6_actor_critic_moe`、`g7_all_moe`，或 `all`。原版 G12 使用 `--group g12_high_platform`。对照各版 G12 时，`--group` 可指定 `g12_v1`、`g12_v2`、`g12_v3`、`g12_v4` 或 `g12_v5`。只看一个高台时指定单个名称，例如 `--terrain-types platform_110cm`。
+组名可用 `g0_mlp`、`g1_student_moe`、`g2_actor_moe`、`g3_student_actor_moe`、`g4_critic_moe`、`g5_student_critic_moe`、`g6_actor_critic_moe`、`g7_all_moe`，或 `all`。G12 的基线和两个对照组分别使用 `--group g12_v1`、`--group g12_v2`、`--group g12_v3`，原版入口使用 `--group g12_high_platform`。新 v2、v3 的日志目录名分别是 `g12_v2_dreamwaq_highplatform` 和 `g12_v3_task_heads`。只看一个高台时指定单个名称，例如 `--terrain-types platform_110cm`。
+
+G7 高台奖励对照使用 `--group g7_platform1` 或 `--group g7_platform2`。两组默认测试平地、50 cm 凸台和 100 cm 凸台。要查看凹台，使用对应实验的 `play.py`，传入 `--platform_shape pit --platform_height 1.0 --platform_width 3.2` 即可回放 1 m 深凹台。
 
 ## 记录四条腿的实际关节角
 
-在观看命令中加入 `--joint-angles-csv` 和输出路径即可将 Actor 原始动作、腿关节目标角、实际关节角、速度、竖直接触力和专家权重写入同一 CSV。以下命令记录 G12 v3 以 0.8 m/s 指令速度在平地上行走一轮。去掉 `--episodes-per-env 1` 可持续记录到关闭窗口。将 `flat` 改为 `platform_100cm` 或 `stairs_convex_35cm` 可切换地形。
+在观看命令中加入 `--joint-angles-csv` 和输出路径即可将 Actor 原始动作、腿关节目标角、实际关节角、速度、竖直接触力和专家权重写入同一 CSV。以下命令记录 G12 v1 以 0.8 m/s 指令速度在平地上行走一轮。去掉 `--episodes-per-env 1` 可持续记录到关闭窗口。将 `flat` 改为 `platform_100cm` 或 `stairs_convex_35cm` 可切换地形。
 
 ```bash
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group g12_v3 --checkpoint -1 --terrain-types flat --speed 0.8 \
+  --group g12_v1 --checkpoint -1 --terrain-types flat --speed 0.8 \
   --viewer --no-record --episodes-per-env 1 \
-  --joint-angles-csv "logs/joint_angles/g12_v3_flat_$(date +%Y%m%d_%H%M%S).csv"
+  --joint-angles-csv "logs/joint_angles/g12_v1_flat_$(date +%Y%m%d_%H%M%S).csv"
 ```
 
 每个控制步结束后，每个参与的机器人写一行，包含自动重置前的最后一帧。当前 G12 控制周期约为 0.02 s（50 Hz）。用 `env_id`、`terrain` 和从 1 开始的 `attempt` 选取机器人、地形和轮次。`attempt_step`、`attempt_time_s` 分别是本轮步数和秒数。`sim_step`、`sim_time_s` 跨回合连续计数。上一轮的终止行和下一轮的初始行可以具有相同的总仿真时间，通过 `attempt` 区分。`terminal=1` 标记自然结束的采样，`termination_reason` 给出结束原因。
@@ -76,7 +78,7 @@ done
 | 速度指令 | `command_vx_body_m_s`、`command_vy_body_m_s`、`command_yaw_rate_rad_s` 为生成本步动作时的前进、侧向和转向指令。 |
 | 实际速度 | `base_vx_body_m_s`、`base_vy_body_m_s` 为机身坐标系的纵向、横向线速度（m/s），`base_yaw_rate_body_rad_s` 为机身绕自身 z 轴的角速度（rad/s）。 |
 | 竖直接触力 | 从 `FL_wheel_force_z_world_N` 到 `RR_wheel_force_z_world_N` 分别记录四个轮体在世界坐标 z 方向的净接触力，向上为正，单位 N。`wheel_force_z_sum_world_N` 是这四列的代数和。 |
-| 专家权重 | `student_expert_00_weight`、`actor_expert_00_weight` 等列为各专家的门控权重，按各网络实际专家数展开。G12 v3 每组 8 列，两组权重各自归一化。使用普通 MLP 的模块没有对应的专家列。 |
+| 专家权重 | `student_expert_00_weight`、`actor_expert_00_weight` 等列为各专家的门控权重，按各网络实际专家数展开。G12 v1 每组 8 列，两组权重各自归一化。使用普通 MLP 的模块没有对应的专家列。 |
 
 每行的速度指令、原始动作和专家权重对应控制步开始时的同一次决策，目标角取自控制器，实际速度、轮子接触力和关节角取自该步结束时的物理状态。接触力按控制步末的最新物理采样记录。每轮 0 秒行记录初始状态和速度指令，尚未执行的动作、目标角、接触力和专家权重留空。
 

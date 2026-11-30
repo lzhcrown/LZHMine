@@ -238,7 +238,7 @@ def test_small_g12_batches_visit_ordinary_and_platform_terrain(robot, monkeypatc
     torch.testing.assert_close(robot.env_origins, robot.terrain_origins[0, robot.terrain_types])
 
 
-def test_v5_initial_assignment_promotion_and_wrap_use_each_columns_level_range(robot):
+def test_capped_initial_assignment_promotion_and_wrap_use_each_columns_level_range(robot):
     kinds = ["stairs_up", "flat", "rough_slope", "platform_pit", "platform_block"]
     rows, cols = 20, len(kinds)
     robot.cfg.terrain = SimpleNamespace(

@@ -158,9 +158,12 @@ class MoECTSOnPolicyRunner:
                 wandb_run.finish()
 
     def _platform_mask(self):
-        if self.policy_config["critic_task_count"] == 1:
+        mask = getattr(self.env, "high_platform_mask", None)
+        if mask is None:
+            if self.policy_config["critic_task_count"] == 2:
+                raise ValueError("The two task values require an environment high_platform_mask")
             return None
-        return self.env.high_platform_mask.to(self.device)
+        return mask.to(self.device)
 
     def _learn(self, count, init_at_random_ep_len):
         if init_at_random_ep_len:
@@ -176,7 +179,8 @@ class MoECTSOnPolicyRunner:
         is_teacher[self.alg.teacher_env_idxs] = True
         role_groups = (("teacher", is_teacher), ("student", ~is_teacher))
         group_names = ["teacher", "student"]
-        if self.policy_config["critic_task_count"] == 2:
+        task_values = self.policy_config["critic_task_count"] == 2
+        if self._platform_mask() is not None:
             group_names.extend(("ordinary", "high_platform"))
             # Training can start with a randomized episode clock or mid-episode.
             # Include task totals only when we observed that episode from reset.
@@ -197,7 +201,7 @@ class MoECTSOnPolicyRunner:
                         full_platform = full_episode & platform
                         done_groups += (("ordinary", full_episode & ~platform),
                                         ("high_platform", full_platform))
-                    actions = self.alg.act(obs, critic_obs, platform)
+                    actions = self.alg.act(obs, critic_obs, platform if task_values else None)
                     result = self.env.step(actions)
                     obs, critic_obs, rewards, dones, infos = result[:5]
                     obs = obs.to(self.device)
@@ -230,7 +234,7 @@ class MoECTSOnPolicyRunner:
                     lengths_by_env[done_mask] = 0
                     if "episode" in infos:
                         episodes.append(infos["episode"])
-                self.alg.compute_returns(obs, critic_obs, self._platform_mask())
+                self.alg.compute_returns(obs, critic_obs, self._platform_mask() if task_values else None)
             collected = time.perf_counter() - start
             start = time.perf_counter()
             losses = self.alg.update()

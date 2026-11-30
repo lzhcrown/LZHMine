@@ -76,6 +76,9 @@ def validate_initialization_source(checkpoint, target_policy):
     """Check model and training compatibility before explicitly warm-starting a CTS run."""
     source = normalize_policy_config(checkpoint["policy_config"])
     target = normalize_policy_config(target_policy)
+    if "task_moe" in (source["actor_type"], target["actor_type"]):
+        raise ValueError("Task-routed action heads do not support --init_from; "
+                         "use --from_scratch or --resume a matching checkpoint")
     if source["teacher_frozen_terrain"] or target["teacher_frozen_terrain"]:
         raise ValueError("--init_from is unsupported for frozen terrain policies")
     if (any(term["name"] == "skill_id" for term in checkpoint["observation_config"]["proprioceptive_terms"])

@@ -1,4 +1,4 @@
-"""Replay the platform posture student in Isaac Gym."""
+"""Run the G12 v3 student in Isaac Gym."""
 
 from pathlib import Path
 import sys

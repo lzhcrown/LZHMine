@@ -51,9 +51,12 @@ def resolve_checkpoint(checkpoint=None, run=None, experiment=EXPERIMENT):
     raise ValueError("No model_<iteration>.pt checkpoints in {}".format(root))
 
 
-def export(args, expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None):
+def export(args, expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, experiment_key=None):
+    from experiments.registry import validate_experiment_revision
+
     path = resolve_checkpoint(args.checkpoint, args.run, getattr(args, "experiment", EXPERIMENT))
     checkpoint = load_cts_checkpoint(path, map_location="cpu")
+    validate_experiment_revision(experiment_key, checkpoint)
     validate_checkpoint_policy(checkpoint, expected_policy, inference=True)
     validate_checkpoint_actor(checkpoint, expected_actor_type, expected_actor_expert_num)
     policy = policy_from_checkpoint(checkpoint, device="cpu").eval()
@@ -110,6 +113,6 @@ if __name__ == "__main__":
         experiment = matching[0]
         if args.output is None:
             args.output = os.path.join(REPO_ROOT, experiment.EXPORT_PATH)
-        export(args, expected_policy=experiment.POLICY)
+        export(args, expected_policy=experiment.POLICY, experiment_key=experiment.KEY)
     else:
         export(args)

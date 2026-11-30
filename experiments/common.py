@@ -53,6 +53,7 @@ def export_main(key):
     return export(
         args,
         expected_policy=experiment.POLICY,
+        experiment_key=key,
     )
 
 

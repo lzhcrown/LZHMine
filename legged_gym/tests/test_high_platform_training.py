@@ -5,25 +5,23 @@ import sys
 import pytest
 import torch
 
-from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
-from experiments.common import export_main
 from experiments.registry import (
-    PLATFORM_EXPERIMENT, PLATFORM_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
-    PLATFORM_V3_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V5_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
+    G7_PLATFORM2_EXPERIMENT, G7_PLATFORM_EXPERIMENT_KEYS,
+    PLATFORM_EXPERIMENT, PLATFORM_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT,
     SKILL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT, SKILL_V2_EXPERIMENT, clone_config, configure_experiment, get_experiment,
 )
 from legged_gym.terrains.platform_rewards import (
-    platform_reward_scales, platform_v1_reward_scales, platform_v2_reward_scales,
+    dreamwaq_highplatform_reward_scales, platform_reward_scales, platform_v1_reward_scales, platform_v2_reward_scales,
 )
 from rsl_rl.modules.frozen_terrain_encoder import TerrainEncoder, terrain_encoder_checkpoint
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import validate_checkpoint_policy
-from rsl_rl.utils.cts_observations import observation_dimensions
+from rsl_rl.utils.cts_observations import add_skill_id, default_observation_config, observation_dimensions
 from rsl_rl.utils.wf_curriculum import WFCurriculum
 from test_cts_checkpoint_restoration import restore_args
 from test_cts_experiments import actual_config_module, config_dict
 from test_cts_initialization import all_moe_config
-from test_cts_runner import FakeVectorEnv, cpu_task_registry, runner_config
+from test_cts_runner import FakeVectorEnv, cpu_task_registry
 from test_platform_rewards import robot
 from test_wf_curriculum import make_env
 
@@ -51,64 +49,19 @@ def stage_one_artifact(tmp_path):
     ("skill_id", {"noise": .1}),
     ("height_scan", {"name": "wrong_map"}),
 ])
-def test_v6_rejects_same_width_checkpoint_with_wrong_teacher_inputs(actual_config_module, field, change):
-    group = get_experiment(PLATFORM_V6_EXPERIMENT)
-    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    group.configure_environment(cfg)
-    schema = cfg.env.observation_config
+def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_inputs(field, change):
+    policy = dict(get_experiment(PLATFORM_V1_EXPERIMENT).POLICY, num_critic_obs=296,
+                  observation_dims=[3, 3, 3, 16, 16, 16], critic_type="task_mlp", critic_expert_num=0)
+    schema = add_skill_id(default_observation_config(), privileged_only=True)
     term = next(term for term in schema["privileged_terms"] if term["name"] == field)
     term.update(change)
     assert observation_dimensions(schema) == (57, 228, 296)
     with pytest.raises(ValueError, match=field):
-        validate_checkpoint_policy({"policy_config": group.POLICY, "observation_config": schema}, group.POLICY)
-
-
-def test_v6_trains_with_teacher_skill_and_replays_from_proprioception(
-        tmp_path, monkeypatch, actual_config_module):
-    torch.manual_seed(17)
-    group = get_experiment(PLATFORM_V6_EXPERIMENT)
-    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    group.configure_environment(cfg)
-    env = CpuPlatformEnv(cfg)
-    settings = runner_config()
-    settings["policy"].update(group.POLICY)
-    settings["runner"].update(group.RUNNER)
-    runner = MoECTSOnPolicyRunner(env, settings)
-    env.max_episode_length = runner.num_steps_per_env + 1
-    env.privileged[:, -1] = env.high_platform_mask.float()
-    runner.learn(1)
-    policy = runner.alg.actor_critic
-    assert not (policy.student_frozen_terrain or policy.teacher_frozen_terrain or policy.teacher_map_attention)
-    # Identical body history and map, different task ID, including in the teaching latent.
-    history = torch.randn(1, 228).repeat(2, 1)
-    privileged = torch.randn(1, 296).repeat(2, 1)
-    privileged[:, -1] = torch.tensor([0., 1.])
-    with torch.inference_mode():
-        z = policy.teacher_encoder(privileged)
-        assert not torch.allclose(z[0], z[1])
-        actions = runner.get_inference_policy()(history)
-        torch.testing.assert_close(actions[0], actions[1])
-        student = policy.action_mean_with_diagnostics(history, privileged, is_teacher=False)[0]
-        torch.testing.assert_close(student, actions)
-        assert actions.shape == (2, 16)
-    snapshot = tmp_path / "model_1.pt"
-    runner.save(snapshot)
-    output = tmp_path / "v6_policy.pt"
-    monkeypatch.setattr(sys, "argv", ["export.py", "--checkpoint", str(snapshot), "--output", str(output)])
-    export_main(PLATFORM_V6_EXPERIMENT)
-    runtime = NezhaCTSPolicyRuntime(str(output), default_dof_pos=[0.] * 16,
-                                    p_gains=[10.] * 16, d_gains=[2.] * 16, expected_policy=group.POLICY)
-    assert runtime.policy.get_critic_type() == "task_mlp"
-    assert runtime.policy.get_critic_task_count() == 2
-    with torch.inference_mode():
-        torch.testing.assert_close(runtime.policy(history), actions)
-    applied, torques = runtime.step([0.] * 3, [0., 0., -1.], [.8, 0., 0.], [0.] * 16, [0.] * 16)
-    assert applied.shape == torques.shape == (16,)
-    assert torch.isfinite(applied).all() and torch.isfinite(torques).all()
+        validate_checkpoint_policy({"policy_config": policy, "observation_config": schema}, policy)
 
 
 @pytest.mark.parametrize("target_key", PLATFORM_EXPERIMENT_KEYS)
-def test_g7_warm_start_retains_target_terrain_commands_rewards_and_two_values(
+def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, target_key):
     source_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     source_cfg.rewards.scales.stand_still = -3.1  # distinguish the restored source settings
@@ -144,6 +97,10 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_two_values(
     registry_module = sys.modules[type(cpu_task_registry).__module__]
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
+    if target_key == PLATFORM_V3_EXPERIMENT:
+        with pytest.raises(ValueError, match="--init_from"):
+            cpu_task_registry.make_env(group.TASK_NAME, args=args)
+        return
     if target_key == SKILL_V1_EXPERIMENT:
         with pytest.raises(ValueError, match="--init_from is unsupported for frozen terrain policies"):
             cpu_task_registry.make_env(group.TASK_NAME, args=args)
@@ -156,28 +113,26 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_two_values(
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
     assert restored.rewards.scales.stand_still == -3.1
     expected_scales = platform_reward_scales()
-    if target_key != PLATFORM_EXPERIMENT:
+    if target_key in (G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT):
+        expected_scales = dreamwaq_highplatform_reward_scales()
+        assert restored.rewards.platform_base_height_target == .55
+        assert restored.rewards.platform_reward_profile == "dreamwaq_highplatform"
+    elif target_key != PLATFORM_EXPERIMENT:
         expected_scales = platform_v1_reward_scales()
-        if target_key in (PLATFORM_V3_EXPERIMENT, PLATFORM_V4_EXPERIMENT):
-            expected_scales["run_still"] = -.10
-        expected_platform_height = {
-            PLATFORM_V2_EXPERIMENT: .55, PLATFORM_V4_EXPERIMENT: .54, PLATFORM_V6_EXPERIMENT: .55,
-        }.get(target_key, .52)
-        assert restored.rewards.platform_base_height_target == expected_platform_height
+        assert restored.rewards.platform_base_height_target == .52
         assert getattr(restored.rewards, "platform_reward_profile", None) is None
     assert restored.rewards.platform_scales == expected_scales
-    expected_height = {PLATFORM_V2_EXPERIMENT: .55, PLATFORM_V4_EXPERIMENT: .54, PLATFORM_V6_EXPERIMENT: .55}.get(
-        target_key, source_cfg.rewards.base_height_target,
-    )
-    assert restored.rewards.base_height_target == expected_height
+    assert restored.rewards.base_height_target == source_cfg.rewards.base_height_target
     assert not getattr(restored.rewards, "platform_climb", False)
     assert restored.terrain.curriculum_rule == ("wf" if target_key == PLATFORM_EXPERIMENT else "dreamwaq")
-    expected_cap = 9 if target_key in (PLATFORM_V5_EXPERIMENT, *SKILL_EXPERIMENT_KEYS) else None
+    expected_cap = 9 if target_key in SKILL_EXPERIMENT_KEYS else None
     assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
     assert (restored.terrain.num_rows, restored.terrain.difficulty_reference_rows) == (20, 10)
+    if target_key in G7_PLATFORM_EXPERIMENT_KEYS:
+        assert set(restored.terrain.wf_sub_terrains) == {"platform_pit", "platform_block", "flat"}
     for kind in ("platform_pit", "platform_block"):
         spec = restored.terrain.wf_sub_terrains[kind]
-        assert spec["proportion"] == .10
+        assert spec["proportion"] == (.30 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else .10)
         assert spec["platform_height_range"] == [.20, .70]
     assert "obstacles" not in restored.terrain.wf_sub_terrains
     expected_commands = {
@@ -189,10 +144,10 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_two_values(
     assert "high_platform" not in source_cfg.commands.wf_settings["terrain_max_command_ranges"]
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    assert target.policy_config["critic_task_count"] == 2
+    assert target.policy_config["critic_task_count"] == (1 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else 2)
     probe = torch.randn(5, source.env.num_obs)
     scan = None
-    if target_key in (PLATFORM_V6_EXPERIMENT, SKILL_V2_EXPERIMENT):
+    if target_key == SKILL_V2_EXPERIMENT:
         skills = (torch.arange(5) % 2).float()[:, None]
         assert (env.num_one_step_obs, env.num_obs, env.num_privileged_obs) == (57, 228, 296)
         privileged = torch.randn(5, 295)
@@ -241,9 +196,9 @@ def test_resume_preserves_pre_alignment_g12_v1_rewards_and_commands(actual_confi
     assert "resampling_time" not in platform
 
 
-def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v2_warm_start(actual_config_module, cpu_task_registry):
+def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v1_warm_start(actual_config_module, cpu_task_registry):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    group = get_experiment(PLATFORM_V2_EXPERIMENT)
+    group = get_experiment(PLATFORM_V1_EXPERIMENT)
     group.configure_environment(cfg)
     previous = platform_v2_reward_scales()
     previous["ang_vel_xy"] = previous.pop("ang_vel_xz")
@@ -260,17 +215,6 @@ def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v2_warm_st
 
 @pytest.mark.parametrize("source_key,target_key", [
     (PLATFORM_EXPERIMENT, PLATFORM_V1_EXPERIMENT),
-    (PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT),
-    (PLATFORM_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT),
-    (PLATFORM_V1_EXPERIMENT, PLATFORM_V3_EXPERIMENT),
-    (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT),
-    (PLATFORM_EXPERIMENT, PLATFORM_V3_EXPERIMENT),
-    (PLATFORM_V3_EXPERIMENT, PLATFORM_V4_EXPERIMENT),
-    (PLATFORM_V4_EXPERIMENT, PLATFORM_V2_EXPERIMENT),
-    (PLATFORM_V1_EXPERIMENT, PLATFORM_V5_EXPERIMENT),
-    (PLATFORM_V5_EXPERIMENT, PLATFORM_V1_EXPERIMENT),
-    (PLATFORM_V1_EXPERIMENT, PLATFORM_V6_EXPERIMENT),
-    (PLATFORM_V5_EXPERIMENT, PLATFORM_V6_EXPERIMENT),
     (PLATFORM_V1_EXPERIMENT, SKILL_V2_EXPERIMENT),
 ])
 def test_platform_group_transfer_requires_warm_start_and_preserves_compatible_weights(
@@ -302,7 +246,7 @@ def test_platform_group_transfer_requires_warm_start_and_preserves_compatible_we
     if target_key == SKILL_V2_EXPERIMENT:
         args.map_encoder_checkpoint = stage_one_artifact(tmp_path)
     env, restored = cpu_task_registry.make_env(task, args=args)
-    expected_cap = 9 if target_key in (PLATFORM_V5_EXPERIMENT, *SKILL_EXPERIMENT_KEYS) else None
+    expected_cap = 9 if target_key in SKILL_EXPERIMENT_KEYS else None
     assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
     assert restored.rewards.platform_scales == target_env_cfg.rewards.platform_scales
     assert restored.rewards.base_height_target == target_env_cfg.rewards.base_height_target
@@ -313,7 +257,7 @@ def test_platform_group_transfer_requires_warm_start_and_preserves_compatible_we
     target, _ = cpu_task_registry.make_alg_runner(env, task, args=args, log_root=None)
     assert target.current_learning_iteration == 1
     assert not target.alg.optimizer.state and not target.alg.optimizer_stu_enc.state
-    independent_critic = target_key in (PLATFORM_V6_EXPERIMENT, SKILL_V2_EXPERIMENT)
+    independent_critic = target_key == SKILL_V2_EXPERIMENT
     if independent_critic:
         assert target.initialization["critic"] == "reinitialized_task_heads"
     for name, tensor in source.alg.actor_critic.state_dict().items():
@@ -373,9 +317,9 @@ def test_high_platform_and_locomotion_commands_in_the_same_resample(actual_confi
         torch.testing.assert_close(wf.commands_xy_accumulation, env.commands[:, :2])
 
 
-def test_v3_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_config_module, robot):
+def test_v1_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_config_module, robot):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V3_EXPERIMENT).configure_environment(cfg)
+    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
     robot.cfg.rewards = cfg.rewards
     robot.wheel_indices = [3, 7, 11, 15]
     robot.commands = torch.tensor([[.8, 0., 0.]] * robot.num_envs)
@@ -389,14 +333,14 @@ def test_v3_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_co
     robot.dof_pos[:, 1] += .25
     robot.dof_pos[:, 10] -= .50
     platform_cost = robot._reward_run_still()[robot.high_platform_mask] * cfg.rewards.platform_scales["run_still"]
-    torch.testing.assert_close(platform_cost, torch.tensor([-.075, -.075]))
+    torch.testing.assert_close(platform_cost, torch.tensor([-.0375, -.0375]))
 
 
 @pytest.mark.parametrize("command_x,posture_weight", [(.8, -.10), (0., -2.25)])
 def test_legacy_v2_shared_reward_snapshot_scores_identical_states_equally_on_stairs_pit_and_block(
         actual_config_module, cpu_task_registry, robot, command_x, posture_weight):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V2_EXPERIMENT).configure_environment(cfg)
+    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
     legacy_scales = dict(platform_v1_reward_scales(), run_still=-.10, hip_default=-6.,
                          stand_still=-2.25, orientation=-1.5, ang_vel_xz=-.15)
     cpu_task_registry.restore_environment_config(cfg, {"rewards": {
@@ -453,9 +397,9 @@ def test_legacy_v2_shared_reward_snapshot_scores_identical_states_equally_on_sta
     torch.testing.assert_close(robot.rew_buf, torch.full((3,), -.8 * robot.dt))
 
 
-def test_legacy_v2_resume_keeps_saved_command_sampler_and_episode_timing(actual_config_module, cpu_task_registry, robot):
+def test_legacy_v2_snapshot_keeps_saved_command_sampler_and_episode_timing(actual_config_module, cpu_task_registry, robot):
     group_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V2_EXPERIMENT).configure_environment(group_cfg)
+    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(group_cfg)
     saved = config_dict(cpu_task_registry, group_cfg)
     platform = saved["commands"]["wf_settings"]["terrain_max_command_ranges"]["high_platform"]
     platform.pop("heading_feedback")

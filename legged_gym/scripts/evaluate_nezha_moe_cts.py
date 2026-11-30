@@ -19,7 +19,7 @@ else:
     from _bootstrap import configure_runtime
 configure_runtime(isaac_gym=True)
 
-from experiments.registry import REPO_ROOT, get_experiment
+from experiments.registry import REPO_ROOT, get_experiment, validate_experiment_revision
 from legged_gym.evaluation.config import (parse_args, resolve_checkpoint, protocol_dict,
                                          configure_evaluation, selected_groups)
 
@@ -60,6 +60,7 @@ def evaluate_one(args, group, path, output):
 
     experiment = get_experiment(group)
     checkpoint = load_cts_checkpoint(str(path), map_location='cpu')
+    validate_experiment_revision(group, checkpoint)
     validate_checkpoint_policy(checkpoint, experiment.POLICY, inference=True)
     if not checkpoint.get('environment_config'):
         raise ValueError('Evaluation requires a checkpoint containing environment_config')

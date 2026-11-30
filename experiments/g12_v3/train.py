@@ -1,4 +1,4 @@
-"""Train the v1-based platform posture experiment."""
+"""Train the G12 v3 CTS policy."""
 
 from pathlib import Path
 import sys

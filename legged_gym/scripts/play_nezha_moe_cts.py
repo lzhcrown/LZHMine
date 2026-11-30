@@ -78,6 +78,8 @@ def _fixed_commands(env, observations, command):
 
 def play(args, task_name=TASK_NAME, export_path=None,
          expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None):
+    from experiments.registry import get_experiment, validate_experiment_revision
+
     if args.play_num_envs < 1 or (args.play_steps is not None and args.play_steps < 1):
         raise ValueError("play_num_envs and play_steps must be positive")
     if args.terrain not in ("plane", "heightfield", "trimesh"):
@@ -97,8 +99,8 @@ def play(args, task_name=TASK_NAME, export_path=None,
         filename = "best_policy.pt" if args.checkpoint == "best_policy" else "model_{}.pt".format(args.checkpoint)
         path = os.path.join(os.path.dirname(path), filename)
     checkpoint = load_cts_checkpoint(path, map_location="cpu")
+    validate_experiment_revision(train_cfg.runner.experiment_key, checkpoint)
     if expected_policy is None:
-        from experiments.registry import get_experiment
         expected_policy = get_experiment(train_cfg.runner.experiment_key).POLICY
     validate_checkpoint_policy(checkpoint, expected_policy, inference=True)
     validate_checkpoint_actor(checkpoint, expected_actor_type, expected_actor_expert_num)

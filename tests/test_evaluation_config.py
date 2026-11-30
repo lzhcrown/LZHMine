@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS
+from experiments.registry import EXPERIMENT_KEYS, G7_PLATFORM_EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment
 from legged_gym.evaluation.config import parse_args, resolve_checkpoint, configure_evaluation, protocol_dict
 
 
@@ -13,7 +13,8 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         for index, group in enumerate(EXPERIMENT_KEYS):
-            folder = root / group if index % 2 == 0 else root / 'nezha_moe_cts' / group / 'run_a'
+            experiment_name = Path(get_experiment(group).RUNNER['experiment_name'])
+            folder = root / experiment_name.name if index % 2 == 0 else root / experiment_name / 'run_a'
             folder.mkdir(parents=True)
             for iteration in (9000, 20000):
                 (folder / ('model_%d.pt' % iteration)).touch()
@@ -21,12 +22,18 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
         for group in EXPERIMENT_KEYS:
             path = resolve_checkpoint(args, group)
             assert path.name == 'model_20000.pt'
-            assert group in path.parts
+            assert Path(get_experiment(group).RUNNER['experiment_name']).name in path.parts
         extra = root / EXPERIMENT_KEYS[0] / 'run_b'
         extra.mkdir()
         (extra / 'model_20000.pt').touch()
         with pytest.raises(ValueError, match='Ambiguous'):
             resolve_checkpoint(args, EXPERIMENT_KEYS[0])
+
+
+@pytest.mark.parametrize('group', G7_PLATFORM_EXPERIMENT_KEYS)
+def test_platform_reward_comparison_uses_fixed_flat_and_platform_benchmarks(group):
+    assert parse_args(['--group', group]).terrain_types == ('flat', 'platform_50cm', 'platform_100cm')
+    assert parse_args(['--group', group, '--terrain-types', 'platform_85cm']).terrain_types == ('platform_85cm',)
 
 
 def test_evaluation_overrides_do_not_mutate_training_snapshot():
@@ -107,13 +114,12 @@ def test_joint_angle_csv_cannot_replace_the_final_summary(tmp_path, monkeypatch)
     monkeypatch.setattr(entry, 'resolve_checkpoint', lambda *args: Path('model_20000.pt'))
     output = tmp_path / 'capture'
     with pytest.raises(ValueError, match='joint angle CSV path'):
-        entry.main(['--group', 'g12_v3', '--output-dir', str(output),
+        entry.main(['--group', 'g12_v1', '--output-dir', str(output),
                     '--joint-angles-csv', str(output / 'summary.csv')])
     assert not output.exists()
 
 
-@pytest.mark.parametrize('group', ['g12_high_platform', 'g12_v1', 'g12_v2', 'g12_v3', 'g12_v4', 'g12_v5', 'g12_v6',
-                                   'g13_v1', 'g13_v2'])
+@pytest.mark.parametrize('group', ['g12_high_platform', 'g12_v1', 'g12_v2', 'g12_v3', 'g13_v1', 'g13_v2'])
 def test_stair_and_platform_preview_selection(group):
     terrains = ['stairs_convex_35cm'] + [f'platform_{cm}cm' for cm in range(45, 111, 5)]
     args = parse_args(['--group', group, '--terrain-types', ','.join(terrains),

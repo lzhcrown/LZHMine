@@ -178,21 +178,57 @@ class MoECritic(nn.Module):
         return self.moe.gating_network(inputs)
 
 
-class TaskMLPCritic(nn.Module):
-    """One independent scalar value network per reward task, in ordinary/platform order."""
+class TaskHeads(nn.Module):
+    """Two independent networks in ordinary/platform order."""
 
-    def __init__(self, input_dim, hidden_dims, activation="elu"):
+    def __init__(self, input_dim, output_dim, hidden_dims, activation):
         super().__init__()
-        self.heads = nn.ModuleList([MLP(input_dim, 1, hidden_dims, activation) for _ in range(2)])
+        self.output_dim = output_dim
+        self.heads = nn.ModuleList([MLP(input_dim, output_dim, hidden_dims, activation) for _ in range(2)])
 
-    def forward(self, inputs, platform_mask):
+    def forward_selected(self, inputs, platform_mask):
         if (platform_mask is None or platform_mask.dtype != torch.bool
                 or platform_mask.shape != (inputs.shape[0],)):
-            raise ValueError("Two task values require one boolean platform label per sample")
-        values = inputs.new_empty((inputs.size(0), 1))
+            raise ValueError("Task heads require one boolean platform label per sample")
+        values = inputs.new_empty((inputs.size(0), self.output_dim))
         for head, selected in zip(self.heads, (~platform_mask, platform_mask)):
             rows = selected.nonzero(as_tuple=False).flatten()
             # An absent task must keep grad=None so Adam skips momentum and weight decay.
             if rows.numel():
                 values.index_copy_(0, rows, head(inputs.index_select(0, rows)))
         return values
+
+
+class TaskMLPCritic(TaskHeads):
+    """One independent scalar value network per reward task."""
+
+    def __init__(self, input_dim, hidden_dims, activation="elu"):
+        super().__init__(input_dim, 1, hidden_dims, activation)
+
+    def forward(self, inputs, platform_mask):
+        return self.forward_selected(inputs, platform_mask)
+
+
+class TaskMoEActor(TaskHeads):
+    """Teacher trains the selected task head; student blends both action means."""
+
+    def __init__(self, input_dim, num_actions, hidden_dims, activation):
+        super().__init__(input_dim, num_actions, hidden_dims, activation)
+        self.gate = MLP(input_dim, 2, hidden_dims, activation)
+
+    def get_expert_probabilities(self, inputs: torch.Tensor) -> torch.Tensor:
+        return torch.softmax(self.gate(inputs), dim=-1)
+
+    def forward_with_diagnostics(
+            self, inputs: torch.Tensor, detach_heads: bool = False
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        weights = self.get_expert_probabilities(inputs)
+        actions = torch.stack([head(inputs) for head in self.heads], dim=1)
+        if detach_heads:
+            actions = actions.detach()
+        mean = (weights.unsqueeze(-1) * actions).sum(dim=1)
+        return mean, weights, mean, torch.zeros_like(mean)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        mean, _, _, _ = self.forward_with_diagnostics(inputs)
+        return mean

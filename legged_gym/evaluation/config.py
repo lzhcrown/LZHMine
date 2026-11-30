@@ -6,8 +6,8 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
-from experiments.registry import (EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS,
-                                  ALL_MOE_EXPERIMENT_KEYS, TASK_CRITIC_EXPERIMENT_KEYS, REPO_ROOT)
+from experiments.registry import (EXPERIMENT_KEYS, G7_PLATFORM_EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS,
+                                  ALL_MOE_EXPERIMENT_KEYS, TASK_CRITIC_EXPERIMENT_KEYS, REPO_ROOT, get_experiment)
 from .presets import (PATCH_TERRAIN_TYPES, PATCH_SUPPORTED_TERRAIN_TYPES, PATCH_SIZE_M, PATCH_PLATFORM_LENGTH_M,
                       PATCH_CORRIDOR_WIDTH_M, PATCH_SLOPE_ANGLE_DEG, PATCH_SLOPE_LENGTH_M, PATCH_SLOPE_WIDTH_M)
 from .timing import MAX_ATTEMPT_SECONDS
@@ -38,7 +38,7 @@ def parse_args(argv=None):
                         help='Also record pre-compensation means, corrections and final means for selected trials.')
     parser.add_argument('--residual-scale', type=float, default=1.,
                         help='Inference-only multiplier in [0,1]; 0 disables a trained residual for diagnosis.')
-    parser.add_argument('--terrain-types', default=','.join(PATCH_TERRAIN_TYPES))
+    parser.add_argument('--terrain-types', help='Comma-separated names of fixed evaluation terrains.')
     parser.add_argument('--envs-per-terrain', type=int, help='Parallel slots per terrain. Default: 1 for preview, 20 for recording.')
     repetitions = parser.add_mutually_exclusive_group()
     repetitions.add_argument('--episodes-per-terrain', type=int,
@@ -104,7 +104,12 @@ def parse_args(argv=None):
                     for index in indices)):
             parser.error('--detail-trial-indices must be unique indices in [0, episodes-per-env)')
         args.detail_trial_indices = tuple(sorted(indices))
-    args.terrain_types = tuple(args.terrain_types.split(','))
+    if args.terrain_types is not None:
+        args.terrain_types = tuple(args.terrain_types.split(','))
+    elif args.group in G7_PLATFORM_EXPERIMENT_KEYS:
+        args.terrain_types = ('flat', 'platform_50cm', 'platform_100cm')
+    else:
+        args.terrain_types = tuple(PATCH_TERRAIN_TYPES)
     if (len(set(args.terrain_types)) != len(args.terrain_types) or
             not set(args.terrain_types).issubset(PATCH_SUPPORTED_TERRAIN_TYPES)):
         parser.error('terrain-types must be unique names from ' + ','.join(PATCH_SUPPORTED_TERRAIN_TYPES))
@@ -141,7 +146,8 @@ def resolve_checkpoint(args, group):
         return path
     # Uploaded flat directories and the repository's training-run layout.
     candidates = []
-    for folder in (args.log_root / group, args.log_root / 'nezha_moe_cts' / group):
+    experiment_name = Path(get_experiment(group).RUNNER['experiment_name'])
+    for folder in (args.log_root / experiment_name.name, args.log_root / experiment_name):
         for path in folder.rglob('model_*.pt'):
             match = re.fullmatch(r'model_(\d+)\.pt', path.name)
             if match and path.is_file() and (args.checkpoint == -1 or int(match[1]) == args.checkpoint):

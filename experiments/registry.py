@@ -13,22 +13,19 @@ RESIDUAL_EXPERIMENT_KEYS = (
     "g8_all_moe_control", "g9_all_moe_residual", "g10_all_moe_temporal",
     "g11_all_moe_residual_temporal",
 )
+G7_PLATFORM1_EXPERIMENT = "g7_platform1"
+G7_PLATFORM2_EXPERIMENT = "g7_platform2"
+G7_PLATFORM_EXPERIMENT_KEYS = (G7_PLATFORM1_EXPERIMENT, G7_PLATFORM2_EXPERIMENT)
 PLATFORM_EXPERIMENT = "g12_high_platform"
 PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
 PLATFORM_V3_EXPERIMENT = "g12_v3"
-PLATFORM_V4_EXPERIMENT = "g12_v4"
-PLATFORM_V5_EXPERIMENT = "g12_v5"
-PLATFORM_V6_EXPERIMENT = "g12_v6"
 SKILL_V1_EXPERIMENT = "g13_v1"
 SKILL_V2_EXPERIMENT = "g13_v2"
 SKILL_EXPERIMENT_KEYS = (SKILL_V1_EXPERIMENT, SKILL_V2_EXPERIMENT)
-TASK_CRITIC_EXPERIMENT_KEYS = (PLATFORM_V6_EXPERIMENT, *SKILL_EXPERIMENT_KEYS)
-VERSIONED_PLATFORM_EXPERIMENT_KEYS = (
-    PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT, PLATFORM_V4_EXPERIMENT,
-    PLATFORM_V5_EXPERIMENT, *TASK_CRITIC_EXPERIMENT_KEYS,
-)
-PLATFORM_EXPERIMENT_KEYS = (PLATFORM_EXPERIMENT,) + VERSIONED_PLATFORM_EXPERIMENT_KEYS
+TASK_CRITIC_EXPERIMENT_KEYS = (PLATFORM_V3_EXPERIMENT, *SKILL_EXPERIMENT_KEYS)
+VERSIONED_PLATFORM_EXPERIMENT_KEYS = (PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, *TASK_CRITIC_EXPERIMENT_KEYS)
+PLATFORM_EXPERIMENT_KEYS = G7_PLATFORM_EXPERIMENT_KEYS + (PLATFORM_EXPERIMENT,) + VERSIONED_PLATFORM_EXPERIMENT_KEYS
 EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + RESIDUAL_EXPERIMENT_KEYS + PLATFORM_EXPERIMENT_KEYS
 ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + RESIDUAL_EXPERIMENT_KEYS + tuple(
     key for key in PLATFORM_EXPERIMENT_KEYS if key not in TASK_CRITIC_EXPERIMENT_KEYS
@@ -60,6 +57,21 @@ def get_experiment(key):
     if key not in EXPERIMENT_KEYS:
         raise ValueError("Unknown CTS experiment: {}".format(key))
     return importlib.import_module("experiments.{}.config".format(key))
+
+
+def validate_experiment_revision(key, checkpoint):
+    """Guard reward comparisons that share a policy shape, including reused names."""
+    if key in G7_PLATFORM_EXPERIMENT_KEYS:
+        source = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
+        if source != key:
+            raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
+        return
+    if key not in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+        return
+    revision = get_experiment(key).RUNNER["experiment_revision"]
+    saved = checkpoint.get("train_config", {}).get("runner", {})
+    if saved.get("experiment_key") != key or saved.get("experiment_revision") != revision:
+        raise ValueError(f"Expected {key} checkpoint revision {revision!r}. Select a checkpoint from this experiment.")
 
 
 def configure_experiment(train_cfg, key):

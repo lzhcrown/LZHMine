@@ -1,4 +1,4 @@
-"""Run the platform posture student in MuJoCo."""
+"""Run the G12 v3 student in MuJoCo."""
 
 from pathlib import Path
 import sys

@@ -19,8 +19,9 @@ from test_high_platform_training import CpuPlatformEnv, stage_one_artifact
 
 def archived_labelled_runner(actual_config_module, attention):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    base = get_experiment("g12_v5")
+    base = get_experiment("g12_v1")
     base.configure_environment(cfg)
+    cfg.terrain.ordinary_max_level = 9
     schema = add_skill_id(default_observation_config())
     cfg.env.observation_config = schema
     current, history, privileged = observation_dimensions(schema)
@@ -109,7 +110,7 @@ def test_legacy_g13_to_geometry_student_round_trip(tmp_path, actual_config_modul
     assert torch.equal(restored.act_inference(history, scan), target.alg.actor_critic.act_inference(history, scan))
     assert torch.equal(restored.teacher_encoder(privileged), target.alg.actor_critic.teacher_encoder(privileged))
     with pytest.raises(ValueError, match="discard trained teacher map attention"):
-        validate_initialization_source(checkpoint, get_experiment("g12_v5").POLICY)
+        validate_initialization_source(checkpoint, get_experiment("g12_v1").POLICY)
     del checkpoint["policy_config"]["teacher_map_attention"]
     with pytest.raises(ValueError, match="teacher_map_attention disagrees"):
         validate_cts_checkpoint(checkpoint)

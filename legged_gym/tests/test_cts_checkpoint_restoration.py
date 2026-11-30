@@ -122,6 +122,28 @@ def test_resume_rejects_different_comparison_labels_with_identical_policy(
         )
 
 
+@pytest.mark.parametrize("target_key", ["g12_high_platform", "g12_v1"])
+def test_resume_rejects_retired_platform_checkpoint_with_compatible_policy(cpu_task_registry, target_key):
+    group = get_experiment(target_key)
+    target = all_moe_config()
+    target["policy"].update(group.POLICY)
+    target["runner"].update(group.RUNNER)
+    checkpoint = {"policy_config": target["policy"], "train_config": {"runner": {"experiment_key": "g12_v2"}}}
+    with pytest.raises(ValueError, match="Use --init_from"):
+        cpu_task_registry._validate_experiment_checkpoint(train_namespace(target, "unused.pt"), checkpoint)
+
+
+@pytest.mark.parametrize("key", ["g12_v2", "g12_v3"])
+def test_reused_group_name_rejects_checkpoint_from_earlier_recipe(cpu_task_registry, key):
+    group = get_experiment(key)
+    target = all_moe_config()
+    target["policy"].update(group.POLICY)
+    target["runner"].update(group.RUNNER)
+    checkpoint = {"policy_config": target["policy"], "train_config": {"runner": {"experiment_key": key}}}
+    with pytest.raises(ValueError, match="checkpoint revision"):
+        cpu_task_registry._validate_experiment_checkpoint(train_namespace(target, "unused.pt"), checkpoint)
+
+
 @pytest.mark.parametrize("key", [
     "g8_all_moe_control", "g9_all_moe_residual",
     "g10_all_moe_temporal", "g11_all_moe_residual_temporal",

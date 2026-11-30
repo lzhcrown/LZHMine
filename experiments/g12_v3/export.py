@@ -1,4 +1,4 @@
-"""Export the platform posture student policy."""
+"""Export the G12 v3 student policy."""
 
 from pathlib import Path
 import sys

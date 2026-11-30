@@ -37,7 +37,7 @@ def test_clock_pose_and_terminal_sample_across_independent_resets(tmp_path):
     second_action = first_action * -.4
     first_target = initial * .125 + .5
     second_target = initial + 1.
-    with open_joint_angles(path, env, "g12_v3", ["flat", "platform_100cm"],
+    with open_joint_angles(path, env, "g12_v1", ["flat", "platform_100cm"],
                            student_experts=2, actor_experts=2) as trace:
         trace.start()
         action = first_action.clone()
@@ -78,7 +78,7 @@ def test_clock_pose_and_terminal_sample_across_independent_resets(tmp_path):
         ("0", "1", "2", "time_limit"), ("1", "2", "1", ""),
     ]
     for row in rows:
-        assert row["group"] == "g12_v3"
+        assert row["group"] == "g12_v1"
         assert row["terrain"] == ["flat", "platform_100cm"][int(row["env_id"])]
         assert float(row["attempt_time_s"]) == pytest.approx(int(row["attempt_step"]) * .02)
         assert bool(int(row["terminal"])) == bool(row["termination_reason"])
@@ -186,7 +186,7 @@ def test_disabled_trace_and_existing_file(tmp_path):
         assert trace is None
     path = tmp_path / "angles.csv"
     path.write_text("previous capture\n")
-    with pytest.raises(FileExistsError), open_joint_angles(path, make_env(), "g12_v3", ["flat"] * 2):
+    with pytest.raises(FileExistsError), open_joint_angles(path, make_env(), "g12_v1", ["flat"] * 2):
         pass
     assert path.read_text() == "previous capture\n"
 
@@ -195,6 +195,6 @@ def test_missing_joint_reports_urdf_name_before_creating_file(tmp_path):
     env = make_env()
     env.dof_names.remove("RR_hip_joint")
     path = tmp_path / "angles.csv"
-    with pytest.raises(ValueError, match="RR_hip_joint"), open_joint_angles(path, env, "g12_v3", ["flat"] * 2):
+    with pytest.raises(ValueError, match="RR_hip_joint"), open_joint_angles(path, env, "g12_v1", ["flat"] * 2):
         pass
     assert not path.exists()

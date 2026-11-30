@@ -12,11 +12,12 @@ from typing import Optional
 import torch
 from torch import nn
 from torch.distributions import Normal
+from rsl_rl.utils.cts_observations import validate_teacher_task_scan
 
 from .frozen_terrain_encoder import (
     FrozenTerrainEncoder, FrozenTerrainTeacherEncoder, TERRAIN_LATENT_DIM, pretrained_scan_slice,
 )
-from .moe import L2Norm, MLP, MoE, MoEActor, MoECritic, SimNorm, TaskMLPCritic
+from .moe import L2Norm, MLP, MoE, MoEActor, MoECritic, SimNorm, TaskMLPCritic, TaskMoEActor
 from .teacher_map_attention import MapAttentionTeacherEncoder, TeacherMapAttention
 
 
@@ -130,7 +131,8 @@ class ActorCriticMoECTS(nn.Module):
                 ("student_encoder", student_encoder_type, expert_num),
                 ("actor", actor_type, actor_expert_num),
                 ("critic", critic_type, critic_expert_num)):
-            allowed = ("mlp", "moe", "task_mlp") if name == "critic" else ("mlp", "moe")
+            allowed = {"student_encoder": ("mlp", "moe"), "actor": ("mlp", "moe", "task_moe"),
+                       "critic": ("mlp", "moe", "task_mlp")}[name]
             if network_type not in allowed:
                 raise ValueError("%s_type must be one of %s" % (name, allowed))
             if (isinstance(count, bool) or int(count) != count or count < 0
@@ -150,13 +152,17 @@ class ActorCriticMoECTS(nn.Module):
         self.norm_type = norm_type
         # Missing actor_type in an older checkpoint retains the original MLP.
         self.actor_type = actor_type
-        self.actor_expert_num = int(actor_expert_num) if actor_type == "moe" else 0
+        self.actor_expert_num = int(actor_expert_num) if actor_type != "mlp" else 0
         self.critic_type = critic_type
         self.critic_expert_num = int(critic_expert_num) if critic_type == "moe" else 0
         if type(critic_task_count) is not int or critic_task_count not in (1, 2):
             raise ValueError("critic_task_count must be 1 or 2")
         if critic_type == "task_mlp" and (critic_task_count != 2 or critic_expert_num != 0):
             raise ValueError("task_mlp requires critic_task_count=2 and critic_expert_num=0")
+        if actor_type == "task_moe":
+            if actor_expert_num != 2 or critic_type != "task_mlp":
+                raise ValueError("task_moe requires two task action heads paired with the task_mlp critic")
+            validate_teacher_task_scan(observation_config)
         self.critic_task_count = critic_task_count
         self.teacher_map_attention = teacher_map_attention
         self.teacher_frozen_terrain = teacher_frozen_terrain
@@ -211,6 +217,8 @@ class ActorCriticMoECTS(nn.Module):
                                   num_current_obs=num_one_step_obs,
                                   residual_hidden_dims=residual_hidden_dims,
                                   residual_action_scales=residual_action_scales)
+        elif actor_type == "task_moe":
+            self.actor = TaskMoEActor(latent_dim + num_one_step_obs, num_actions, actor_hidden_dims, activation)
         else:
             self.actor = MLP(latent_dim + num_one_step_obs, num_actions,
                              actor_hidden_dims, activation)
@@ -261,7 +269,7 @@ class ActorCriticMoECTS(nn.Module):
     def entropy(self):
         return self.distribution.entropy().sum(dim=-1)
 
-    def action_mean_with_diagnostics(self, observations, critic_obs=None, is_teacher=False):
+    def action_mean_with_diagnostics(self, observations, critic_obs=None, is_teacher=False, platform_mask=None):
         """PPO mean path; student latents retain their stop-gradient boundary."""
         if is_teacher:
             if critic_obs is None:
@@ -273,14 +281,20 @@ class ActorCriticMoECTS(nn.Module):
             with torch.no_grad():
                 latent, _ = self.student_moe_encoder(observations, self.student_height_scan(critic_obs))
         inputs = torch.cat((latent, self.get_current_observations(observations)), dim=-1)
+        if self.actor_type == "task_moe":
+            if is_teacher:
+                mean = self.actor.forward_selected(inputs, platform_mask)
+                weights = torch.stack((~platform_mask, platform_mask), dim=-1).to(dtype=mean.dtype)
+                return mean, weights, mean, torch.zeros_like(mean)
+            return self.actor.forward_with_diagnostics(inputs, detach_heads=True)
         if self.actor_type == "moe":
             return self.actor.forward_with_diagnostics(inputs)
         mean = self.actor(inputs)
         return mean, inputs.new_empty((inputs.shape[0], 0)), mean, torch.zeros_like(mean)
 
-    def act(self, observations, critic_obs=None, is_teacher=False):
+    def act(self, observations, critic_obs=None, is_teacher=False, platform_mask=None):
         mean, weights, coarse, correction = self.action_mean_with_diagnostics(
-            observations, critic_obs, is_teacher)
+            observations, critic_obs, is_teacher, platform_mask)
         self.actor_gate_weights = weights
         self.coarse_action_mean = coarse
         self.action_residual = correction
@@ -296,7 +310,7 @@ class ActorCriticMoECTS(nn.Module):
         """One deployment forward for actions and all routing/residual diagnostics."""
         latent, student_weights = self.student_moe_encoder(observations, height_scan)
         inputs = torch.cat((latent, self.get_current_observations(observations)), dim=-1)
-        if self.actor_type == "moe":
+        if self.actor_type in ("moe", "task_moe"):
             mean, actor_weights, coarse, correction = self.actor.forward_with_diagnostics(inputs)
         else:
             mean = self.actor(inputs)
@@ -332,13 +346,16 @@ class ActorCriticMoECTS(nn.Module):
     def get_expert_probabilities(self, observations, height_scan=None):
         return self.student_moe_encoder.get_expert_probabilities(observations, height_scan)
 
-    def get_actor_expert_probabilities(self, observations, critic_obs=None, is_teacher=False, height_scan=None):
+    def get_actor_expert_probabilities(self, observations, critic_obs=None, is_teacher=False, height_scan=None,
+                                       platform_mask=None):
         """Actor routing, distinct from the student's representation routing."""
-        if self.actor_type != "moe":
+        if self.actor_type == "mlp":
             return observations.new_empty((observations.shape[0], 0))
         if is_teacher:
             if critic_obs is None:
                 raise ValueError("Teacher routing requires current privileged observations")
+            if self.actor_type == "task_moe":
+                return self.action_mean_with_diagnostics(observations, critic_obs, True, platform_mask)[1]
             latent = self.teacher_encoder(critic_obs)
         else:
             with torch.no_grad():
