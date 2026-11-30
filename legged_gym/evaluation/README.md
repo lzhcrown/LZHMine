@@ -54,7 +54,17 @@ done
 
 组名可用 `g0_mlp`、`g1_student_moe`、`g2_actor_moe`、`g3_student_actor_moe`、`g4_critic_moe`、`g5_student_critic_moe`、`g6_actor_critic_moe`、`g7_all_moe`，或 `all`。G12 的基线和两个对照组分别使用 `--group g12_v1`、`--group g12_v2`、`--group g12_v3`，原版入口使用 `--group g12_high_platform`。新 v2、v3 的日志目录名分别是 `g12_v2_dreamwaq_highplatform` 和 `g12_v3_task_heads`。只看一个高台时指定单个名称，例如 `--terrain-types platform_110cm`。
 
-G7 高台奖励对照使用 `--group g7_platform1` 或 `--group g7_platform2`。两组默认测试平地、50 cm 凸台和 100 cm 凸台。要查看凹台，使用对应实验的 `play.py`，传入 `--platform_shape pit --platform_height 1.0 --platform_width 3.2` 即可回放 1 m 深凹台。
+G7 高台实验使用 `--group g7_platform1` 或 `--group g7_platform2`。两组都使用 Nezha 模型和 G7 MoE 策略，默认评测地形均为平地、50 cm 凸台和 100 cm 凸台，指令和通过判据由独立评测脚本统一指定。platform1 训练时有平地、凸台和凹台。当前 platform2 的训练地图全部为 4 m × 4 m 的中央凹坑，训练任务是从坑底爬出，最大名义坑深为 98 cm，机身目标净高为 0.53 m。其 100 cm 凸台通过率衡量策略从平地接近并爬上独立高台的迁移能力。
+
+`--group g7_platform2 --checkpoint -1` 默认从 `logs/nezha_moe_cts/g7_platform2_dreamwaq_cts_pit53/` 查找训练产生的检查点。以下命令只测 100 cm 凸台，将组名改为 `g7_platform1` 即可在相同条件下对照。
+
+```bash
+.venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
+  --group g7_platform2 --checkpoint -1 --terrain-types platform_100cm \
+  --speed 0.8 --seed 10 --episodes-per-terrain 20
+```
+
+要观察训练地图上的坑底出生与出坑动作，可运行 `.venv/bin/python experiments/g7_platform2/play.py --play_num_envs 1 --command_x 0.8 --no_export`。若要用同一固定几何比较两组，也可在各自的 `play.py` 中指定 `--platform_shape pit --platform_height 0.98 --platform_width 4.0`。这会启用独立的固定地形回放及穿越判据。
 
 ## 记录四条腿的实际关节角
 

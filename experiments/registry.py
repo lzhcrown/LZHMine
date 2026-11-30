@@ -33,18 +33,26 @@ ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + RESIDUAL_EXPERIMENT_KEYS + tuple(
 DEFAULT_EXPERIMENT = "g1_student_moe"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
-# Inference aliases for historical checkpoints whose original training recipe was retired.
+# Inference alias -> (training key, saved revision). Unversioned snapshots use None.
 ARCHIVED_PLATFORM_EXPERIMENTS = {
-    "g12_v2_legacy": "g12_v2", "g12_v3_legacy": "g12_v3",
-    "g12_v4": "g12_v4", "g12_v5": "g12_v5", "g12_v6": "g12_v6",
+    "g7_platform2_legacy": (G7_PLATFORM2_EXPERIMENT, None),
+    "g7_platform2_dreamwaq_cts_env": (G7_PLATFORM2_EXPERIMENT, "dreamwaq_cts_env"),
+    "g12_v2_legacy": (PLATFORM_V2_EXPERIMENT, None),
+    "g12_v3_legacy": (PLATFORM_V3_EXPERIMENT, None),
+    "g12_v4": ("g12_v4", None), "g12_v5": ("g12_v5", None), "g12_v6": ("g12_v6", None),
 }
 
 
+def archived_experiment_name(alias):
+    key, revision = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
+    return "nezha_moe_cts/" + (key if revision is None else key + "_" + revision)
+
+
 def validate_archived_checkpoint(alias, checkpoint):
-    source = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
+    source, revision = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
     saved = checkpoint.get("train_config", {}).get("runner", {})
-    if (saved.get("experiment_key") != source or saved.get("experiment_revision") is not None
-            or saved.get("experiment_name") != "nezha_moe_cts/" + source):
+    if (saved.get("experiment_key") != source or saved.get("experiment_revision") != revision
+            or saved.get("experiment_name") != archived_experiment_name(alias)):
         raise ValueError("Expected an original {} checkpoint for {}".format(source, alias))
     if not checkpoint.get("environment_config"):
         raise ValueError("Archived play requires the saved environment_config")
@@ -77,12 +85,12 @@ def get_experiment(key):
 
 def validate_experiment_revision(key, checkpoint):
     """Guard reward comparisons that share a policy shape, including reused names."""
-    if key in G7_PLATFORM_EXPERIMENT_KEYS:
+    if key == G7_PLATFORM1_EXPERIMENT:
         source = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
         if source != key:
             raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
         return
-    if key not in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+    if key not in (G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
         return
     revision = get_experiment(key).RUNNER["experiment_revision"]
     saved = checkpoint.get("train_config", {}).get("runner", {})

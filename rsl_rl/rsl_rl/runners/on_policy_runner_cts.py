@@ -386,12 +386,12 @@ class MoECTSOnPolicyRunner:
             "infos": infos,
             "initialization": self.initialization,
         }
-        curriculum = getattr(self.env, "wf_curriculum", None)
-        if getattr(curriculum, "uses_reward_command_curriculum", False):
+        command_profile = self._stateful_command_curriculum_profile()
+        if command_profile is not None:
             # Reward-driven ranges cannot be reconstructed from the iteration
             # clock, unlike WF's fixed-stage command curriculum.
             checkpoint["command_curriculum_state"] = {
-                "profile": "nezha_reward",
+                "profile": command_profile,
                 "ranges": copy.deepcopy(self.env.command_ranges),
             }
         # Atomic replacement prevents a partial checkpoint being treated as latest.
@@ -480,19 +480,30 @@ class MoECTSOnPolicyRunner:
         self._restore_training_progress(checkpoint)
         return self.initialization
 
+    def _stateful_command_curriculum_profile(self):
+        curriculum = getattr(self.env, "wf_curriculum", None)
+        if getattr(curriculum, "uses_reward_command_curriculum", False):
+            return "nezha_reward"
+        commands = getattr(getattr(self.env, "cfg", None), "commands", None)
+        if (hasattr(self.env, "command_ranges")
+                and getattr(commands, "curriculum_profile", None) == "dreamwaq_cts"
+                and commands.curriculum):
+            return "dreamwaq_cts"
+        return None
+
     def _restore_training_progress(self, checkpoint):
         self.current_learning_iteration = int(checkpoint.get("next_iter", checkpoint["iter"]))
         self.tot_timesteps = int(checkpoint.get("total_timesteps", 0))
         self.tot_time = float(checkpoint.get("total_time", 0.0))
         if hasattr(self.env, "common_step_counter"):
             self.env.common_step_counter = int(checkpoint.get("env_common_step_counter", 0))
-        curriculum = getattr(self.env, "wf_curriculum", None)
+        command_profile = self._stateful_command_curriculum_profile()
         command_state = checkpoint.get("command_curriculum_state")
-        if (getattr(curriculum, "uses_reward_command_curriculum", False)
-                and command_state is not None
-                and command_state.get("profile") == "nezha_reward"):
+        if (command_profile is not None and command_state is not None
+                and command_state.get("profile") == command_profile):
             self.env.command_ranges.update(copy.deepcopy(command_state["ranges"]))
-            curriculum.update_command_ranges()
+            if command_profile == "nezha_reward":
+                self.env.wf_curriculum.update_command_ranges()
         # Physics and per-environment histories are intentionally reinitialised.
         self.alg.storage.clear()
         if hasattr(self.alg.storage, "reset_temporal_history"):

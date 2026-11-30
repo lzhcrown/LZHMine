@@ -44,23 +44,23 @@ PYTHONPATH="$PWD:$PWD/rsl_rl" OMP_NUM_THREADS=1 \
 
 ## 训练
 
-### G7 平地与高台奖励对照
+### G7 高台训练
 
-两组都沿用 G7 的 Student、Actor、Critic 和 PPO 配置。两组平地使用相同的 G7 奖励，目标净高均为 0.50 m。每个回合按所在地形选择奖励，凸台和凹台共用本组的高台奖励。
+两组都使用 Nezha 轮腿模型、G7 的 MoE Student、Actor、Critic 和 G7 PPO。Dreamwaq `highplatform` 分支的 `m20_cts` 原版地图有 3 列凹坑，占 20 列的 15%。当前 `g7_platform2` 把全部 20 列用于该出坑任务，并将机身目标净高设为 0.53 m。两组的奖励、训练地形、指令和课程均有差异。
 
-| 实验 | 高台奖励配置 | 高台目标净高 |
+| 实验 | 训练地形和等级 | 奖励与目标净高 |
 |---|---|---|
-| [g7_platform1](experiments/g7_platform1/config.py) | G12_v1，惩罚滚转和偏航角速度，运动站姿使用绝对偏差和，权重 −0.05 | 0.52 m |
-| [g7_platform2](experiments/g7_platform2/config.py) | Dreamwaq `highplatform` 分支的 M20 配置，惩罚滚转和俯仰角速度，运动站姿使用 L2 范数，权重 −0.15 | 0.55 m |
+| [g7_platform1](experiments/g7_platform1/config.py) | 20 列中平地 8 列、凹台 6 列、凸台 6 列。沿用 G12_v1 的 0–19 级课程，高台直行指令为 0.5–1.0 m/s。 | 平地沿用 G7，目标 0.50 m。凸台和凹台沿用 G12_v1，目标 0.52 m，惩罚滚转及偏航角速度，运动站姿按关节绝对偏差和计分，权重 −0.05。 |
+| [g7_platform2](experiments/g7_platform2/config.py) | 20 列全为凹坑，800 个地块均训练爬出坑沿。课程 0–39 级，初始等级随机取 0–20。 | 使用 M20 CTS 的 17 项高台奖励及权重。机身相对局部平均地面的目标净高为 **0.53 m**，权重 −5。运动站姿采用 L2 范数，权重 −0.15。航向角误差平方的权重为 −3.5。 |
 
-训练地图共 20 列，平地 8 列、凹台 6 列、凸台 6 列。两组共享 G12_v1 的高台高度、0–19 级课程、升降级判据及 0.5–1.0 m/s 高台直行指令。使用相同种子从零开始训练可对照两套高台奖励。
+`g7_platform2` 的高台任务是在 8 m × 8 m 地块中央的 4 m × 4 m 方坑内出生，再爬出坑沿。第 `r` 级名义坑深为 `0.20 + 0.80 × r / 40` m，第 0、20、39 级分别为 20、60、98 cm，实际地形按 5 mm 高度栅格离散。凹坑指令的前进速度从 0–1.0 m/s 采样，横向速度和目标航向均为零。回合上限为 20 s。回合结束时，以地块出生参考点为原点计算水平位移 `D`。若 `D > 4 m` 则升一级。其余回合若 `D < 0.5 × 20 s × ‖当前平面速度指令‖` 则降一级，否则维持原级。超过 39 级后在同类地形的 0–39 级中随机重新分配。[地形生成](legged_gym/terrains/dreamwaq_highplatform.py)
 
 ```bash
 .venv/bin/python experiments/g7_platform1/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 .venv/bin/python experiments/g7_platform2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-TensorBoard 日志分别在 `logs/nezha_moe_cts/g7_platform1/` 和 `logs/nezha_moe_cts/g7_platform2/`。训练时查看 `Terrain/platform_block/level_mean` 与 `Terrain/platform_pit/level_mean`。两套奖励的权重和截断方式都会影响回合总分。比较攀爬能力时，使用相同台高、速度和种子下的通过率。
+TensorBoard 日志分别在 `logs/nezha_moe_cts/g7_platform1/` 和 `logs/nezha_moe_cts/g7_platform2_dreamwaq_cts_pit53/`。platform2 的出坑课程进度看 `Terrain/platform_pit/level_mean` 和 `Terrain/platform_pit/level_max`。比较两组攀上独立凸台的能力时，使用同一固定台高、速度和种子下的通过率。[固定地形评测](legged_gym/evaluation/README.md)
 
 ### G12 v1 高台与常规地形混合训练
 
@@ -68,7 +68,7 @@ TensorBoard 日志分别在 `logs/nezha_moe_cts/g7_platform1/` 和 `logs/nezha_m
 
 Nezha 的 WF 训练地图有 20 行难度、20 列地形。原随机障碍占用的第 14–17 列依次改为两列凹台、两列凸台，合计占全图的 20%。每个 9 m × 9 m 的格子中央有一个 3.2 m × 3.2 m 方台，四周留出平地。凹台的出生点在坑底中央，凸台的出生点在台前低处，初始朝向正对台面。
 
-训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在原 G0–G11 配置中均为 `0.05 + 0.225d` m，在 G12 和上述两组 G7 高台对照中均为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
+训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在原 G0–G11 配置中均为 `0.05 + 0.225d` m，在 G12 和 `g7_platform1` 中均为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
 
 G12 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.5–1.0 m/s 的前进命令。平地、楼梯及其余地形使用 G7 的奖励与命令采样。
 

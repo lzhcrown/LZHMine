@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, REPO_ROOT, get_experiment
+from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, REPO_ROOT, archived_experiment_name, get_experiment
 from legged_gym.scripts.export_nezha_moe_cts import resolve_checkpoint
 
 
@@ -22,7 +22,7 @@ def main():
     for key in args.groups:
         scripts = REPO_ROOT / "experiments"
         if key in ARCHIVED_PLATFORM_EXPERIMENTS:
-            experiment = "nezha_moe_cts/" + ARCHIVED_PLATFORM_EXPERIMENTS[key]
+            experiment = archived_experiment_name(key)
             entry = [str(scripts / "play_archived.py"), "--group", key]
         else:
             experiment = get_experiment(key).RUNNER["experiment_name"]

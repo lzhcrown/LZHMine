@@ -60,6 +60,40 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
         validate_checkpoint_policy({"policy_config": policy, "observation_config": schema}, policy)
 
 
+def assert_wf_warm_start_environment(restored, source_cfg, target_key):
+    assert restored.rewards.scales.stand_still == -3.1
+    expected_scales = platform_reward_scales()
+    if target_key == PLATFORM_V2_EXPERIMENT:
+        expected_scales = dreamwaq_highplatform_reward_scales()
+        assert restored.rewards.platform_base_height_target == .55
+        assert restored.rewards.platform_reward_profile == "dreamwaq_highplatform"
+    elif target_key != PLATFORM_EXPERIMENT:
+        expected_scales = platform_v1_reward_scales()
+        assert restored.rewards.platform_base_height_target == .52
+        assert getattr(restored.rewards, "platform_reward_profile", None) is None
+    assert restored.rewards.platform_scales == expected_scales
+    assert restored.rewards.base_height_target == source_cfg.rewards.base_height_target
+    assert not getattr(restored.rewards, "platform_climb", False)
+    assert restored.terrain.curriculum_rule == ("wf" if target_key == PLATFORM_EXPERIMENT else "dreamwaq")
+    expected_cap = 9 if target_key in SKILL_EXPERIMENT_KEYS else None
+    assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
+    assert (restored.terrain.num_rows, restored.terrain.difficulty_reference_rows) == (20, 10)
+    if target_key in G7_PLATFORM_EXPERIMENT_KEYS:
+        assert set(restored.terrain.wf_sub_terrains) == {"platform_pit", "platform_block", "flat"}
+    for kind in ("platform_pit", "platform_block"):
+        spec = restored.terrain.wf_sub_terrains[kind]
+        assert spec["proportion"] == (.30 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else .10)
+        assert spec["platform_height_range"] == [.20, .70]
+    assert "obstacles" not in restored.terrain.wf_sub_terrains
+    expected_commands = {
+        "lin_vel_x": [0.5, 1.0], "lin_vel_y": [0.0, 0.0], "ang_vel_yaw": [0.0, 0.0],
+        "heading_feedback": False,
+    }
+    assert restored.commands.wf_settings["terrain_max_command_ranges"]["high_platform"] == expected_commands
+    assert "high_platform" not in source_cfg.terrain.wf_sub_terrains
+    assert "high_platform" not in source_cfg.commands.wf_settings["terrain_max_command_ranges"]
+
+
 @pytest.mark.parametrize("target_key", PLATFORM_EXPERIMENT_KEYS)
 def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, target_key):
@@ -111,37 +145,18 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
             cpu_task_registry.make_env(group.TASK_NAME, args=args)
         args.map_encoder_checkpoint = stage_one_artifact(tmp_path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    assert restored.rewards.scales.stand_still == -3.1
-    expected_scales = platform_reward_scales()
-    if target_key in (G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT):
-        expected_scales = dreamwaq_highplatform_reward_scales()
-        assert restored.rewards.platform_base_height_target == .55
-        assert restored.rewards.platform_reward_profile == "dreamwaq_highplatform"
-    elif target_key != PLATFORM_EXPERIMENT:
-        expected_scales = platform_v1_reward_scales()
-        assert restored.rewards.platform_base_height_target == .52
-        assert getattr(restored.rewards, "platform_reward_profile", None) is None
-    assert restored.rewards.platform_scales == expected_scales
-    assert restored.rewards.base_height_target == source_cfg.rewards.base_height_target
-    assert not getattr(restored.rewards, "platform_climb", False)
-    assert restored.terrain.curriculum_rule == ("wf" if target_key == PLATFORM_EXPERIMENT else "dreamwaq")
-    expected_cap = 9 if target_key in SKILL_EXPERIMENT_KEYS else None
-    assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
-    assert (restored.terrain.num_rows, restored.terrain.difficulty_reference_rows) == (20, 10)
-    if target_key in G7_PLATFORM_EXPERIMENT_KEYS:
-        assert set(restored.terrain.wf_sub_terrains) == {"platform_pit", "platform_block", "flat"}
-    for kind in ("platform_pit", "platform_block"):
-        spec = restored.terrain.wf_sub_terrains[kind]
-        assert spec["proportion"] == (.30 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else .10)
-        assert spec["platform_height_range"] == [.20, .70]
-    assert "obstacles" not in restored.terrain.wf_sub_terrains
-    expected_commands = {
-        "lin_vel_x": [0.5, 1.0], "lin_vel_y": [0.0, 0.0], "ang_vel_yaw": [0.0, 0.0],
-        "heading_feedback": False,
-    }
-    assert restored.commands.wf_settings["terrain_max_command_ranges"]["high_platform"] == expected_commands
-    assert "high_platform" not in source_cfg.terrain.wf_sub_terrains
-    assert "high_platform" not in source_cfg.commands.wf_settings["terrain_max_command_ranges"]
+    if target_key == G7_PLATFORM2_EXPERIMENT:
+        assert restored.terrain.generator_profile == "dreamwaq_highplatform"
+        assert (restored.terrain.num_rows, restored.terrain.num_cols) == (40, 20)
+        assert restored.terrain.terrain_proportions == [0., 0., 0., 0., 0., 1.]
+        assert restored.commands.highplatform["lin_vel_x_pos"] == [0., 1.]
+        assert restored.rewards.scales.stand_still == -.5
+        assert restored.rewards.base_height_target == restored.rewards.platform_base_height_target == .53
+        assert restored.rewards.platform_scales == dreamwaq_highplatform_reward_scales()
+        noise = {term["name"]: term["noise"] for term in env.observation_config["proprioceptive_terms"]}
+        assert (noise["joint_pos"], noise["joint_vel"]) == (.01, 1.5)
+    else:
+        assert_wf_warm_start_environment(restored, source_cfg, target_key)
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
     assert target.policy_config["critic_task_count"] == (1 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else 2)
@@ -290,7 +305,7 @@ def test_platform_group_transfer_requires_warm_start_and_preserves_compatible_we
                 train_cfg=configure_experiment(train_namespace(source_config, path), source_key), log_root=None)
 
 
-@pytest.mark.parametrize("target_key", PLATFORM_EXPERIMENT_KEYS)
+@pytest.mark.parametrize("target_key", [key for key in PLATFORM_EXPERIMENT_KEYS if key != G7_PLATFORM2_EXPERIMENT])
 def test_high_platform_and_locomotion_commands_in_the_same_resample(actual_config_module, target_key):
     env = make_env(("flat",) * 32)
     group_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())

@@ -40,7 +40,7 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
-from experiments.registry import (G7_PLATFORM_EXPERIMENT_KEYS, PLATFORM_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT,
+from experiments.registry import (G7_PLATFORM2_EXPERIMENT, G7_PLATFORM_EXPERIMENT_KEYS, PLATFORM_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT,
                                   VERSIONED_PLATFORM_EXPERIMENT_KEYS, clone_config, get_experiment,
                                   validate_experiment_revision)
 from .helpers import (
@@ -242,12 +242,18 @@ class TaskRegistry:
                 validate_initialization_source(checkpoint, class_to_dict(train_cfg.policy))
             else:
                 self._validate_experiment_checkpoint(train_cfg, checkpoint)
-            if "environment_config" in checkpoint:
-                self.restore_environment_config(env_cfg, checkpoint["environment_config"], warm_start=bool(init_path))
-            # Keep the source schema (including its scales and history) as the
-            # base for any target-specific extension before buffers are created.
-            env_cfg.env.observation_config = copy.deepcopy(checkpoint["observation_config"])
             experiment_key = getattr(train_cfg.runner, "experiment_key", None)
+            saved_environment = checkpoint.get("environment_config", {})
+            # The native M20 curriculum and WF each own their commands, physics
+            # and sensor noise. Transfer weights across these environments.
+            keep_target_environment = init_path and (
+                experiment_key == G7_PLATFORM2_EXPERIMENT
+                or saved_environment.get("terrain", {}).get("generator_profile") == "dreamwaq_highplatform"
+            )
+            if not keep_target_environment:
+                if saved_environment:
+                    self.restore_environment_config(env_cfg, saved_environment, warm_start=bool(init_path))
+                env_cfg.env.observation_config = copy.deepcopy(checkpoint["observation_config"])
             if init_path and experiment_key in PLATFORM_EXPERIMENT_KEYS:
                 # The source snapshot may use a different terrain mix or climbing reward.
                 get_experiment(experiment_key).configure_environment(env_cfg)

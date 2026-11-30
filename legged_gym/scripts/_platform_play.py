@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from legged_gym.terrains.wf import default_wf_sub_terrains, make_height_field
+from legged_gym.terrains.dreamwaq_highplatform import PROFILE as DREAMWAQ_TERRAIN
 
 
 def wf_obstacle_bounds(terrain, cfg, row, col):
@@ -62,8 +63,9 @@ def configure_fixed_platform(terrain, shape, height, num_envs, width=None):
         return None
     if shape not in ("block", "pit") or height is None:
         raise ValueError("Supply both --platform_shape {block,pit} and --platform_height METRES")
-    if terrain.mesh_type not in ("trimesh", "heightfield") or terrain.generator_profile != "legbot_wf":
-        raise ValueError("Fixed platform play requires a WF trimesh or heightfield")
+    native_dreamwaq = terrain.generator_profile == DREAMWAQ_TERRAIN
+    if terrain.mesh_type not in ("trimesh", "heightfield") or terrain.generator_profile not in ("legbot_wf", DREAMWAQ_TERRAIN):
+        raise ValueError("Fixed platform play requires a WF or Dreamwaq trimesh or heightfield")
     if not math.isfinite(height) or height <= 0:
         raise ValueError("--platform_height must be finite and positive")
     samples = round(height / terrain.vertical_scale)
@@ -74,6 +76,8 @@ def configure_fixed_platform(terrain, shape, height, num_envs, width=None):
     # Older maps store scattered obstacles or a pit under 'high_platform'.
     if kind not in specs:
         specs[kind] = default_wf_sub_terrains()[kind]
+    if native_dreamwaq and width is None:
+        width = 4.0  # Native M20 pits span four metres.
     if width is not None:
         if not math.isfinite(width) or width <= 0:
             raise ValueError("--platform_width must be finite and positive")
@@ -88,6 +92,8 @@ def configure_fixed_platform(terrain, shape, height, num_envs, width=None):
             raise ValueError("--platform_width must cover the WF pit spawn height sampling window")
         specs[kind]["platform_width"] = actual_width
     specs[kind].update(proportion=1.0, platform_height_range=[height, height], round_height=True)
+    # Explicit tests use the same fixed course and completion rule as other groups.
+    terrain.generator_profile = "legbot_wf"
     terrain.wf_sub_terrains = specs
     terrain.terrain_proportions = [spec["proportion"] for spec in specs.values()]
     terrain.curriculum = False

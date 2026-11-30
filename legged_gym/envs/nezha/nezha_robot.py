@@ -26,12 +26,12 @@ class NezhaRobot(LeggedRobot):
 
     @property
     def _uses_dreamwaq_highplatform_rewards(self):
-        return (getattr(self.cfg.rewards, "platform_reward_profile", None) == "dreamwaq_highplatform"
+        return (getattr(self.cfg.rewards, "platform_reward_profile", None) in ("dreamwaq_highplatform", "dreamwaq_cts")
                 and bool(self.platform_scales))
 
     @property
     def uses_shared_platform_rewards(self):
-        return getattr(self.cfg.rewards, "platform_reward_profile", None) == "shared_platform"
+        return getattr(self.cfg.rewards, "platform_reward_profile", None) in ("shared_platform", "dreamwaq_cts")
 
     def _parse_cfg(self, cfg):
         super()._parse_cfg(cfg)
@@ -676,11 +676,16 @@ class NezhaRobot(LeggedRobot):
     def _platform_heading_error(self):
         forward = quat_apply(self.root_states[:, 3:7], self.forward_vec)
         heading = torch.atan2(forward[:, 1], forward[:, 0])
-        return wrap_to_pi(self.cfg.rewards.platform_heading_target - heading)
+        target = (self.commands[:, 3] if getattr(self.cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts"
+                  else self.cfg.rewards.platform_heading_target)
+        return wrap_to_pi(target - heading)
 
     def _update_platform_heading_command(self):
         # Fixed-command play and benchmark rollouts take an explicit body yaw rate.
         if not self.cfg.commands.curriculum or "highplatform_yaw" not in self.platform_scales:
+            return
+        if getattr(self.cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts":
+            # M20 updates heading once before scoring, including on the reset step.
             return
         platform_commands = self.cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]
         # Older v2 checkpoints enabled heading feedback together with the yaw reward.
@@ -690,7 +695,7 @@ class NezhaRobot(LeggedRobot):
         self.commands[:, 2] = torch.where(self.high_platform_mask, rate, self.commands[:, 2])
 
     def _reward_highplatform_yaw(self):
-        return self._platform_heading_error().square()
+        return self.high_platform_mask * self._platform_heading_error().square()
 
     def _reward_base_height(self):
         target = self.cfg.rewards.base_height_target
@@ -713,11 +718,11 @@ class NezhaRobot(LeggedRobot):
         cost = self.dof_vel[:, self.LEG_JOINT_IDS].square().sum(dim=1)
         if self._uses_dreamwaq_highplatform_rewards:
             wheel_cost = (0.1 * self.dof_vel[:, self.wheel_indices]).square().sum(dim=1)
-            cost = cost + self.high_platform_mask * wheel_cost
+            cost = cost + (wheel_cost if self.uses_shared_platform_rewards else self.high_platform_mask * wheel_cost)
         return cost
 
     def _reward_dof_vel_limits(self):
-        if not self._uses_dreamwaq_highplatform_rewards:
+        if not self._uses_dreamwaq_highplatform_rewards or self.uses_shared_platform_rewards:
             return super()._reward_dof_vel_limits()
         fraction = torch.where(self.high_platform_mask[:, None], 0.95, self.cfg.rewards.soft_dof_vel_limit)
         return (self.dof_vel.abs() - fraction * self.dof_vel_limits).clamp(0.0, 1.0).sum(dim=1)
@@ -726,7 +731,9 @@ class NezhaRobot(LeggedRobot):
         if not self._uses_dreamwaq_highplatform_rewards:
             return super()._reward_run_still()
         leg_error = (self.dof_pos - self.default_dof_pos)[:, self.LEG_JOINT_IDS]
-        cost = torch.where(self.high_platform_mask, leg_error.norm(dim=1), leg_error.abs().sum(dim=1))
+        cost = leg_error.norm(dim=1)
+        if not self.uses_shared_platform_rewards:
+            cost = torch.where(self.high_platform_mask, cost, leg_error.abs().sum(dim=1))
         return cost * (self.commands[:, :2].norm(dim=1) > 0.1)
 
     def _reward_dof_pos_limits(self):

@@ -21,6 +21,8 @@ from rsl_rl.utils.cts_observations import (
 
 
 class NezhaMoECTSEnv(NezhaRobot):
+    refresh_kinematics_after_callback = True
+
     def __init__(self, cfg, sim_params, physics_engine, sim_device, headless):
         provided = getattr(cfg.env, "observation_config", None)
         self.observation_config = deepcopy(
@@ -132,11 +134,12 @@ class NezhaMoECTSEnv(NezhaRobot):
     def _after_physics_substep(self):
         """Evaluation hook after simulator DOF state refresh, before reset."""
 
-    def _refresh_base_kinematics(self):
-        self.base_quat[:] = self.root_states[:, 3:7]
-        self.base_lin_vel[:] = quat_rotate_inverse(self.base_quat, self.root_states[:, 7:10])
-        self.base_ang_vel[:] = quat_rotate_inverse(self.base_quat, self.root_states[:, 10:13])
-        self.projected_gravity[:] = quat_rotate_inverse(self.base_quat, self.gravity_vec)
+    def _refresh_base_kinematics(self, ids=slice(None)):
+        quat = self.root_states[ids, 3:7]
+        self.base_quat[ids] = quat
+        self.base_lin_vel[ids] = quat_rotate_inverse(quat, self.root_states[ids, 7:10])
+        self.base_ang_vel[ids] = quat_rotate_inverse(quat, self.root_states[ids, 10:13])
+        self.projected_gravity[ids] = quat_rotate_inverse(quat, self.gravity_vec[ids])
 
     def post_physics_step(self):
         self.gym.refresh_actor_root_state_tensor(self.sim)
@@ -148,8 +151,8 @@ class NezhaMoECTSEnv(NezhaRobot):
         self.feet_pos = bodies[:, self.feet_indices, 0:3]
         self.feet_vel = bodies[:, self.feet_indices, 7:10]
         self._post_physics_step_callback()
-        # Push randomization changes root velocity inside the callback.
-        self._refresh_base_kinematics()
+        if self.refresh_kinematics_after_callback:
+            self._refresh_base_kinematics()
         self.check_termination()
         self.compute_reward()
         env_ids = self.reset_buf.nonzero(as_tuple=False).flatten()
@@ -182,7 +185,7 @@ class NezhaMoECTSEnv(NezhaRobot):
         self.joint_pos_target[env_ids] = 0.0
         # Indexed setters already update root/dof tensors. Recompute derived
         # state from those reset values, without re-reading stale Gym tensors.
-        self._refresh_base_kinematics()
+        self._refresh_base_kinematics(env_ids)
         self.measured_heights = self._get_heights()
         self.base_height = (self.root_states[:, 2:3] - self.measured_heights).mean(dim=-1)
 

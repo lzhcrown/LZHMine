@@ -4,6 +4,7 @@ import numpy as np
 from isaacgym import gymtorch
 import torch
 
+from legged_gym.envs.nezha.dreamwaq_cts_env import DreamwaqCTSNezhaEnv
 from legged_gym.envs.nezha.nezha_moe_cts_env import NezhaMoECTSEnv
 from legged_gym.evaluation.geometry import wheel_geometry_from_cfg
 from legged_gym.evaluation.timing import MAX_ATTEMPT_SECONDS, attempt_step_limit
@@ -23,7 +24,8 @@ class StudentPlayEnv(NezhaMoECTSEnv):
         super().__init__(cfg=cfg, **kwargs)
         self.play_step_limit = attempt_step_limit(MAX_ATTEMPT_SECONDS, self.dt)
         self.play_success = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
-        if hasattr(getattr(self, "terrain", None), "tile_types"):
+        if (hasattr(getattr(self, "terrain", None), "tile_types")
+                and cfg.terrain.generator_profile == "legbot_wf"):
             self._prepare_play_courses()
 
     def terrain_names(self):
@@ -132,7 +134,8 @@ class StudentPlayEnv(NezhaMoECTSEnv):
             self.root_states[:, 9], self.base_ang_vel[:, :2])
 
     def check_termination(self):
-        super().check_termination()
+        # Playback always scores the same fall, landing and timeout conditions.
+        NezhaMoECTSEnv.check_termination(self)
         failed = self.fail_buf > self.cfg.env.fail_to_terminal_time_s / self.dt
         if self.traversal is not None:
             self.play_success.copy_(self._landed() & ~failed)
@@ -150,3 +153,7 @@ class StudentPlayEnv(NezhaMoECTSEnv):
         if self.joint_angles is not None:
             # The indexed reset later in this same control step overwrites dof_pos.
             self.joint_angles.sample(terminal_reasons=self.terminal_reasons)
+
+
+class DreamwaqStudentPlayEnv(StudentPlayEnv, DreamwaqCTSNezhaEnv):
+    """Use platform2 actuators and push timing with the standard play course and commands."""

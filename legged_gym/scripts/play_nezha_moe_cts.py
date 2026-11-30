@@ -20,7 +20,8 @@ from legged_gym.utils import get_args, task_registry
 from legged_gym.scripts._joint_angles import open_joint_angles
 from legged_gym.scripts._platform_play import configure_fixed_platform
 from legged_gym.scripts._platform_trace import open_platform_trace
-from legged_gym.scripts._play_env import StudentPlayEnv
+from legged_gym.scripts._play_env import DreamwaqStudentPlayEnv, StudentPlayEnv
+from legged_gym.terrains.dreamwaq_highplatform import PROFILE as DREAMWAQ_TERRAIN
 from legged_gym.evaluation.timing import MAX_ATTEMPT_SECONDS
 from legged_gym.scripts.export_nezha_moe_cts import DEFAULT_EXPORT_PATH, resolve_checkpoint
 from rsl_rl.utils.cts_checkpoint import (
@@ -129,7 +130,9 @@ def play(args, task_name=TASK_NAME, export_path=None,
     for name, value in (("lin_vel_x", args.command_x), ("lin_vel_y", args.command_y), ("ang_vel_yaw", args.command_yaw)):
         setattr(env_cfg.commands.ranges, name, [value, value])
     env_cfg.terrain.mesh_type = args.terrain
-    env_cfg.terrain.curriculum = False
+    # Assemble M20's original row/column map for native play. Explicit fixed
+    # courses override the generator below. Neither mode promotes during play.
+    env_cfg.terrain.curriculum = env_cfg.terrain.generator_profile == DREAMWAQ_TERRAIN and args.terrain != "plane"
     env_cfg.terrain.measure_heights = True
     height = configure_fixed_platform(env_cfg.terrain, args.platform_shape, args.platform_height,
                                       args.play_num_envs, args.platform_width)
@@ -142,7 +145,10 @@ def play(args, task_name=TASK_NAME, export_path=None,
             if name.startswith("randomize_") or name in ("disturbance", "push_robots", "delay"):
                 if isinstance(getattr(env_cfg.domain_rand, name), bool):
                     setattr(env_cfg.domain_rand, name, False)
-    env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=StudentPlayEnv)
+    play_env = (DreamwaqStudentPlayEnv if getattr(env_cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts"
+                else StudentPlayEnv)
+    env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=play_env)
+    env.cfg.terrain.curriculum = False
     env.reset()
     policy = policy_from_checkpoint(checkpoint, device=env.device).eval()
     if policy.num_actor_obs != env.num_obs:

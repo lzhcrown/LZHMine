@@ -22,6 +22,13 @@ def base_policy_config(config):
             if key not in WARM_START_TARGET_KEYS}
 
 
+def _inference_schema(schema):
+    """Training-time joint sensor noise does not change the deployed policy inputs."""
+    terms = [dict(term, noise=0.) if term["name"] in ("joint_pos", "joint_vel") else term
+             for term in schema["proprioceptive_terms"]]
+    return dict(schema, proprioceptive_terms=terms)
+
+
 def transfer_skill_inputs(state, checkpoint, target_policy, target_schema):
     """Transfer only canonical, trailing skill inputs between compatible schemas.
 
@@ -35,9 +42,10 @@ def transfer_skill_inputs(state, checkpoint, target_policy, target_schema):
     base = base_policy_config(checkpoint["policy_config"])
     current, history, privileged = observation_dimensions(target_schema)
     source_current, source_history, source_privileged = observation_dimensions(source_schema)
-    if source_schema != target_schema:
+    if _inference_schema(source_schema) != _inference_schema(target_schema):
         student_has_id = any(term["name"] == "skill_id" for term in target_schema["proprioceptive_terms"])
-        if add_skill_id(source_schema, privileged_only=not student_has_id) != target_schema:
+        extended_schema = add_skill_id(source_schema, privileged_only=not student_has_id)
+        if _inference_schema(extended_schema) != _inference_schema(target_schema):
             raise ValueError("Initialization observation schema differs from checkpoint")
         base.update(num_one_step_obs=current, num_actor_obs=history, num_critic_obs=privileged,
                     observation_dims=[term["dim"] for term in target_schema["proprioceptive_terms"]])

@@ -17,7 +17,8 @@ configure_runtime()
 import torch
 
 from experiments.registry import (
-    DEFAULT_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT, export_path, get_experiment,
+    ARCHIVED_PLATFORM_EXPERIMENTS, DEFAULT_EXPERIMENT, G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
+    PLATFORM_V3_EXPERIMENT, archived_experiment_name, export_path, get_experiment,
 )
 from rsl_rl.utils.cts_checkpoint import (
     load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_actor, validate_checkpoint_policy,
@@ -52,12 +53,13 @@ def _newer_checkpoint(first, second):
 
 
 def _uploaded_model(logs, experiment):
-    # g12_v2/v3 were reused after the original recipes were retired. A short
-    # upload folder may contain either recipe, so read the saved runner identity.
-    for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+    # A short upload folder may contain more than one revision of a training recipe.
+    for key in (G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
         current = get_experiment(key).RUNNER
-        original = "nezha_moe_cts/" + key
-        if experiment not in (current["experiment_name"], original):
+        names = {rev: archived_experiment_name(alias)
+                 for alias, (source, rev) in ARCHIVED_PLATFORM_EXPERIMENTS.items() if source == key}
+        names[current["experiment_revision"]] = current["experiment_name"]
+        if experiment not in names.values():
             continue
 
         def matches(path):
@@ -65,15 +67,15 @@ def _uploaded_model(logs, experiment):
             if runner.get("experiment_key") != key:
                 raise ValueError("Checkpoint in {} has a different experiment key".format(path))
             revision = runner.get("experiment_revision")
-            if revision not in (None, current["experiment_revision"]):
+            if revision not in names:
                 raise ValueError("Unknown checkpoint revision {!r} in {}".format(revision, path))
-            saved_name = current["experiment_name"] if revision is not None else original
+            saved_name = names[revision]
             if runner.get("experiment_name") != saved_name:
                 raise ValueError("Inconsistent experiment name and revision in {}".format(path))
             return saved_name == experiment
 
         uploaded = _latest_model(logs / key, matches)
-        if experiment != original:
+        if experiment != names[None]:
             uploaded = _newer_checkpoint(uploaded, _latest_model(logs / Path(experiment).name))
         return uploaded
     return _latest_model(logs / Path(experiment).name)
