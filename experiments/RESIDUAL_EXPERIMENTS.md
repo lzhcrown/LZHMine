@@ -13,7 +13,7 @@
 
 四组沿用 g7：Student、Actor、Critic 各 8 个稠密专家和各自独立的门控，Teacher 仍为 MLP。g8 是“给予相同额外训练预算”的基线；旧 g7 的 20000 轮模型可作为起点参照，但不能独自承担残差收益的训练对照。
 
-每组目录都提供 config.py、train.py、play.py、export.py、simulate.py。
+每组目录都提供 config.py、train.py、play.py 和 export.py。MuJoCo 通过统一配置选择策略，操作见[部署说明](../deploy/readme.md)。
 
 ## 2. 网络与损失
 

@@ -98,7 +98,7 @@ def test_complete_factorial_only_changes_structure_and_run_metadata(actual_confi
         assert {field: value["policy"][field] for field in STRUCTURE_FIELDS} == expected_policy(key)
         assert value["runner"]["experiment_key"] == key
         assert value["runner"]["experiment_name"] == "nezha_moe_cts/" + key
-        assert export_path(key).endswith("/nezha/policy/" + key + "/policy.pt")
+        assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
         for field in STRUCTURE_FIELDS:
             value["policy"].pop(field)
         for field in experiment.RUNNER:
@@ -212,7 +212,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     for key, config in (("g12_v1", v1_train), ("g13_v1", frozen_train), ("g13_v2", map_train)):
         assert config.runner.experiment_key == config.runner.run_name == config.runner.wandb_group == key
         assert config.runner.experiment_name == "nezha_moe_cts/" + key
-        assert export_path(key).endswith("/nezha/policy/" + key + "/policy.pt")
+        assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
     general_env, _ = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
     assert config_dict(cpu_task_registry, v1_env.rewards) == dict(
         config_dict(cpu_task_registry, general_env.rewards),
@@ -294,6 +294,49 @@ def test_latest_resolution_stays_inside_selected_experiment(
     assert export_script.resolve_checkpoint(
         experiment=get_experiment(key).RUNNER["experiment_name"],
     ) == expected[key]
+
+
+def test_uploaded_reused_group_routes_by_saved_recipe(tmp_path, monkeypatch):
+    from experiments.registry import validate_archived_checkpoint
+
+    monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
+    directory = tmp_path / "logs/g12_v2"
+    directory.mkdir(parents=True)
+    older = directory / "model_20000.pt"
+    newer = directory / "model_3000.pt"
+    older.touch()
+    newer.touch()
+    original_name = "nezha_moe_cts/g12_v2"
+    current = get_experiment("g12_v2").RUNNER
+    saved = {
+        older: {"train_config": {"runner": {"experiment_key": "g12_v2", "experiment_name": original_name}},
+                "environment_config": {"env": {}}},
+        newer: {"train_config": {"runner": current}, "environment_config": {"env": {}}},
+    }
+    monkeypatch.setattr(export_script, "load_cts_checkpoint", lambda path, map_location: saved[Path(path)])
+    assert export_script.resolve_checkpoint(experiment=current["experiment_name"]) == str(newer)
+    assert export_script.resolve_checkpoint(experiment=original_name) == str(older)
+    validate_archived_checkpoint("g12_v2_legacy", saved[older])
+    with pytest.raises(ValueError, match="original g12_v2"):
+        validate_archived_checkpoint("g12_v2_legacy", saved[newer])
+    with pytest.raises(ValueError, match="original g12_v3"):
+        validate_archived_checkpoint("g12_v3_legacy", saved[older])
+
+
+def test_upload_competes_with_newest_training_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
+    experiment = "nezha_moe_cts/g12_v1"
+    upload = tmp_path / "logs/g12_v1/model_20000.pt"
+    upload.parent.mkdir(parents=True)
+    upload.write_bytes(b"upload")
+    assert export_script.resolve_checkpoint(experiment=experiment) == str(upload)
+    run = tmp_path / "logs" / experiment / "training"
+    run.mkdir(parents=True)
+    (run / "model_20000.pt").write_bytes(b"run")
+    with pytest.raises(ValueError, match="explicit checkpoint"):
+        export_script.resolve_checkpoint(experiment=experiment)
+    (run / "model_21000.pt").touch()
+    assert export_script.resolve_checkpoint(experiment=experiment) == str(run / "model_21000.pt")
 
 
 @pytest.fixture(scope="module")

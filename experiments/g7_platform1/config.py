@@ -15,7 +15,7 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", KEY],
     "wandb_notes": "G7 on flat ground, platform pits and blocks with the G12 v1 high-platform reward.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 
 
 def configure_platform_terrain(terrain):

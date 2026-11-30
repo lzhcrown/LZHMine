@@ -14,7 +14,7 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", KEY],
     "wandb_notes": "M20 terrain progression and high-platform rewards with MUJICA vertical speed and roll/yaw rate costs.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 
 
 def configure_environment(cfg):

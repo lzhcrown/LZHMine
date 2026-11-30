@@ -6,9 +6,6 @@ not required.
 """
 
 import argparse
-import glob
-import hashlib
-import json
 import os
 import sys
 import threading
@@ -35,10 +32,13 @@ COMMAND_MIN = np.asarray([-1.0, -0.6, -1.0], dtype=np.float32)
 COMMAND_MAX = np.asarray([1.0, 0.6, 1.0], dtype=np.float32)
 
 
+TERRAIN_NAMES = ("stairs_25cm", "stairs_30cm", "platform_90cm", "platform_100cm")
+
+
 class KeyboardCommandController:
     """Thread-safe velocity commands updated by MuJoCo's viewer callback."""
 
-    def __init__(self, initial, linear_step=0.1, yaw_step=0.1, terrain_names=()):
+    def __init__(self, initial, linear_step=0.1, yaw_step=0.1):
         self._lock = threading.Lock()
         self._commands = np.clip(
             np.asarray(initial, dtype=np.float32), COMMAND_MIN, COMMAND_MAX
@@ -46,16 +46,12 @@ class KeyboardCommandController:
         self._linear_step = float(linear_step)
         self._yaw_step = float(yaw_step)
         self._reset_requested = False
-        self._terrain_names = tuple(terrain_names)
+        self.quit_requested = threading.Event()
         self._terrain_requested = None
 
     def get(self):
         with self._lock:
             return self._commands.copy()
-
-    def stop(self):
-        with self._lock:
-            self._commands.fill(0.0)
 
     def consume_reset_request(self):
         with self._lock:
@@ -66,6 +62,9 @@ class KeyboardCommandController:
             return requested, terrain_index
 
     def on_key(self, keycode):
+        if keycode == 256:  # GLFW_KEY_ESCAPE
+            self.quit_requested.set()
+            return
         key = chr(keycode).upper() if 0 <= keycode < 256 else ""
         with self._lock:
             if key == "W":
@@ -86,7 +85,7 @@ class KeyboardCommandController:
                 self._commands.fill(0.0)
                 self._reset_requested = True
                 self._terrain_requested = None
-            elif key in tuple("123456789") and int(key) <= len(self._terrain_names):
+            elif key in ("1", "2", "3", "4"):
                 self._commands.fill(0.0)
                 self._terrain_requested = int(key) - 1
                 self._reset_requested = True
@@ -117,39 +116,6 @@ def _resolve_config(path):
     return os.path.join(DEPLOY_DIR, "configs", config_name)
 
 
-def _resolve_policy(path):
-    resolved = _resolve(path)
-    if resolved and os.path.isfile(resolved):
-        return resolved
-    # A frequent command-line typo is to omit the final ``t`` in policy.pt.
-    # Accept it when the intended file is unambiguous and report the repair.
-    if resolved and resolved.endswith(".p"):
-        corrected = resolved + "t"
-        if os.path.isfile(corrected):
-            print(f"policy path ended in '.p'; using: {corrected}")
-            return corrected
-    # Also allow callers to pass an export directory instead of the file.
-    if resolved and os.path.isdir(resolved):
-        candidate = os.path.join(resolved, "policy.pt")
-        if os.path.isfile(candidate):
-            print(f"policy export directory supplied; using: {candidate}")
-            return candidate
-    if resolved and os.path.basename(os.path.dirname(resolved)) == "latest":
-        exported_root = os.path.dirname(os.path.dirname(resolved))
-        candidates = [
-            candidate
-            for candidate in glob.glob(
-                os.path.join(exported_root, "*", os.path.basename(resolved))
-            )
-            if os.path.isfile(candidate)
-        ]
-        if candidates:
-            selected = max(candidates, key=os.path.getmtime)
-            print(f"latest export alias is absent; using: {selected}")
-            return selected
-    return resolved
-
-
 def _require_file(path, description):
     if not os.path.isfile(path):
         raise FileNotFoundError(
@@ -163,85 +129,15 @@ def _load_config(path):
         return yaml.safe_load(stream)
 
 
-def _terrain_course_spawn(mujoco, model, cfg, initial_base_height):
-    """Validate the fixed terrain course and return its flat staging spawn."""
-    if model.nhfield == 0:
-        return np.asarray([0.0, 0.0, initial_base_height]), None
-    metadata_path = _resolve(cfg.get("terrain_metadata_path"))
-    if not metadata_path or not os.path.isfile(metadata_path):
-        raise FileNotFoundError(
-            "Terrain-course metadata is absent. Generate it with: "
-            "python deploy/deploy_mujoco/tools/generate_terrain_course.py"
-        )
-    with open(metadata_path, "r", encoding="utf-8") as stream:
-        metadata = json.load(stream)
-
-    binary_shape = tuple(int(value) for value in metadata["binary_shape"])
-    model_shape = (
-        int(model.hfield_nrow[0]),
-        int(model.hfield_ncol[0]),
-    )
-    if model_shape != binary_shape:
-        raise RuntimeError(
-            f"MuJoCo heightfield shape {model_shape} does not match "
-            f"training metadata {binary_shape}"
-        )
-
-    hfield_address = int(model.hfield_adr[0])
-    hfield_count = model_shape[0] * model_shape[1]
-    loaded_hfield = np.asarray(
-        model.hfield_data[hfield_address : hfield_address + hfield_count],
-        dtype=np.float32,
-    )
-    loaded_digest = hashlib.sha256(loaded_hfield.tobytes()).hexdigest()
-    if loaded_digest != metadata["binary_data_sha256"]:
-        raise RuntimeError(
-            "Loaded MuJoCo height samples differ from the exported training "
-            "terrain course; rerun python "
-            "deploy/deploy_mujoco/tools/generate_terrain_course.py"
-        )
-
-    expected_size = np.asarray(metadata["hfield_size"], dtype=np.float64)
-    if not np.allclose(model.hfield_size[0], expected_size, atol=1e-9):
-        raise RuntimeError(
-            f"MuJoCo hfield size {model.hfield_size[0]} does not match "
-            f"training metadata {expected_size}"
-        )
-    terrain_geom_id = mujoco.mj_name2id(
-        model, mujoco.mjtObj.mjOBJ_GEOM, "training_terrain"
-    )
-    if terrain_geom_id < 0:
-        raise RuntimeError("MuJoCo scene is missing geom 'training_terrain'")
-    expected_position = np.asarray(metadata["hfield_position"], dtype=np.float64)
-    if not np.allclose(model.geom_pos[terrain_geom_id], expected_position, atol=1e-9):
-        raise RuntimeError(
-            f"MuJoCo terrain position {model.geom_pos[terrain_geom_id]} does "
-            f"not match training metadata {expected_position}"
-        )
-    ground_position = np.asarray(
-        metadata["spawn_ground_position"], dtype=np.float64
-    )
-    position = ground_position + np.asarray([0.0, 0.0, initial_base_height])
-    description = {
-        "profile": metadata.get("profile", "terrain_course"),
-        "spawn": position,
-        "lanes": metadata["lanes"],
-        "sha256": metadata["height_field_sha256"],
-    }
-    return position, description
-
-
-def _terrain_lane_spawn(description, lane_name):
-    """Align the flat staging spawn with a named evaluation lane."""
-    if description is None:
-        raise ValueError("--terrain requires a scene with terrain-course metadata")
-    for lane in description["lanes"]:
-        if lane["name"] == lane_name:
-            position = description["spawn"].copy()
-            position[1] = lane["y_center_m"]
-            return position
-    available = ", ".join(lane["name"] for lane in description["lanes"])
-    raise ValueError(f"Unknown terrain {lane_name!r}; choose one of: {available}")
+def _terrain_spawns(model, base_height):
+    """Use the ground-level sites in the MJCF as the lane starting positions."""
+    positions = {}
+    for name in TERRAIN_NAMES:
+        site = model.site(f"spawn_{name}")
+        if site.bodyid[0] != 0:
+            raise ValueError(f"Lane spawn_{name} must be a fixed world site")
+        positions[name] = site.pos + [0., 0., base_height]
+    return positions
 
 
 def _joint_addresses(mujoco, model, joint_names):
@@ -336,7 +232,7 @@ def _settle_robot(
     mujoco.mj_forward(model, data)
 
 
-def run(args, expected_policy=None):
+def run(args):
     if args.headless and args.duration <= 0:
         raise ValueError(
             "Headless simulation requires --duration to be greater than zero."
@@ -355,15 +251,19 @@ def run(args, expected_policy=None):
     config_path = _resolve_config(args.config)
     _require_file(config_path, "Deployment config")
     cfg = _load_config(config_path)
-    model_path = _resolve(args.model or cfg.get("model_path"))
-    policy_path = _resolve_policy(args.policy or cfg.get("policy_path"))
+    model_path = _resolve(cfg.get("model_path"))
+    policy_path = _resolve(cfg.get("policy_path"))
     if not model_path:
-        raise ValueError("Set model_path in the config or pass --model <nezha.mjcf>")
+        raise ValueError("Set model_path in the deployment YAML")
     if not policy_path:
-        raise ValueError("Set policy_path in the config or pass --policy <policy.pt>")
+        raise ValueError("Set policy_path in the deployment YAML")
     _require_file(model_path, "MuJoCo model")
     _require_file(policy_path, "Exported policy")
 
+    if args.device == "cpu" and "OMP_NUM_THREADS" not in os.environ:
+        # A single robot runs inference on a small observation at 50 Hz.
+        torch.set_num_threads(1)
+    print(f"Loading policy: {policy_path}", flush=True)
     model = mujoco.MjModel.from_xml_path(model_path)
     data = mujoco.MjData(model)
     free_joint_id = _find_free_joint(mujoco, model)
@@ -386,7 +286,6 @@ def run(args, expected_policy=None):
         joint_names=cfg["joint_names"],
         torque_limits=cfg["torque_limits"],
         device=args.device,
-        expected_policy=expected_policy,
     )
     scanner = None
     if runtime.student_frozen_terrain:
@@ -394,11 +293,9 @@ def run(args, expected_policy=None):
         scanner = TerrainHeightScanner(mujoco, model, runtime.observation_config["height_offset"])
     print(f"CTS student: {runtime.student_encoder_type}, {runtime.num_experts} experts, observation schema loaded from model")
     initial_base_height = float(cfg.get("initial_base_height", 0.60))
-    initial_base_position, terrain_description = _terrain_course_spawn(
-        mujoco, model, cfg, initial_base_height
-    )
-    if args.terrain:
-        initial_base_position = _terrain_lane_spawn(terrain_description, args.terrain)
+    spawns = _terrain_spawns(model, initial_base_height)
+    selected_terrain = args.terrain
+    initial_base_position = spawns[selected_terrain]
     _reset_robot(
         mujoco,
         model,
@@ -428,10 +325,6 @@ def run(args, expected_policy=None):
         initial=[args.vx, args.vy, args.yaw],
         linear_step=args.linear_step,
         yaw_step=args.yaw_step,
-        terrain_names=(
-            [lane["name"] for lane in terrain_description["lanes"]]
-            if terrain_description is not None else ()
-        ),
     )
     viewer_context = (
         mujoco.viewer.launch_passive(
@@ -442,27 +335,14 @@ def run(args, expected_policy=None):
         if not args.headless
         else None
     )
-    if terrain_description is not None:
-        description = terrain_description
-        print(
-            "Terrain gallery loaded: robot starts on flat staging area at "
-            f"{np.array2string(initial_base_position, precision=3)}; "
-            f"profile={description['profile']}; "
-            f"raw_sha256={description['sha256'][:12]}..."
-        )
-        print("Terrain lanes (number keys reset to the selected lane's approach):")
-        for index, lane in enumerate(description["lanes"], start=1):
-            print(f"  {index}: y={lane['y_center_m']:+5.1f} m  {lane['name']}")
+    print(f"Selected terrain: {selected_terrain}", flush=True)
     if viewer_context is not None:
         with viewer_context.lock():
             viewer_context.cam.lookat[:] = data.xpos[root_body_id]
             viewer_context.cam.distance = 8.0
             course_geom_groups = viewer_context.opt.geomgroup.copy()
-        print(
-            "Nezha was pre-settled and starts in frozen standby. "
-            "Send a nonzero command to release it."
-        )
-        print("Keyboard: W/S=vx  A/D=vy  Q/E=yaw  Space=stop  R=reset current lane")
+        print("Terrain keys: " + ", ".join(f"{i}={name}" for i, name in enumerate(TERRAIN_NAMES, 1)))
+        print("Keyboard: W/S=vx  A/D=vy  Q/E=yaw  Space=stop  R=reset current lane  Esc=quit", flush=True)
     simulated_time = 0.0
     policy_step = 0
     gate_log_interval = (
@@ -478,20 +358,18 @@ def run(args, expected_policy=None):
         command_controller.get(), 0.0, atol=1e-8
     )
     try:
-        while viewer_context is None or viewer_context.is_running():
+        while not command_controller.quit_requested.is_set() and (viewer_context is None or viewer_context.is_running()):
             reset_requested, terrain_index = command_controller.consume_reset_request()
             if reset_requested:
                 if terrain_index is not None:
-                    lane = terrain_description["lanes"][terrain_index]
-                    initial_base_position = _terrain_lane_spawn(
-                        terrain_description, lane["name"]
-                    )
+                    selected_terrain = TERRAIN_NAMES[terrain_index]
+                    initial_base_position = spawns[selected_terrain]
                     if viewer_context is not None:
                         with viewer_context.lock():
                             # MuJoCo also binds number keys to geometry visibility.
                             # Keep the robot/course visible when selecting a lane.
                             viewer_context.opt.geomgroup[:] = course_geom_groups
-                    print(f"Selected terrain: {lane['name']}")
+                    print(f"Selected terrain: {selected_terrain}", flush=True)
                 _reset_robot(
                     mujoco,
                     model,
@@ -516,6 +394,7 @@ def run(args, expected_policy=None):
                 policy_step = 0
                 print("Robot reset to its settled standby pose; command is zero.")
 
+            step_start = time.perf_counter()
             commands = command_controller.get()
             zero_command = np.allclose(commands, 0.0, atol=1e-8)
             if standby_enabled and zero_command:
@@ -527,11 +406,10 @@ def run(args, expected_policy=None):
                 data.qvel[:] = 0.0
                 data.qfrc_applied[:] = 0.0
                 mujoco.mj_forward(model, data)
-                step_start = time.time()
                 if viewer_context is not None:
                     viewer_context.cam.lookat[:] = data.xpos[root_body_id]
                     viewer_context.sync()
-                    remaining = policy_dt - (time.time() - step_start)
+                    remaining = policy_dt - (time.perf_counter() - step_start)
                     if remaining > 0:
                         time.sleep(remaining)
                 simulated_time += policy_dt
@@ -569,7 +447,6 @@ def run(args, expected_policy=None):
                     f"step {policy_step:6d} | highest_weight={selected_expert} "
                     f"expert_weights={np.array2string(expert_probs, precision=3)}"
                 )
-            step_start = time.time()
             for _ in range(sim_steps_per_policy):
                 # Isaac Gym recomputes PD torque at every 5 ms physics step
                 # while keeping the 50 Hz policy action fixed.
@@ -584,7 +461,7 @@ def run(args, expected_policy=None):
             if viewer_context is not None:
                 viewer_context.cam.lookat[:] = data.xpos[root_body_id]
                 viewer_context.sync()
-                remaining = policy_dt - (time.time() - step_start)
+                remaining = policy_dt - (time.perf_counter() - step_start)
                 if remaining > 0:
                     time.sleep(remaining)
             simulated_time += sim_steps_per_policy * model.opt.timestep
@@ -613,11 +490,9 @@ def parse_args():
             "path relative to deploy/deploy_mujoco."
         ),
     )
-    parser.add_argument("--model", help="Floating-base Nezha MJCF or MuJoCo-compatible URDF")
-    parser.add_argument("--policy", help="Exported policy.pt")
     parser.add_argument(
-        "--terrain",
-        help="Start in a named course lane, e.g. stairs_15cm or ramp_25deg; number keys switch lanes in the viewer.",
+        "--terrain", choices=TERRAIN_NAMES, default=TERRAIN_NAMES[0],
+        help="Starting lane (default: stairs_25cm). Keys 1-4 switch lanes.",
     )
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--vx", type=float, default=0.0)

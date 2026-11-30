@@ -53,6 +53,7 @@ PLAY_ARGUMENTS = [
     {"name": "--enable_domain_rand", "action": "store_true", "default": False},
     {"name": "--enable_noise", "action": "store_true", "default": False},
     {"name": "--no_export", "action": "store_true", "default": False},
+    {"name": "--export_name", "type": str, "help": "Optional .pt filename in the shared MuJoCo policy directory."},
     {"name": "--gate_log_interval", "type": int, "default": 100},
 ]
 
@@ -77,13 +78,19 @@ def _fixed_commands(env, observations, command):
 
 
 def play(args, task_name=TASK_NAME, export_path=None,
-         expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None):
-    from experiments.registry import get_experiment, validate_experiment_revision
+         expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, archived_group=None):
+    from experiments.registry import get_experiment, validate_archived_checkpoint, validate_experiment_revision
 
     if args.play_num_envs < 1 or (args.play_steps is not None and args.play_steps < 1):
         raise ValueError("play_num_envs and play_steps must be positive")
     if args.terrain not in ("plane", "heightfield", "trimesh"):
         raise ValueError("terrain must be plane, heightfield or trimesh")
+    export_path = Path(export_path or DEFAULT_EXPORT_PATH)
+    export_name = getattr(args, "export_name", None)
+    if export_name:
+        if Path(export_name).name != export_name or Path(export_name).suffix != ".pt":
+            raise ValueError("--export_name must be a .pt filename in the shared policy directory")
+        export_path = export_path.with_name(export_name)
     joint_csv = getattr(args, "joint_angles_csv", None)
     if joint_csv and args.platform_trace:
         if Path(joint_csv).expanduser().resolve() == Path(args.platform_trace).expanduser().resolve():
@@ -99,9 +106,13 @@ def play(args, task_name=TASK_NAME, export_path=None,
         filename = "best_policy.pt" if args.checkpoint == "best_policy" else "model_{}.pt".format(args.checkpoint)
         path = os.path.join(os.path.dirname(path), filename)
     checkpoint = load_cts_checkpoint(path, map_location="cpu")
-    validate_experiment_revision(train_cfg.runner.experiment_key, checkpoint)
-    if expected_policy is None:
-        expected_policy = get_experiment(train_cfg.runner.experiment_key).POLICY
+    if archived_group is None:
+        validate_experiment_revision(train_cfg.runner.experiment_key, checkpoint)
+        if expected_policy is None:
+            expected_policy = get_experiment(train_cfg.runner.experiment_key).POLICY
+    else:
+        validate_archived_checkpoint(archived_group, checkpoint)
+        expected_policy = checkpoint["policy_config"]
     validate_checkpoint_policy(checkpoint, expected_policy, inference=True)
     validate_checkpoint_actor(checkpoint, expected_actor_type, expected_actor_expert_num)
     if checkpoint.get("environment_config"):
@@ -137,7 +148,6 @@ def play(args, task_name=TASK_NAME, export_path=None,
     if policy.num_actor_obs != env.num_obs:
         raise ValueError("Evaluation environment history does not match the checkpoint")
     if not args.no_export:
-        export_path = export_path or DEFAULT_EXPORT_PATH
         CTSStudentExporter(policy, checkpoint["observation_config"], checkpoint.get("control_config")).export(export_path)
         print("Student exported to {}".format(export_path))
     command = (args.command_x, args.command_y, args.command_yaw)
@@ -148,7 +158,7 @@ def play(args, task_name=TASK_NAME, export_path=None,
     terrains = env.terrain_names() if joint_csv else ()
     with torch.inference_mode(), open_platform_trace(args.platform_trace, env, command,
                                                     args.platform_shape, height) as trace, \
-            open_joint_angles(joint_csv, env, train_cfg.runner.experiment_key, terrains,
+            open_joint_angles(joint_csv, env, archived_group or train_cfg.runner.experiment_key, terrains,
                               student_experts=policy.expert_num, actor_experts=policy.actor_expert_num) as joint_angles:
         env.joint_angles = joint_angles
         if joint_angles is not None:

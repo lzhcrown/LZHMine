@@ -18,7 +18,7 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", KEY],
     "wandb_notes": "Student uses pretrained terrain features. Teacher learns map attention with privileged state and skill ID.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 
 
 def configure_environment(cfg):

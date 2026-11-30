@@ -90,7 +90,7 @@ G12 的日志与检查点写入 `logs/nezha_moe_cts/g12_v1/`。从旧 G7 检查�
 
 G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置与出生参考点的水平距离 `D`。9 m 地块上，`D > 4.5 m` 升一级。其余回合若 `D < 0.5 × 回合时长上限 × 末步平面指令速率` 则降一级，否则保持原级。旧训练入口 `g12_high_platform` 使用同一地形高度公式，按回合内最远水平位移超过 4.0 m 晋级。
 
-Isaac Gym 回放、导出和 MuJoCo 仿真入口分别为 [play.py](experiments/g12_v1/play.py)、[export.py](experiments/g12_v1/export.py) 和 [simulate.py](experiments/g12_v1/simulate.py)。默认导出位置为 `deploy/deploy_mujoco/nezha/policy/g12_v1/policy.pt`。以下示例回放 50 cm 凸台并保存轨迹，将 `--checkpoint_path` 换成实际检查点路径。
+通过本组的 `play.py` 可以在 Isaac Gym 中回放并导出策略。G12 v1 默认导出到 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`，MuJoCo 统一通过 YAML 选择策略。以下示例回放 50 cm 凸台并保存轨迹，将 `--checkpoint_path` 换成实际检查点路径。
 
 ```bash
 .venv/bin/python experiments/g12_v1/play.py \
@@ -240,7 +240,7 @@ Isaac Gym 每轮从出生开始计时，上限为 **30 仿真秒**。楼梯或�
 ```bash
 cd /home/crown/LZHMine
 
-# 选择对应实验：加载本组最新 checkpoint，播放并自动导出本组 policy.pt。
+# 选择对应实验：加载本组最新 checkpoint，播放并自动导出以组名命名的 .pt 文件。
 
 # G0
 .venv/bin/python experiments/g0_mlp/play.py \
@@ -366,40 +366,16 @@ cd /home/crown/LZHMine
 
 ## MuJoCo 仿真
 
+在仓库根目录执行批量回放导出，策略会集中写入 `deploy/deploy_mujoco/nezha/policy/`。
+
 ```bash
-cd /home/crown/LZHMine
-
-# 先执行对应实验的 play，生成 policy.pt；仿真自动读取本组策略。
-
-# G0
-.venv-mujoco/bin/python experiments/g0_mlp/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G1
-.venv-mujoco/bin/python experiments/g1_student_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G2
-.venv-mujoco/bin/python experiments/g2_actor_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G3
-.venv-mujoco/bin/python experiments/g3_student_actor_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G4
-.venv-mujoco/bin/python experiments/g4_critic_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G5
-.venv-mujoco/bin/python experiments/g5_student_critic_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G6
-.venv-mujoco/bin/python experiments/g6_actor_critic_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
-
-# G7
-.venv-mujoco/bin/python experiments/g7_all_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
+.venv/bin/python experiments/play_all.py
 ```
+
+在 [MuJoCo 配置文件](deploy/deploy_mujoco/configs/nezha_moe_cts.yaml) 中将 `policy_path` 设为所需的 .pt 文件，例如 `nezha/policy/g12_v1.pt`，然后启动窗口。
+
+```bash
+.venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py
+```
+
+按 `1` 或 `2` 切换到单阶高 25 cm 或 30 cm 的楼梯，按 `3` 或 `4` 切换到高 90 cm 或 100 cm 的高台。`W/S` 调前后速度，`A/D` 调横向速度，`Q/E` 调转向，空格停车，`R` 回当前起点。默认从零速度待命，按 Esc 或关闭窗口结束。导出不同版本检查点的命令见[部署说明](deploy/readme.md)。

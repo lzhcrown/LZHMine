@@ -26,4 +26,4 @@ RUNNER = {
     "wandb_notes": ("G7 residual factorial: residual=False, temporal=True; "
                     "initialize all arms from the same checkpoint and use equal interaction budgets"),
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"

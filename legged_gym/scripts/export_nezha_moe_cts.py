@@ -2,8 +2,10 @@
 """Export a WF-CTS student without importing Isaac Gym or requiring a GPU."""
 
 import argparse
+import filecmp
 import os
 import re
+from pathlib import Path
 
 if __package__:
     from ._bootstrap import configure_runtime
@@ -14,6 +16,9 @@ configure_runtime()
 
 import torch
 
+from experiments.registry import (
+    DEFAULT_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT, export_path, get_experiment,
+)
 from rsl_rl.utils.cts_checkpoint import (
     load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_actor, validate_checkpoint_policy,
 )
@@ -22,7 +27,56 @@ from rsl_rl.utils.cts_export import CTSStudentExporter
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 EXPERIMENT = "nezha_moe_cts/g1_student_moe"
-DEFAULT_EXPORT_PATH = os.path.join(REPO_ROOT, "deploy", "deploy_mujoco", "nezha", "policy", "g1_student_moe", "policy.pt")
+DEFAULT_EXPORT_PATH = export_path(DEFAULT_EXPERIMENT)
+
+
+def _latest_model(directory, accepts=None):
+    candidates = []
+    for path in directory.glob("model_*.pt"):
+        match = re.fullmatch(r"model_(\d+)\.pt", path.name)
+        if match and path.is_file():
+            candidates.append((int(match.group(1)), path))
+    return next((entry for entry in sorted(candidates, reverse=True)
+                 if accepts is None or accepts(entry[1])), None)
+
+
+def _newer_checkpoint(first, second):
+    if first is None:
+        return second
+    if second is None:
+        return first
+    if first[0] == second[0] and not filecmp.cmp(first[1], second[1], shallow=False):
+        raise ValueError("Different checkpoints at iteration {}: {} and {}. Select an explicit checkpoint."
+                         .format(first[0], first[1], second[1]))
+    return max(first, second)
+
+
+def _uploaded_model(logs, experiment):
+    # g12_v2/v3 were reused after the original recipes were retired. A short
+    # upload folder may contain either recipe, so read the saved runner identity.
+    for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+        current = get_experiment(key).RUNNER
+        original = "nezha_moe_cts/" + key
+        if experiment not in (current["experiment_name"], original):
+            continue
+
+        def matches(path):
+            runner = load_cts_checkpoint(str(path), map_location="cpu").get("train_config", {}).get("runner", {})
+            if runner.get("experiment_key") != key:
+                raise ValueError("Checkpoint in {} has a different experiment key".format(path))
+            revision = runner.get("experiment_revision")
+            if revision not in (None, current["experiment_revision"]):
+                raise ValueError("Unknown checkpoint revision {!r} in {}".format(revision, path))
+            saved_name = current["experiment_name"] if revision is not None else original
+            if runner.get("experiment_name") != saved_name:
+                raise ValueError("Inconsistent experiment name and revision in {}".format(path))
+            return saved_name == experiment
+
+        uploaded = _latest_model(logs / key, matches)
+        if experiment != original:
+            uploaded = _newer_checkpoint(uploaded, _latest_model(logs / Path(experiment).name))
+        return uploaded
+    return _latest_model(logs / Path(experiment).name)
 
 
 def resolve_checkpoint(checkpoint=None, run=None, experiment=EXPERIMENT):
@@ -31,24 +85,25 @@ def resolve_checkpoint(checkpoint=None, run=None, experiment=EXPERIMENT):
         if not os.path.isfile(path):
             raise FileNotFoundError(path)
         return path
-    root = os.path.join(REPO_ROOT, "logs", experiment)
+    logs = Path(REPO_ROOT) / "logs"
+    root = logs / experiment
+    uploaded = None
     if run not in (None, "-1", "latest"):
-        run_dirs = [run if os.path.isabs(run) else os.path.join(root, run)]
+        run_dirs = [root / run]
     else:
-        if not os.path.isdir(root):
-            raise FileNotFoundError("No CTS runs in {}".format(root))
-        run_dirs = [os.path.join(root, name) for name in os.listdir(root)
-                    if os.path.isdir(os.path.join(root, name)) and name not in ("exported", "play")]
-        run_dirs.sort(key=os.path.getmtime, reverse=True)
+        run_dirs = sorted((p for p in root.glob("*") if p.is_dir() and p.name not in ("exported", "play")),
+                          key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+        run_dirs.append(root)
+        if Path(experiment).parent == Path("nezha_moe_cts"):
+            uploaded = _uploaded_model(logs, experiment)
     for directory in run_dirs:
-        candidates = []
-        for filename in os.listdir(directory):
-            match = re.fullmatch(r"model_(\d+)\.pt", filename)
-            if match:
-                candidates.append((int(match.group(1)), os.path.join(directory, filename)))
-        if candidates:
-            return max(candidates)[1]
-    raise ValueError("No model_<iteration>.pt checkpoints in {}".format(root))
+        trained = _latest_model(directory)
+        if trained is None:
+            continue
+        return str(_newer_checkpoint(trained, uploaded)[1])
+    if uploaded is not None:
+        return str(uploaded[1])
+    raise FileNotFoundError("No model_<iteration>.pt for {} (run: {})".format(experiment, run or "latest"))
 
 
 def export(args, expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, experiment_key=None):

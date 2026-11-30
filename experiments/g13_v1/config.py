@@ -15,4 +15,4 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", KEY],
     "wandb_notes": "Student and teacher use frozen pretrained terrain features. Teacher also receives privileged state and skill ID.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"

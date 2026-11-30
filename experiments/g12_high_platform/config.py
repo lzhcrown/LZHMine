@@ -15,7 +15,7 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", KEY],
     "wandb_notes": "Shared G7 Actor with separate ordinary and high-platform rewards and values.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 
 
 def configure_environment(cfg):

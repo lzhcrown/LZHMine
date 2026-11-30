@@ -58,12 +58,12 @@ play 默认导出学生编码器及共享 Actor；使用 `--no_export` 可跳过
   --checkpoint /home/bit/LZHMine/logs/nezha_moe_cts/g5_student_critic_moe/实际运行目录/model_20000.pt
 ```
 
-输出默认位于 `deploy/deploy_mujoco/nezha/policy/g5_student_critic_moe/policy.pt`，输入为 `[N, 228]`、输出为 `[N, 16]`。教师与 Critic 不进入导出模型。
+输出默认位于 `deploy/deploy_mujoco/nezha/policy/g5_student_critic_moe.pt`，输入为 `[N, 228]`、输出为 `[N, 16]`。教师与 Critic 不进入导出模型。
+
+在 [MuJoCo 配置文件](../../deploy/deploy_mujoco/configs/nezha_moe_cts.yaml) 中将 `policy_path` 设为 `nezha/policy/g5_student_critic_moe.pt`，然后从仓库根目录启动。
 
 ```bash
-.venv-mujoco/bin/python experiments/g5_student_critic_moe/simulate.py \
-  --vx 0.5 --vy 0.0 --yaw 0.0
+.venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py
 ```
 
-无窗口运行可增加 `--headless --duration 30`；使用 `--terrain ramp_25deg` 选择起始测试道。窗口数字键 1～7 切换测试道。各组共用原有地形及控制设置，详细参数见 [仓库 README](../../README.md)。
-
+按数字键 1 至 4 切换楼梯或高台。驾驶按键见[部署说明](../../deploy/readme.md)。

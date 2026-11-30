@@ -17,7 +17,7 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", ARTIFACT_NAME],
     "wandb_notes": "G12 v1 with the signed M20 highplatform reward on platform blocks and pits.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + ARTIFACT_NAME + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + ARTIFACT_NAME + ".pt"
 
 
 def configure_environment(cfg):

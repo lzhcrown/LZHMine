@@ -66,7 +66,7 @@ class TerrainHeightScanner:
         if self.sole_hfield:
             ground = self.base_z + self.scale_z * self.samples[vertices[..., 1], vertices[..., 0]]
         else:
-            # The seven-lane course also models stairs and ramps as solid box/mesh geoms.
+            # Sample the collision geometry, including stair treads and platform tops.
             unique, inverse = np.unique(vertices.reshape(-1, 2), axis=0, return_inverse=True)
             heights = np.empty(len(unique))
             direction = np.array([0., 0., -1.])

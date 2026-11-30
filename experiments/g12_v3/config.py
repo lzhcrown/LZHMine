@@ -23,7 +23,7 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", KEY, "task_heads"],
     "wandb_notes": "Teacher and critic use ordinary/platform task heads. Student mixes both action heads from proprioception.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + ARTIFACT_NAME + "/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + ARTIFACT_NAME + ".pt"
 
 
 def configure_environment(cfg):

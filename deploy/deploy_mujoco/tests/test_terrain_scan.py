@@ -35,12 +35,21 @@ class TerrainScanTest(unittest.TestCase):
         np.testing.assert_allclose(sensor.scan(data, position, quat), expected, atol=1e-6)
 
     def test_scan_reads_the_actual_course_boxes_and_changes_when_robot_moves(self):
-        path = Path(__file__).resolve().parents[1] / "nezha/mjcf/scene_course.xml"
+        path = Path(__file__).resolve().parents[1] / "nezha/mjcf/scene.xml"
         model = mujoco.MjModel.from_xml_path(str(path))
         data = mujoco.MjData(model)
         mujoco.mj_forward(model, data)
         sensor = TerrainHeightScanner(mujoco, model, .5)
-        for x, expected_surface in ((-.5, 0.), (1.16, .15), (1.47, .30), (2.71, .75)):
-            scan = sensor.scan(data, [x, -15., .6], [1., 0., 0., 0.])
-            self.assertEqual(scan.shape, (187,))
-            self.assertAlmostEqual(float(scan[5 * 17 + 8]), .6 - .5 - expected_surface, places=6)
+        samples = {
+            "stairs_25cm": ((1.17, .25), (1.47, .50), (4.65, 2.0)),
+            "stairs_30cm": ((1.17, .30), (1.47, .60), (4.65, 2.4)),
+            "platform_90cm": ((2.47, .90),),
+            "platform_100cm": ((2.47, 1.),),
+        }
+        for lane, points in samples.items():
+            y = model.site("spawn_" + lane).pos[1]
+            for x, expected_surface in ((0., 0.), *points, (9., 0.)):
+                base_z = expected_surface + .6
+                scan = sensor.scan(data, [x, y, base_z], [1., 0., 0., 0.])
+                self.assertEqual(scan.shape, (187,))
+                self.assertAlmostEqual(float(scan[5 * 17 + 8]), base_z - .5 - expected_surface, places=6)

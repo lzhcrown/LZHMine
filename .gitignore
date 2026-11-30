@@ -24,7 +24,7 @@ MUJOCO_LOG.TXT
 events.out.tfevents.*
 
 # Model checkpoints and exported policies
-# Ignore the whole export directory, including policy.json and future metadata.
+# Ignore the exported policies and their companion JSON metadata.
 deploy/**/policy/
 *.pt
 *.pth
@@ -39,10 +39,6 @@ deploy/**/frames/
 deploy/**/videos/
 deploy/**/recordings/
 deploy/**/screenshots/
-
-# Generated previews that are not loaded by MuJoCo
-deploy/deploy_mujoco/nezha/mjcf/assets/nezha_rough_slope.png
-deploy/deploy_mujoco/nezha/mjcf/assets/nezha_training_curriculum.png
 
 # Python and tool caches
 __pycache__/
@@ -114,9 +110,7 @@ tmp/
 .DS_Store
 Thumbs.db
 
-# Keep robot descriptions and their mesh/material dependencies versioned.
-# Do not add blanket rules for resources/, URDF, MJCF/XML, STL, OBJ or BIN:
-# the simulation scenes load the tracked terrain heightfields as well.
+# Keep robot descriptions, MJCF scenes and their mesh/material dependencies versioned.
 # Keep source/config/test data (including CSV, JSON, PNG and PDF) eligible too.
 # Put custom evaluation/export output under evaluations/, logs/, tmp/, or the
 # existing deploy/**/policy/ directory instead of ignoring those file formats.

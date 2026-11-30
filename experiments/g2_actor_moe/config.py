@@ -18,5 +18,5 @@ RUNNER = {
     "wandb_tags": ["nezha", "cts", "g2_actor_moe", "isaac-gym"],
     "wandb_notes": "CTS ablation g2_actor_moe: student=mlp, actor=moe, critic=mlp",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/g2_actor_moe/policy.pt"
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/g2_actor_moe.pt"
 

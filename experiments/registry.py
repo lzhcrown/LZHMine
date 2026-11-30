@@ -32,6 +32,22 @@ ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + RESIDUAL_EXPERIMENT_KEYS + tuple(
 )
 DEFAULT_EXPERIMENT = "g1_student_moe"
 REPO_ROOT = Path(__file__).resolve().parents[1]
+POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
+# Inference aliases for historical checkpoints whose original training recipe was retired.
+ARCHIVED_PLATFORM_EXPERIMENTS = {
+    "g12_v2_legacy": "g12_v2", "g12_v3_legacy": "g12_v3",
+    "g12_v4": "g12_v4", "g12_v5": "g12_v5", "g12_v6": "g12_v6",
+}
+
+
+def validate_archived_checkpoint(alias, checkpoint):
+    source = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
+    saved = checkpoint.get("train_config", {}).get("runner", {})
+    if (saved.get("experiment_key") != source or saved.get("experiment_revision") is not None
+            or saved.get("experiment_name") != "nezha_moe_cts/" + source):
+        raise ValueError("Expected an original {} checkpoint for {}".format(source, alias))
+    if not checkpoint.get("environment_config"):
+        raise ValueError("Archived play requires the saved environment_config")
 
 
 def clone_config(config):

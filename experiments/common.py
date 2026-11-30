@@ -55,13 +55,3 @@ def export_main(key):
         expected_policy=experiment.POLICY,
         experiment_key=key,
     )
-
-
-def simulate_main(key):
-    configure_runtime()
-    from deploy.deploy_mujoco.deploy_mujoco import parse_args, run
-
-    args = parse_args()
-    if args.policy is None:
-        args.policy = export_path(key)
-    return run(args, expected_policy=get_experiment(key).POLICY)
