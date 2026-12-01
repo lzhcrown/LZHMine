@@ -46,7 +46,7 @@ PYTHONPATH="$PWD:$PWD/rsl_rl" OMP_NUM_THREADS=1 \
 
 ### G7 v1 楼梯课程
 
-`g7_v1` 使用 Nezha 和 G7 的 MoE Student、Actor、Critic，按 W1W_2 的指令与净高训练。地图每块 8 m × 8 m，上楼、下楼分别占 35%、30%，其余为坡地、离散障碍、碎石和瓦砾。课程从第 0 级到第 10 级，共 11 级。第 0 级单阶高 5 cm，每升一级增加 2.5 cm，第 10 级单阶高 30 cm。初始等级从 0、1 中采样。运动中的楼梯样本使用 0.3–0.8 m/s 平移指令，75% 使用 0.45 m 目标净高。[实验配置](experiments/g7_v1/config.py)
+`g7_v1` 使用 Nezha 和 G7 的 MoE Student、Actor、Critic，沿用 W1W_2 的速度指令采样。地图每块 8 m × 8 m，上楼、下楼分别占 35%、30%，其余为坡地、离散障碍、碎石和瓦砾。课程从第 0 级到第 10 级，共 11 级。第 0 级单阶高 5 cm，每升一级增加 2.5 cm，第 10 级单阶高 30 cm。初始等级从 0、1 中采样。Nezha 默认腿姿的平地几何净高为 0.556 m。训练时，静止指令和 75% 的楼梯运动指令采用 0.52 m 的默认目标净高，其余运动指令在 0.40–0.62 m 均匀采样。楼梯运动的平移指令为 0.3–0.8 m/s。[实验配置](experiments/g7_v1/config.py)
 
 每个轮子在机身稳定时首次落到下一阶，获得 0.125 的加权进度奖励。第 0–4 级依次要求整机稳定完成 3、4、6、7、8 阶，第 5–10 级均要求 9 阶。升级还要求累计平移指令里程至少 2 m、回合持续至少 16 s 且没有失败。非楼梯的升级依据为回合末水平位移超过 4 m 且未失败。
 
@@ -55,7 +55,33 @@ PYTHONPATH="$PWD:$PWD/rsl_rl" OMP_NUM_THREADS=1 \
 tensorboard --logdir logs/nezha_moe_cts/g7_v1/
 ```
 
-单环境默认回放上楼梯。使用 11 级课程训练的检查点，运行 `.venv/bin/python experiments/g7_v1/play.py --stair_level 10 --stair_direction up --command_x 0.6 --no_export` 可查看最高一级的 30 cm 单阶。可用 `--checkpoint_path` 指定模型文件。旧课程的检查点按自身保存的等级范围回放，第 6 级为 20 cm。将 `up` 换为 `down` 可查看下楼。使用 `--play_num_envs 20` 并省略楼梯参数可回放完整地图的多列地形。回放和固定地形评测使用 0.45 m 净高指令。[固定地形评测](legged_gym/evaluation/README.md)
+单环境默认回放上楼梯。使用 11 级课程训练的检查点，运行 `.venv/bin/python experiments/g7_v1/play.py --stair_level 10 --stair_direction up --command_x 0.6 --no_export` 可查看最高一级的 30 cm 单阶。可用 `--checkpoint_path` 指定模型文件。旧课程的检查点按自身保存的等级范围回放，第 6 级为 20 cm。将 `up` 换为 `down` 可查看下楼。使用 `--play_num_envs 20` 并省略楼梯参数可回放完整地图的多列地形。回放和固定地形评测读取检查点保存的默认目标净高，新训练的模型使用 0.52 m。[固定地形评测](legged_gym/evaluation/README.md)
+
+### G7 v2 高台专训
+
+`g7_v2` 用原 G7 的 MoE 学生、Actor 和 Critic 训练一套策略。训练地图只含凹台和凸台，各占 10 列。两种地形共用同一套奖励，从接近台沿直到台面行驶都启用。学生读取四帧本体观测与指令，共 228 维。[实验配置](experiments/g7_v2/config.py)
+
+| 逐控制步计算的奖励项 | 系数 |
+| --- | ---: |
+| 平面线速度跟踪，指数核分母 0.25 | +3.0 |
+| 机身系垂向速度平方 | −2.0 |
+| 机身系滚转和偏航角速度平方和 | −0.05 |
+| 16 个关节的绝对机械功率之和 | −0.00025 |
+| 16 个关节的绝对角加速度之和 | −0.000022 |
+| 12 个腿关节相对默认姿态的平方偏差和 | 前进 −0.6，静止 −1.5 |
+| 4 个髋外展关节相对默认角的平方偏差和，叠加到腿部项 | −1.0 |
+| 机身相对局部平均地面净高与 0.52 m 的平方偏差 | −10.0 |
+
+前六行采用 MUJICA 高台技能的奖励形式。姿态以平面指令模长 0.1 m/s 分界，大于该值为运动，其余为静止。训练每 5 s 重采样，10% 的指令为静止，余下沿用 G12 v1 的 0.5–1.0 m/s 正向指令。各项乘控制周期后求和，按 Dreamwaq main 的做法将负的逐步总奖励截为零。[奖励实现](legged_gym/terrains/g7_v2_rewards.py)
+
+功率与加速度系数按 Nezha 的一条 G12 v1 成功越过 1 m 凸台的轨迹估算。在同一轨迹上，分别令新项的平均代价接近 Dreamwaq main 的力矩平方项（−5e−6）和加速度平方项（−1e−7）。功率使用控制步首个物理子步的 PD 力矩估算，各系数仅作为训练初值。[Dreamwaq M20 原始权重](https://github.com/yusongmin1/Dreamwaq/blob/27ef3805c79bb88f996481faec154fcd8be681ce/legged_gym/envs/M20/m20_config.py)
+
+高台沿用 G12 v1 的 0–19 级课程。第 `r` 级台高或坑深为 `0.20 + 0.05 × (r + u)` m，`u` 在 [0, 1) 内均匀采样，结果按 5 mm 取整。初始等级为 0–5，回合末水平位移超过 4.5 m 晋级，未晋级且位移小于「末步指令速率 × 回合时间上限 × 0.5」时降级。
+
+```bash
+.venv/bin/python experiments/g7_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+.venv/bin/python experiments/g7_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --command_y 0 --command_yaw 0 --no_export
+```
 
 ### G12 v1 高台与常规地形混合训练
 
@@ -63,7 +89,7 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v1/
 
 Nezha 的 WF 训练地图有 20 行难度、20 列地形。原随机障碍占用的第 14–17 列依次改为两列凹台、两列凸台，合计占全图的 20%。每个 9 m × 9 m 的格子中央有一个 3.2 m × 3.2 m 方台，四周留出平地。凹台的出生点在坑底中央，凸台的出生点在台前低处，初始朝向正对台面。
 
-训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在原 G0–G11 配置中均为 `0.05 + 0.225d` m，在 G12 中为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
+训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在G0–G7 基础配置中均为 `0.05 + 0.225d` m，在 G12 中为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
 
 G12 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.5–1.0 m/s 的前进命令。平地、楼梯及其余地形使用 G7 的奖励与命令采样。
 
@@ -83,7 +109,7 @@ G12 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.
 
 G12 的日志与检查点写入 `logs/nezha_moe_cts/g12_v1/`。从旧 G7 检查点用 `--init_from` 会启用新版 20 级地图。用 `--resume` 续训会恢复检查点保存的地图，包括旧版 10 级课程。TensorBoard 的 `Train/ordinary_reward` 和 `Train/high_platform_reward` 分别记录各自最近 100 个完整回合的平均累计奖励。机器人接近所属训练地形边界时按截断处理，以免驶入相邻地形后继续沿用前一地形的奖励。
 
-G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置与出生参考点的水平距离 `D`。9 m 地块上，`D > 4.5 m` 升一级。其余回合若 `D < 0.5 × 回合时长上限 × 末步平面指令速率` 则降一级，否则保持原级。旧训练入口 `g12_high_platform` 使用同一地形高度公式，按回合内最远水平位移超过 4.0 m 晋级。
+G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置与出生参考点的水平距离 `D`。9 m 地块上，`D > 4.5 m` 升一级。其余回合若 `D < 0.5 × 回合时长上限 × 末步平面指令速率` 则降一级，否则保持原级。
 
 通过本组的 `play.py` 可以在 Isaac Gym 中回放并导出策略。G12 v1 默认导出到 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`，MuJoCo 统一通过 YAML 选择策略。以下示例回放 50 cm 凸台并保存轨迹，将 `--checkpoint_path` 换成实际检查点路径。
 
@@ -97,96 +123,7 @@ G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置�
 
 轨迹中，`leg_pose_mae_rad` 记录 12 个腿关节相对默认姿态的平均绝对偏差。`terminal=1` 的行用 `termination_reason` 标明平稳落地（`stable_landing`）、跌倒（`fall`）或超时（`time_limit`）。只观看时可省略 `--platform_trace` 及其路径。
 
-### G12 v2 和 v3 的对照实验
-
-两组都从 G12 v1 派生，沿用相同的训练地形、速度指令和地形升降级规则。
-
-| 实验 | 常规地形与高台奖励 | 动作与价值 |
-| --- | --- | --- |
-| `g12_v2` | 常规地形沿用 v1，目标净高 0.50 m。凸台和凹台使用 Dreamwaq `highplatform` 分支 M20 的 17 项奖励，目标净高 0.55 m | 沿用 v1 的 8 专家 Actor 和按任务选取的价值输出 |
-| `g12_v3` | 完整沿用 v1，常规地形目标净高 0.50 m，高台 0.52 m | 常规、高台各有一个独立 Actor 和一个独立 Critic，学生门控对两个动作加权 |
-
-v2 高台跟踪平面速度和偏航角速度，同时惩罚相对目标航向的角度偏差。滚转与俯仰角速度项的权重为 −0.05，运动时腿部站姿偏差用 L2 范数，权重为 −0.15。高台保留带符号的逐步总奖励。完整系数见 [M20 高台奖励](legged_gym/terrains/platform_rewards.py)。
-
-v3 训练中，常规地形（含楼梯）编号为 0，凸台和凹台编号为 1。教师的 296 维特权观测含任务编号。每个教师样本用对应的 Actor 产生动作，同编号的 Critic 估计期望回报，PPO 利用优势更新选中的 Actor。两个 Critic 直接按编号选用。学生编码器仍有 8 个专家，输入为四帧本体观测和指令，共 228 维。学生的两路 softmax 门控将常规和高台动作加权为一个 16 维动作。学生 PPO 和辅助任务分类损失（初始系数 0.1）更新门控，两个动作头由各自任务的教师样本更新。部署仅需本体历史和指令。[v3 配置](experiments/g12_v3/config.py)
-
-```bash
-.venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
-.venv/bin/python experiments/g12_v3/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
-```
-
-新实验的训练目录分别为 `logs/nezha_moe_cts/g12_v2_dreamwaq_highplatform/` 和 `logs/nezha_moe_cts/g12_v3_task_heads/`。回放和导出使用各实验目录中的 `play.py` 和 `export.py`。v3 从零训练后可用同版检查点续训。
-
-比较 v3 的楼梯与高台行为时，可给两种地形相同的 0.8 m/s 前进指令，用 `--joint-angles-csv` 记录关节目标和 `actor_expert_01_weight`（高台动作权重）。TensorBoard 中 `ActorExperts/student_ordinary_platform_weight` 和 `ActorExperts/student_high_platform_platform_weight` 分别记录两种任务下的平均高台权重。结合首次接触前后的权重变化、35 cm 楼梯及 100 cm 凸台通过率判断效果。
-
-### G13 v1 主实验 · 先训练高程图编码器，再冻结编码器学习运动
-
-G13 沿用 G12 v1 的两套奖励、速度指令和地形升降级规则。G13 将平地、楼梯及其他常规地形的训练等级限制在 0–9 级，凸台和凹台使用 0–19 级。两个版本都用同一种学生输入，以检验地形几何特征能否帮助学生区分连续楼梯与孤立高台。
-
-| 网络 | 每个控制步的输入 | 地图如何参与运动学习 |
-| --- | --- | --- |
-| v1 教师 | 296 维特权观测，其中包含 187 点局部高程图和任务编号（常规 0，高台 1） | 预训练编码器将高程图压缩为 16 维，运动训练期间冻结 |
-| v2 教师 | 同一套 296 维特权观测 | 用本体状态、指令和任务编号查询高程图，教师地图注意力随运动策略共同训练 |
-| v1、v2 学生 | 228 维四帧本体与指令历史，加上当前高程图经预训练编码器得到的 16 维几何特征 | 两组从同一个第一阶段权重初始化学生地图编码器并冻结；学生编码器融合历史和几何信息，共享 MoE Actor 生成 16 维动作 |
-
-学生每个控制步都需要一张与机身位姿对齐的局部高程图。训练和仿真从当前地形采样；实机需要能提供同样扫描的地图来源。16 维特征取代学生的深度视觉输入，任务编号仅作为教师侧的特权信息。
-
-**第二阶段的价值估计。** G13 v1 和 v2 都使用两个参数独立的标量价值网络，隐藏层均为 512、256、128。平地、楼梯和其他常规地形的样本交给常规 Critic，凸台和凹台的样本交给高台 Critic。两个网络用各自的回报目标更新。训练时以地形标签选择 Critic，部署时由 8 专家 Student 编码器和 8 专家 Actor 生成动作。TensorBoard 通过 `Loss/value_ordinary` 和 `Loss/value_high_platform` 分别记录两类样本的价值损失。
-
-**第一阶段学习地形几何。** 在九类启用的 WF 地形上采样 187 点局部高程图，台沿附近加密采样。卷积和四个注意力查询将高程图压缩成 16 维特征，临时解码器根据遮挡、加噪后的输入重建干净的扫描。训练损失包含遮挡点误差、全图误差和相邻点高差误差。按独立验证集上遮挡点的平均绝对误差选取权重。[地图预训练](experiments/g13_v1/pretrain.py)
-
-已有第一阶段编码器时可以直接用于第二阶段。服务器上可将权重放入 `logs/g13_v1/terrain_encoder.pt`，也可以运行以下命令生成。
-
-```bash
-.venv/bin/python experiments/g13_v1/pretrain.py \
-  --epochs 64 --seed 10 --output logs/g13_v1/terrain_encoder.pt
-```
-
-每次预训练会在输出权重旁边的 `pretrain_tb/` 新建一个运行目录，按 epoch 写入 TensorBoard。可以在训练期间用第二个终端查看曲线。
-
-```bash
-.venv/bin/tensorboard --logdir logs/g13_v1/pretrain_tb --host 127.0.0.1 --port 6006
-```
-
-在 Scalars 中，`Validation/masked_mae_cm` 表示独立验证集上被遮挡采样点的平均绝对高度误差，单位为 cm，权重按这条曲线的最低点保存。`Validation/mean_fill_mae_cm` 是把每张图可见点的平均高度填入遮挡区所得的基线。`Validation/clean_mae_cm` 衡量完整高程图的重建误差。用 `Terrain/stairs_up/`、`Terrain/stairs_down/`、`Terrain/platform_block/` 和 `Terrain/platform_pit/` 可以比较四种地形各自的三项指标。`Train/reconstruction_loss` 记录每轮的加权训练损失。需要指定事件目录时可传 `--log-dir`。
-
-**第二阶段学习动作。** v1 教师将 16 维地形特征与其余 109 维特权输入拼接，Critic 读取完整特权观测。动作网络从头训练，学生同步学习匹配教师隐变量。第一阶段的解码器只用于训练时的地图重建。[v1 配置](experiments/g13_v1/config.py)
-
-```bash
-.venv/bin/python experiments/g13_v1/train.py --from_scratch --headless \
-  --map_encoder_checkpoint logs/g13_v1/terrain_encoder.pt \
-  --num_envs 4096 --max_iterations 20000 --seed 10 --run_name g13_v1_task_critics_s10
-```
-
-上述命令直接复用第一阶段地图权重，从第 0 轮训练新的运动策略和两个 Critic。同一版本的双 Critic 运动检查点可以用 `--resume` 续训。对照旧 MoE Critic 可使用提交 `816c99f` 中的同名实验，在两个版本中固定第一阶段权重、种子、训练步数和评估地形。
-
-### G13 v2 备选实验 · 地图编码与运动联合训练
-
-如果 v1 在连续楼梯或高台的表现未达预期，再单独启动 v2。v2 的学生仍读取第一阶段的几何特征，教师使用独立的地图注意力。两组采用相同的学生输入、奖励、地形课程和训练预算，对照的是教师的地图表示和训练方式。[v2 配置](experiments/g13_v2/config.py) · [教师地图注意力](rsl_rl/rsl_rl/modules/teacher_map_attention.py)
-
-```bash
-.venv/bin/python experiments/g13_v2/train.py --from_scratch --headless \
-  --map_encoder_checkpoint logs/g13_v1/terrain_encoder.pt \
-  --num_envs 4096 --max_iterations 20000 --seed 10 --run_name g13_v2_task_critics_s10
-```
-
-### G13 固定地形评估
-
-先评估 v1。若随后训练 v2，将 `GROUP` 和 `CKPT` 改为对应实验。两组使用相同的速度指令和种子，比较连续楼梯第二、三级的关节角、实际速度、100 cm 凸台的完整通过率和登顶后的腿姿。25 cm 楼梯接近训练单阶高度上限，35 cm 用于检验泛化。TensorBoard 的 `Terrain/{stairs_up,stairs_down,platform_block,platform_pit}/` 分别记录 `teacher_level_mean` 和 `student_level_mean`。
-
-```bash
-GROUP=g13_v1
-CKPT=/path/to/trained/model_XXXX.pt
-.venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group "$GROUP" --checkpoint-path "$CKPT" --seed 10 --speed 0.8 \
-  --terrain-types stairs_convex_25cm,stairs_convex_35cm,platform_100cm \
-  --spawn-xy-jitter 0.05 --envs-per-terrain 4 --episodes-per-terrain 20 \
-  --joint-angles-csv "evaluations/${GROUP}_student_geometry.csv"
-```
-
-### G0–G11 对照实验
-
-基于 g7 的动作残差与时间平滑对照已增加为 g8–g11。四组配置、共同检查点初始化、训练/评估命令及结果判定见 [残差实验说明](experiments/RESIDUAL_EXPERIMENTS.md)。首轮使用 `--init_from` 从同一个 g7 checkpoint 公平微调。
+### G0–G7 对照实验
 
 ```bash
 cd /home/crown/LZHMine

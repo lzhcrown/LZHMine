@@ -229,20 +229,17 @@ def runtime_from_export(path, expected_policy=None, policy=None):
     )
 
 
-def test_g9_runtime_sensor_sequence_and_residual_structure_validation(tmp_path):
-    from experiments.g9_all_moe_residual.config import POLICY
-
-    config = policy_config()
-    config.update(copy.deepcopy(POLICY))
+def test_runtime_sensor_sequence_and_residual_structure_validation(tmp_path):
+    config = policy_config(residual=True)
     policy = ActorCriticMoECTS(**config).eval()
     with torch.no_grad():
         policy.actor.residual.network[-1].bias.fill_(0.4)
     schema = default_observation_config(4)
-    path = tmp_path / "g9.pt"
+    path = tmp_path / "residual.pt"
     CTSStudentExporter(policy, schema).export(path)
-    runtime = runtime_from_export(path, expected_policy=POLICY)
+    runtime = runtime_from_export(path, expected_policy=config)
     assert runtime.policy_config["residual_action_scales"] == SCALES
-    assert runtime.policy_config["residual_hidden_dims"] == [128, 64]
+    assert runtime.policy_config["residual_hidden_dims"] == [16, 8]
     history = CTSObservationHistory(1, schema)
     previous = torch.zeros(1, 16)
     for step in range(6):
@@ -265,15 +262,15 @@ def test_g9_runtime_sensor_sequence_and_residual_structure_validation(tmp_path):
         torch.testing.assert_close(action, expected)
         previous.copy_(action.unsqueeze(0))
 
-    wrong = copy.deepcopy(POLICY)
+    wrong = copy.deepcopy(config)
     wrong.update(residual_enabled=False, residual_action_scales=None)
     with pytest.raises(ValueError, match="residual_enabled"):
         runtime_from_export(path, expected_policy=wrong)
-    wrong = copy.deepcopy(POLICY)
+    wrong = copy.deepcopy(config)
     wrong["residual_action_scales"][3] = 0.2
     with pytest.raises(ValueError, match="residual_action_scales"):
         runtime_from_export(path, expected_policy=wrong)
-    wrong = copy.deepcopy(POLICY)
+    wrong = copy.deepcopy(config)
     wrong["residual_hidden_dims"] = [128, 32]
     with pytest.raises(ValueError, match="residual_hidden_dims"):
         runtime_from_export(path, expected_policy=wrong)

@@ -1,4 +1,4 @@
-"""Regressions for using the original G13 height and skill fields in the teacher."""
+"""Regressions for using privileged height and skill fields in the teacher."""
 
 import pytest
 import torch

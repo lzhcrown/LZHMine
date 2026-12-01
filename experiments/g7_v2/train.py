@@ -1,4 +1,4 @@
-"""Train the high-platform CTS policy with its own architecture and log directory."""
+"""Train the G7 platform policy in Isaac Gym."""
 
 from pathlib import Path
 import sys
@@ -9,5 +9,4 @@ from experiments.common import train_main
 
 
 if __name__ == "__main__":
-    train_main("g12_high_platform")
-
+    train_main("g7_v2")

@@ -1,4 +1,4 @@
-"""G13 control-step rewards, terminal flags and reset on CPU simulator tensors."""
+"""Platform climbing rewards, terminal flags and reset on CPU simulator tensors."""
 
 import importlib.util
 from pathlib import Path

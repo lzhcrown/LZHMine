@@ -10,12 +10,19 @@ from rsl_rl.utils.cts_export import CTSStudentExporter
 from rsl_rl.utils.cts_observations import add_skill_id, default_observation_config
 
 
-def checkpoint_for(key, geometry):
+def geometry_policy(attention):
+    return dict(get_experiment("g12_v1").POLICY,
+                observation_dims=[3, 3, 3, 16, 16, 16], student_frozen_terrain=True,
+                critic_type="task_mlp", critic_expert_num=0, teacher_map_attention=attention,
+                teacher_frozen_terrain=not attention)
+
+
+def checkpoint_for(attention, geometry):
     schema = add_skill_id(default_observation_config(), privileged_only=True)
     # A change in privileged term order must not move oracle state into the student.
     fields = schema["privileged_terms"]
     fields.insert(0, fields.pop(-2))
-    config = dict(get_experiment(key).POLICY)
+    config = geometry_policy(attention)
     config.update(num_actor_obs=228, num_critic_obs=296, num_one_step_obs=57, history_length=4,
                   num_actions=16, actor_hidden_dims=[16], critic_hidden_dims=[16],
                   teacher_encoder_hidden_dims=[16], student_encoder_hidden_dims=[16],
@@ -25,10 +32,10 @@ def checkpoint_for(key, geometry):
             "observation_config": schema, "model_state_dict": policy.state_dict()}
 
 
-@pytest.mark.parametrize("key", ["g13_v1", "g13_v2"])
-def test_only_current_geometry_changes_student_actions_and_gates(key, tmp_path):
+@pytest.mark.parametrize("attention", [False, True], ids=["frozen_teacher", "map_attention"])
+def test_only_current_geometry_changes_student_actions_and_gates(attention, tmp_path):
     torch.manual_seed(17)
-    checkpoint = checkpoint_for(key, True)
+    checkpoint = checkpoint_for(attention, True)
     policy = policy_from_checkpoint(checkpoint)
     history, frame = torch.randn(5, 228), torch.randn(5, 296)
     scan = frame[:, :187]
@@ -64,7 +71,7 @@ def test_only_current_geometry_changes_student_actions_and_gates(key, tmp_path):
         exported(history)
     with pytest.raises(torch.jit.Error, match="187"):
         exported(history, frame)
-    if key == "g13_v1":
+    if not attention:
         state = checkpoint["model_state_dict"]
         name = "student_moe_encoder.terrain_encoder.position"
         state[name] = state[name] + 1
@@ -75,11 +82,11 @@ def test_only_current_geometry_changes_student_actions_and_gates(key, tmp_path):
         validate_cts_checkpoint(checkpoint)
 
 
-@pytest.mark.parametrize("key", ["g13_v1", "g13_v2"])
-def test_blind_checkpoint_keeps_history_only_and_rejects_geometry_resume(key):
-    checkpoint = checkpoint_for(key, False)
+@pytest.mark.parametrize("attention", [False, True], ids=["frozen_teacher", "map_attention"])
+def test_blind_checkpoint_keeps_history_only_and_rejects_geometry_resume(attention):
+    checkpoint = checkpoint_for(attention, False)
     del checkpoint["policy_config"]["student_frozen_terrain"]
     blind = policy_from_checkpoint(checkpoint)
     assert blind.act_inference(torch.randn(3, 228)).shape == (3, 16)
     with pytest.raises(ValueError, match="student_frozen_terrain"):
-        validate_checkpoint_policy(checkpoint, get_experiment(key).POLICY)
+        validate_checkpoint_policy(checkpoint, geometry_policy(attention))

@@ -11,14 +11,12 @@ import pytest
 import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
-from experiments.registry import (EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, PLATFORM_EXPERIMENT_KEYS,
-                                  RESIDUAL_EXPERIMENT_KEYS, configure_experiment, export_path, get_experiment)
+from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, configure_experiment, export_path, get_experiment
 from experiments.common import export_main
 from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
 from legged_gym.scripts import export_nezha_moe_cts as export_script
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils import cts_checkpoint
-from rsl_rl.utils.cts_observations import add_skill_id, default_observation_config
 from test_cts_runner import (
     FakeVectorEnv, assert_nested_equal, cpu_task_registry, runner_config,
 )
@@ -133,20 +131,6 @@ def test_mutating_one_experiment_cannot_change_other_or_shared_defaults(actual_c
     assert "temporary-test-tag" not in get_experiment("g0_mlp").RUNNER["wandb_tags"]
 
 
-def test_residual_factorial_preserves_g7_common_training_settings(actual_config_module, cpu_task_registry):
-    base = actual_config_module.NezhaMoECTSCfgPPO()
-    configurations = []
-    for key in ("g7_all_moe",) + RESIDUAL_EXPERIMENT_KEYS:
-        value = config_dict(cpu_task_registry, configure_experiment(base, key))
-        for field in ("residual_enabled", "residual_hidden_dims", "residual_action_scales"):
-            value["policy"].pop(field, None)
-        value["algorithm"].pop("temporal_loss_coef", None)
-        for field in get_experiment(key).RUNNER:
-            value["runner"].pop(field)
-        configurations.append(value)
-    assert all(value == configurations[0] for value in configurations)
-
-
 def test_real_task_registration_preserves_environment_and_training_isolation(
         actual_config_module, cpu_task_registry, monkeypatch):
     """Execute envs/__init__, replacing only classes that import the simulator."""
@@ -172,69 +156,26 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     tasks = {get_experiment(key).TASK_NAME for key in EXPERIMENT_KEYS}
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
-    platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_high_platform").TASK_NAME)
-    assert "nezha_cts_g13_platform_climb" not in cpu_task_registry.task_classes
-    v1_env, v1_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
-    frozen_env, frozen_train = cpu_task_registry.get_cfgs(get_experiment("g13_v1").TASK_NAME)
-    map_env, map_train = cpu_task_registry.get_cfgs(get_experiment("g13_v2").TASK_NAME)
-    assert {task for task in cpu_task_registry.task_classes if task.startswith("nezha_cts_g12_")} == {
-        "nezha_cts_g12_high_platform", "nezha_cts_g12_v1", "nezha_cts_g12_v2", "nezha_cts_g12_v3",
-    }
-    assert {key for key in EXPERIMENT_KEYS if key.startswith("g13_")} == {"g13_v1", "g13_v2"}
+    assert set(EXPERIMENT_KEYS) == set(GROUPS) | {"g7_v1", "g7_v2", "g12_v1"}
     native_task = get_experiment("g7_v1").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - {native_task})
-    assert not getattr(v1_env.rewards, "platform_climb", False)
-    assert "base_height" not in platform_env.rewards.platform_scales
-    assert v1_env.rewards.platform_scales["base_height"] == -10.
-    assert "highplatform_yaw" not in v1_env.rewards.platform_scales
-    assert v1_train.policy.critic_task_count == platform_train.policy.critic_task_count == 2
-    assert v1_env.rewards.platform_scales["run_still"] == -.05
-    assert (v1_env.rewards.base_height_target, v1_env.rewards.platform_base_height_target) == (.50, .52)
-    assert not hasattr(v1_env.terrain, "ordinary_max_level")
-    teacher_observations = dict(observation_config=add_skill_id(default_observation_config(), privileged_only=True),
-                                num_one_step_privileged_obs=296, num_privileged_obs=296)
-    routed_env, routed_train = cpu_task_registry.get_cfgs(get_experiment("g12_v3").TASK_NAME)
-    expected_routed = config_dict(cpu_task_registry, v1_env)
-    expected_routed["env"].update(teacher_observations)
-    assert config_dict(cpu_task_registry, routed_env) == expected_routed
-    assert (routed_train.policy.actor_type, routed_train.policy.actor_expert_num) == ("task_moe", 2)
-    assert (routed_train.policy.critic_type, routed_train.policy.critic_task_count) == ("task_mlp", 2)
-    expected_map = config_dict(cpu_task_registry, v1_env)
-    expected_map["terrain"]["ordinary_max_level"] = 9
-    expected_map["env"].update(teacher_observations)
-    assert config_dict(cpu_task_registry, map_env) == expected_map
-    assert config_dict(cpu_task_registry, map_train.policy) == dict(
-        config_dict(cpu_task_registry, v1_train.policy),
-        observation_dims=[3, 3, 3, 16, 16, 16], student_frozen_terrain=True, teacher_map_attention=True,
-        critic_type="task_mlp", critic_expert_num=0)
-    assert config_dict(cpu_task_registry, map_train.algorithm) == config_dict(cpu_task_registry, v1_train.algorithm)
-    assert config_dict(cpu_task_registry, frozen_env) == expected_map
-    assert config_dict(cpu_task_registry, frozen_train.policy) == dict(
-        config_dict(cpu_task_registry, map_train.policy), teacher_map_attention=False, teacher_frozen_terrain=True)
-    assert config_dict(cpu_task_registry, frozen_train.algorithm) == config_dict(cpu_task_registry, map_train.algorithm)
-    for policy in (map_train.policy, frozen_train.policy):
-        assert (policy.critic_type, policy.critic_task_count, policy.critic_expert_num) == ("task_mlp", 2, 0)
-        assert (policy.actor_type, policy.actor_expert_num) == ("moe", 8)
-        assert (policy.student_encoder_type, policy.expert_num) == ("moe", 8)
-    for key, config in (("g12_v1", v1_train), ("g13_v1", frozen_train), ("g13_v2", map_train)):
-        assert config.runner.experiment_key == config.runner.run_name == config.runner.wandb_group == key
-        assert config.runner.experiment_name == "nezha_moe_cts/" + key
-        assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
-    general_env, _ = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
-    assert config_dict(cpu_task_registry, v1_env.rewards) == dict(
-        config_dict(cpu_task_registry, general_env.rewards),
-        platform_scales=v1_env.rewards.platform_scales, platform_base_height_target=.52,
-    )
-    assert (frozen_env.commands.wf_settings["reward_curriculum"] == v1_env.commands.wf_settings["reward_curriculum"]
-            == general_env.commands.wf_settings["reward_curriculum"])
+    general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
+    platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
+    v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
+    assert config_dict(cpu_task_registry, general_train.policy) == config_dict(cpu_task_registry, v2_train.policy)
+    assert (platform_train.policy.critic_task_count, platform_env.rewards.platform_base_height_target) == (2, .52)
+    assert platform_env.rewards.platform_scales["base_height"] == -10.
+    assert platform_env.rewards.platform_scales["run_still"] == -.05
+    assert platform_env.terrain.curriculum_rule == "dreamwaq"
     for kind in ("platform_pit", "platform_block"):
-        assert platform_env.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.20, .70]
         assert general_env.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.05, .275]
-    assert platform_env.terrain.num_rows == general_env.terrain.num_rows == 20
-    assert platform_env.rewards.platform_scales["ang_vel_xz"] == -0.05
-    assert platform_train.policy.critic_task_count == 2
-    assert "high_platform" not in general_env.terrain.wf_sub_terrains
+        for cfg in (v2_env, platform_env):
+            assert cfg.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.20, .70]
+    for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train)):
+        assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
+        assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
+        assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
     assert not getattr(general_env.rewards, "platform_scales", None)
     unchanged = []
     for key in GROUPS:
@@ -242,12 +183,6 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         unchanged.append(config_dict(cpu_task_registry, env))
         assert {field: getattr(train.policy, field) for field in STRUCTURE_FIELDS} == expected_policy(key)
     assert all(env == unchanged[0] for env in unchanged)
-    for key in RESIDUAL_EXPERIMENT_KEYS:
-        env, train = cpu_task_registry.get_cfgs(get_experiment(key).TASK_NAME)
-        assert config_dict(cpu_task_registry, env) == unchanged[0]
-        assert all(getattr(train.policy, field) == value
-                   for field, value in get_experiment(key).POLICY.items())
-        assert train.algorithm.temporal_loss_coef == get_experiment(key).ALGORITHM["temporal_loss_coef"]
     env, train = cpu_task_registry.get_cfgs(get_experiment("g0_mlp").TASK_NAME)
     env.commands.ranges.lin_vel_x[0] = -99.0
     env.terrain.wf_sub_terrains.clear()
@@ -276,14 +211,14 @@ def training_args():
     )
 
 
-@pytest.mark.parametrize("key", [*GROUPS, "g7_v1", *PLATFORM_EXPERIMENT_KEYS])
+@pytest.mark.parametrize("key", EXPERIMENT_KEYS)
 def test_latest_resolution_stays_inside_selected_experiment(
         tmp_path, monkeypatch, cpu_task_registry, key):
     registry_module = sys.modules[type(cpu_task_registry).__module__]
     monkeypatch.setattr(registry_module, "LEGGED_GYM_ROOT_DIR", str(tmp_path))
     monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
     expected = {}
-    for i, candidate_key in enumerate([*GROUPS, "g7_v1", *PLATFORM_EXPERIMENT_KEYS]):
+    for i, candidate_key in enumerate(EXPERIMENT_KEYS):
         root = tmp_path / "logs" / get_experiment(candidate_key).RUNNER["experiment_name"]
         older = root / "20260101_000000_run"
         newest = root / "20260201_000000_run"
@@ -304,32 +239,17 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ) == expected[key]
 
 
-def test_uploaded_reused_group_routes_by_saved_recipe(tmp_path, monkeypatch):
-    group = "g12_v2"
+def test_archived_checkpoint_requires_matching_task_and_environment():
     from experiments.registry import validate_archived_checkpoint
 
-    monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
-    directory = tmp_path / "logs" / group
-    directory.mkdir(parents=True)
-    older = directory / "model_20000.pt"
-    newer = directory / "model_3000.pt"
-    older.touch()
-    newer.touch()
-    original_name = "nezha_moe_cts/" + group
-    current = get_experiment(group).RUNNER
-    saved = {
-        older: {"train_config": {"runner": {"experiment_key": group, "experiment_name": original_name}},
-                "environment_config": {"env": {}}},
-        newer: {"train_config": {"runner": current}, "environment_config": {"env": {}}},
-    }
-    monkeypatch.setattr(export_script, "load_cts_checkpoint", lambda path, map_location: saved[Path(path)])
-    assert export_script.resolve_checkpoint(experiment=current["experiment_name"]) == str(newer)
-    assert export_script.resolve_checkpoint(experiment=original_name) == str(older)
-    validate_archived_checkpoint(group + "_legacy", saved[older])
-    with pytest.raises(ValueError, match="original " + group):
-        validate_archived_checkpoint(group + "_legacy", saved[newer])
-    with pytest.raises(ValueError, match="original g12_v3"):
-        validate_archived_checkpoint("g12_v3_legacy", saved[older])
+    checkpoint = {"train_config": {"runner": {"experiment_key": "g12_v4", "experiment_name": "nezha_moe_cts/g12_v4"}},
+                  "environment_config": {"env": {}}}
+    validate_archived_checkpoint("g12_v4", checkpoint)
+    with pytest.raises(ValueError, match="original g12_v5"):
+        validate_archived_checkpoint("g12_v5", checkpoint)
+    checkpoint.pop("environment_config")
+    with pytest.raises(ValueError, match="environment_config"):
+        validate_archived_checkpoint("g12_v4", checkpoint)
 
 
 def test_upload_competes_with_newest_training_run(tmp_path, monkeypatch):

@@ -40,8 +40,7 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
-from experiments.registry import (G7_V1_EXPERIMENT, PLATFORM_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT,
-                                  VERSIONED_PLATFORM_EXPERIMENT_KEYS, clone_config, get_experiment,
+from experiments.registry import (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT, clone_config, get_experiment,
                                   validate_experiment_revision)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
@@ -86,47 +85,24 @@ class TaskRegistry:
     def _validate_experiment_checkpoint(train_cfg, checkpoint):
         experiment_key = getattr(train_cfg.runner, "experiment_key", None)
         source_key = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
-        # The frozen-encoder experiment originally saved locomotion runs under g13_v3.
-        if (experiment_key == SKILL_V1_EXPERIMENT and source_key == "g13_v3"
-                and checkpoint.get("policy_config", {}).get("teacher_frozen_terrain") is True):
-            source_key = SKILL_V1_EXPERIMENT
         # Archived checkpoints also carry task-specific environments and must not
         # silently restore them when resuming a different experiment.
-        distinct_platform_tasks = (
-            G7_V1_EXPERIMENT, *VERSIONED_PLATFORM_EXPERIMENT_KEYS,
-            "g7_platform1", "g7_platform2", "g12_v4", "g12_v5", "g12_v6", "g13_platform_climb",
-        )
+        dedicated_tasks = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
+        saved_platform_task = (source_key or "").startswith(("g7_platform", "g12_", "g13_"))
         if experiment_key != source_key and (
-            experiment_key in distinct_platform_tasks or source_key in distinct_platform_tasks
-        ):
+                experiment_key in dedicated_tasks or source_key in dedicated_tasks or saved_platform_task):
             hint = " Use --init_from to change training tasks."
             if (G7_V1_EXPERIMENT in (experiment_key, source_key)
                     or getattr(train_cfg.policy, "teacher_frozen_terrain", False)
                     or checkpoint.get("policy_config", {}).get("teacher_frozen_terrain", False)):
                 hint = " Use the matching experiment entry point."
             raise ValueError(
-                "Platform resume requires the same experiment_key: "
+                "Resume requires the same experiment_key: "
                 "checkpoint={!r}, target={!r}.{}".format(source_key, experiment_key, hint)
             )
         if experiment_key:
             validate_experiment_revision(experiment_key, checkpoint)
             validate_checkpoint_policy(checkpoint, class_to_dict(train_cfg.policy))
-        if experiment_key in RESIDUAL_EXPERIMENT_KEYS:
-            saved = checkpoint.get("train_config", {})
-            if source_key != experiment_key:
-                raise ValueError(
-                    "Comparison resume requires the same experiment_key: "
-                    "checkpoint={!r}, target={!r}. Use --init_from for a new comparison arm."
-                    .format(source_key, experiment_key)
-                )
-            factors = class_to_dict(getattr(train_cfg.runner, "comparison_factors", {}))
-            expected_temporal = factors.get("temporal")
-            temporal_coef = saved.get("algorithm", {}).get("temporal_loss_coef", 0.0)
-            if not isinstance(expected_temporal, bool) or (temporal_coef > 0) != expected_temporal:
-                raise ValueError(
-                    "Checkpoint temporal_loss_coef={!r} disagrees with target comparison "
-                    "factor temporal={!r}".format(temporal_coef, expected_temporal)
-                )
 
     @staticmethod
     def _restore_asset_path(env_cfg):
@@ -247,14 +223,15 @@ class TaskRegistry:
             saved_environment = checkpoint.get("environment_config", {})
             # Native training tasks own their terrain, commands and observation schema.
             keep_target_environment = init_path and (
-                experiment_key == G7_V1_EXPERIMENT
+                experiment_key in (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT)
+                or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") == G7_V2_EXPERIMENT
                 or saved_environment.get("terrain", {}).get("generator_profile") in ("dreamwaq_highplatform", "w1w2_stair_course")
             )
             if not keep_target_environment:
                 if saved_environment:
                     self.restore_environment_config(env_cfg, saved_environment, warm_start=bool(init_path))
                 env_cfg.env.observation_config = copy.deepcopy(checkpoint["observation_config"])
-            if init_path and experiment_key in PLATFORM_EXPERIMENT_KEYS:
+            if init_path and experiment_key == PLATFORM_V1_EXPERIMENT:
                 # The source snapshot may use a different terrain mix or climbing reward.
                 get_experiment(experiment_key).configure_environment(env_cfg)
             self._restore_asset_path(env_cfg)

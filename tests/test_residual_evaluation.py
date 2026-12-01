@@ -1,4 +1,4 @@
-"""Residual factorial configuration and the actions actually executed in evaluation."""
+"""Residual capture options and the actions actually executed in evaluation."""
 import csv
 import json
 from types import SimpleNamespace as NS
@@ -6,9 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 import torch
 
-from experiments.registry import (LEGACY_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS,
-                                  configure_experiment, get_experiment)
-from legged_gym.evaluation.config import parse_args, protocol_dict, selected_groups
+from legged_gym.evaluation.config import parse_args, protocol_dict
 from legged_gym.evaluation.experts import (act_with_expert_weights, apply_residual_scale,
                                           record_expert_step, record_residual_step)
 from legged_gym.evaluation.metrics import VectorEpisodeMetrics
@@ -23,37 +21,11 @@ def read(path):
         return list(csv.DictReader(handle))
 
 
-def test_four_new_arms_change_only_residual_temporal_and_metadata():
-    assert len(RESIDUAL_EXPERIMENT_KEYS) == 4
-    assert selected_groups('all') == LEGACY_EXPERIMENT_KEYS
-    assert selected_groups('residual') == RESIDUAL_EXPERIMENT_KEYS
-    base = NS(policy=NS(actor_type='moe'), algorithm=NS(learning_rate=.001), runner=NS())
-    for key, residual, temporal in zip(RESIDUAL_EXPERIMENT_KEYS,
-                                     (False, True, False, True), (False, False, True, True)):
-        experiment = get_experiment(key)
-        cfg = configure_experiment(base, key)
-        assert cfg.policy.residual_enabled == residual
-        assert cfg.algorithm.temporal_loss_coef == (.01 if temporal else 0.)
-        assert cfg.algorithm.learning_rate == .001
-        assert all(getattr(cfg.policy, name) == 'moe'
-                   for name in ('student_encoder_type', 'actor_type', 'critic_type'))
-        assert all(getattr(cfg.policy, name) == 8
-                   for name in ('expert_num', 'actor_expert_num', 'critic_expert_num'))
-        assert cfg.runner.experiment_key == key
-        assert experiment.TASK_NAME == 'nezha_cts_' + key
-        if residual:
-            assert cfg.policy.residual_action_scales == [.1, .1, .1, .05] * 4
-        else:
-            assert cfg.policy.residual_action_scales is None
-    assert not hasattr(base.policy, 'residual_enabled')
-    assert not hasattr(base.algorithm, 'temporal_loss_coef')
-
-
 def test_new_capture_options_round_trip_to_child_process():
-    args = parse_args(['--group', 'residual', '--expert-weights-only', '--record-residual',
+    args = parse_args(['--group', 'g7_all_moe', '--expert-weights-only', '--record-residual',
                        '--residual-scale', '0', '--detail-selection', 'trial_ids',
                        '--detail-trial-indices', '2,0'])
-    child = parse_args(child_command(args, RESIDUAL_EXPERIMENT_KEYS[1], '/tmp/model.pt', '/tmp/out')[2:])
+    child = parse_args(child_command(args, 'g7_all_moe', '/tmp/model.pt', '/tmp/out')[2:])
     assert protocol_dict(args) == protocol_dict(child)
     assert args.detail_trial_indices == (0, 2)
 
@@ -65,7 +37,7 @@ def test_new_capture_options_round_trip_to_child_process():
     ['--detail-selection', 'trial_ids', '--detail-trial-indices', '-1'],
     ['--detail-selection', 'trial_ids', '--detail-trial-indices', '25'],
     ['--detail-selection', 'trial_ids', '--detail-trial-indices', 'a'],
-    ['--group', 'residual', '--checkpoint-path', '/tmp/model.pt'],
+    ['--group', 'residual'],
     ['--record-residual', '--no-record'],
 ])
 def test_invalid_residual_capture_options_fail_before_simulator(options):
@@ -109,7 +81,7 @@ def capture_fixed_trials(directory, experts_only):
             metrics.start([0, 1], position_world=[[0., 0., 0.]] * 2,
                 velocity_world=[[1., 0., 0.]] * 2, goal_direction_xy=[[1., 0.]] * 2,
                 mass_kg=[20., 20.], gravity_m_s2=9.81,
-                metadata=[dict(task='g9_all_moe_residual', checkpoint='model.pt', terrain=terrain,
+                metadata=[dict(task='residual_fixture', checkpoint='model.pt', terrain=terrain,
                     terrain_id=i, episode_index=attempt, eval_seed=10, entry_time_s=.1,
                     exit_time_s=.12, trial_elapsed_s=.12, travel_direction=1, selected_side='all')
                     for i, terrain in enumerate(['flat', 'slope'])])
@@ -128,7 +100,7 @@ def capture_fixed_trials(directory, experts_only):
             rows.extend(finished)
             assert not writer.pending
         writer.write_summary(rows)
-        metadata = dict(status='complete', group='g9_all_moe_residual', checkpoint='model.pt',
+        metadata = dict(status='complete', group='residual_fixture', checkpoint='model.pt',
             recorded_attempts=4, expert_counts=counts, run_id=writer.run_id, trial_annotation_schema=1,
             protocol=dict(data_mode='expert_weights_only' if experts_only else 'first_successes_split',
                 metric_successes_per_terrain=10, detail_selection='trial_ids', detail_trial_indices=[0],

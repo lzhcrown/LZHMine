@@ -57,7 +57,7 @@ def test_evaluation_overrides_do_not_mutate_training_snapshot():
     ['--speed', 'nan'], ['--speed', '0'], ['--max-seconds', 'inf'], ['--max-seconds', '30.01'],
     ['--envs-per-terrain', '0'], ['--spawn-xy-jitter', '.06'],
     ['--terrain-types', 'flat,flat'], ['--checkpoint-path', '/tmp/model.pt'],
-    ['--group', 'g13_v1', '--skill-id', '0'],
+    ['--group', 'g7_all_moe', '--skill-id', '0'],
     ['--episodes-per-terrain', '0'], ['--episodes-per-terrain', '-500'],
     ['--episodes-per-env', '0'], ['--episodes-per-env', '-1'],
     ['--envs-per-terrain', '16', '--episodes-per-terrain', '500'],
@@ -113,7 +113,7 @@ def test_joint_angle_csv_cannot_replace_the_final_summary(tmp_path, monkeypatch)
     assert not output.exists()
 
 
-@pytest.mark.parametrize('group', ['g12_high_platform', 'g12_v1', 'g12_v2', 'g12_v3', 'g13_v1', 'g13_v2'])
+@pytest.mark.parametrize('group', ['g7_v2', 'g12_v1'])
 def test_stair_and_platform_preview_selection(group):
     terrains = ['stairs_convex_35cm'] + [f'platform_{cm}cm' for cm in range(45, 111, 5)]
     args = parse_args(['--group', group, '--terrain-types', ','.join(terrains),

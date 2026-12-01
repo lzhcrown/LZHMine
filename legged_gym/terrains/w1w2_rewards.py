@@ -6,7 +6,7 @@ from types import SimpleNamespace
 def configure_rewards(rewards):
     rewards.only_positive_rewards = True
     rewards.tracking_sigma = 0.25
-    rewards.base_height_target = 0.45
+    rewards.base_height_target = 0.52
     rewards.height_tracking_sigma = 0.0025
     rewards.terrain_posture_relief = 0.5
     rewards.reward_command_threshold = 0.1

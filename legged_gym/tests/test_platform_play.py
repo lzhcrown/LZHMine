@@ -141,7 +141,8 @@ def test_play_samples_all_robots_before_the_terminal_pose_is_reset(monkeypatch):
     torch.testing.assert_close(angles, torch.arange(32).reshape(2, 16).float())
 
 
-def test_w1w2_native_stair_play_and_eval_height(monkeypatch):
+@pytest.mark.parametrize("saved_height", [.52, .556, .45])
+def test_w1w2_native_stair_play_and_eval_height(monkeypatch, saved_height):
     import importlib.util
     import sys
     from types import ModuleType
@@ -186,7 +187,7 @@ def test_w1w2_native_stair_play_and_eval_height(monkeypatch):
     play.cfg = SimpleNamespace(
         terrain=SimpleNamespace(play_stair_direction="down", play_stair_level=10),
         commands=SimpleNamespace(ranges=SimpleNamespace(lin_vel_x=[.6], lin_vel_y=[0.], ang_vel_yaw=[-.1])),
-        rewards=SimpleNamespace(base_height_target=.45),
+        rewards=SimpleNamespace(base_height_target=saved_height),
     )
     play.terrain = SimpleNamespace(column_types=["smooth_slope", "stairs_up", "stairs_down"])
     play.terrain_origins = torch.arange(11 * 3 * 3, dtype=torch.float32).reshape(11, 3, 3)
@@ -199,7 +200,7 @@ def test_w1w2_native_stair_play_and_eval_height(monkeypatch):
     play.commands = torch.zeros(2, 5)
     ids = torch.tensor([1])
     play._resample_commands(ids)
-    torch.testing.assert_close(play.commands[1], torch.tensor([.6, 0., -.1, 0., .45]))
+    torch.testing.assert_close(play.commands[1], torch.tensor([.6, 0., -.1, 0., saved_height]))
     del play.cfg.terrain.play_stair_direction
     del play.terrain  # Plane play has no heightfield or stair column to select.
     play._get_env_origins()
@@ -209,4 +210,4 @@ def test_w1w2_native_stair_play_and_eval_height(monkeypatch):
     evaluation.cfg = play.cfg
     evaluation.commands = torch.zeros(2, 5)
     evaluation._resample_commands(ids)
-    torch.testing.assert_close(evaluation.commands[1], torch.tensor([.7, 0., 0., 0., .45]))
+    torch.testing.assert_close(evaluation.commands[1], torch.tensor([.7, 0., 0., 0., saved_height]))

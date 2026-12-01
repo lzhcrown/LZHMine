@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Record legacy CTS students or the G7 residual factorial with one protocol."""
+"""Evaluate CTS students on a common terrain and command protocol."""
 import csv
 from contextlib import ExitStack
 from datetime import datetime, timezone

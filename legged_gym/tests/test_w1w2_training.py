@@ -41,6 +41,12 @@ def env(robot, actual_config_module):
     return env
 
 
+def test_default_clearance_command(env):
+    target = env.cfg.rewards.base_height_target
+    assert target == .52
+    assert env.cfg.env.observation_config["height_command"]["default_m"] == target
+
+
 def test_stair_commands_hold_across_resampling_and_plane_clearance(env):
     env.num_envs = 4096
     n = env.num_envs
@@ -58,10 +64,11 @@ def test_stair_commands_hold_across_resampling_and_plane_clearance(env):
     standing = stair[:, :3].norm(dim=1) == 0
     moving = stair[~standing]
     assert .11 < standing.float().mean() < .19
-    assert (stair[standing, 4] == .45).all()
+    target = env.cfg.rewards.base_height_target
+    assert (stair[standing, 4] == target).all()
     assert moving[:, :2].norm(dim=1).amin() >= .3
     assert moving[:, :2].norm(dim=1).amax() <= .8
-    assert .7 < (moving[:, 4] == .45).float().mean() < .8
+    assert .7 < (moving[:, 4] == target).float().mean() < .8
     assert (env.commands[~stairs, :2].norm(dim=1) > 1.).any()
     snapshot = env.commands.clone()
     env.episode_length_buf = torch.full((n,), int(env.cfg.commands.resampling_time / env.dt))
@@ -110,7 +117,7 @@ def test_grade_finished_command_before_resampling_and_do_not_regrade_empty_episo
     env.reset_idx(torch.arange(3))
     # Slot 1 is downgraded for falling short of its OLD nonzero command.
     assert env.terrain_levels.tolist() == [4, 2, 3]
-    assert not env.commands[:, :3].any() and (env.commands[:, 4] == .45).all()
+    assert not env.commands[:, :3].any() and (env.commands[:, 4] == env.cfg.rewards.base_height_target).all()
     assert not env.last_contacts.any()
     env.reset_idx(torch.arange(3))
     assert env.terrain_levels.tolist() == [4, 2, 3]

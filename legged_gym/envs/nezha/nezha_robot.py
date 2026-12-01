@@ -676,6 +676,20 @@ class NezhaRobot(LeggedRobot):
     def _reward_ang_vel_xz(self):
         return self.base_ang_vel[:, 0].square() + self.base_ang_vel[:, 2].square()
 
+    def _reward_joint_acc_l1(self):
+        return (self.dof_vel - self.last_dof_vel).abs().sum(dim=1) / self.dt
+
+    def _platform_leg_posture(self, moving):
+        leg_error = self.dof_pos[:, self.LEG_JOINT_IDS] - self.default_dof_pos[:, self.LEG_JOINT_IDS]
+        moving_command = self.commands[:, :2].norm(dim=1) > self.cfg.rewards.platform_standing_speed_m_s
+        return leg_error.square().sum(dim=1) * (moving_command if moving else ~moving_command)
+
+    def _reward_moving_leg_posture(self):
+        return self._platform_leg_posture(moving=True)
+
+    def _reward_standing_leg_posture(self):
+        return self._platform_leg_posture(moving=False)
+
     def _platform_heading_error(self):
         forward = quat_apply(self.root_states[:, 3:7], self.forward_vec)
         heading = torch.atan2(forward[:, 1], forward[:, 0])

@@ -1,9 +1,9 @@
-"""Warm-start a geometry-conditioned student from archived labelled G13 checkpoints."""
+"""Warm-start a geometry-conditioned student from checkpoints with a student skill label."""
 
 import pytest
 import torch
 
-from experiments.registry import clone_config, configure_experiment, get_experiment
+from experiments.registry import clone_config, get_experiment
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import (
     load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_policy, validate_cts_checkpoint,
@@ -14,7 +14,8 @@ from test_cts_checkpoint_restoration import restore_args, train_namespace
 from test_cts_experiments import actual_config_module
 from test_cts_initialization import all_moe_config
 from test_cts_runner import assert_nested_equal, cpu_task_registry
-from test_high_platform_training import CpuPlatformEnv, stage_one_artifact
+from test_high_platform_training import CpuPlatformEnv, stage_one_artifact, teacher_skill_environment
+from test_student_terrain_encoder import geometry_policy
 
 
 def archived_labelled_runner(actual_config_module, attention):
@@ -29,19 +30,15 @@ def archived_labelled_runner(actual_config_module, attention):
     cfg.env.num_one_step_privileged_obs = cfg.env.num_privileged_obs = privileged
     train = all_moe_config()
     train["policy"].update(base.POLICY, observation_dims=[3, 3, 3, 16, 16, 16, 1], teacher_map_attention=attention)
-    train["runner"]["experiment_key"] = "g13_v2" if attention else "g13_v1"
     return MoECTSOnPolicyRunner(CpuPlatformEnv(cfg), train)
 
 
-@pytest.mark.parametrize("legacy_attention", [False, True], ids=["archived_g13_v1", "archived_g13_v2"])
-def test_legacy_g13_to_geometry_student_round_trip(tmp_path, actual_config_module, cpu_task_registry, legacy_attention):
+@pytest.mark.parametrize("legacy_attention", [False, True], ids=["dense_teacher", "attention_teacher"])
+def test_labelled_to_geometry_student_round_trip(tmp_path, actual_config_module, cpu_task_registry, legacy_attention):
     def joint_runner(**checkpoint_args):
-        group = get_experiment("g13_v2")
-        cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-        group.configure_environment(cfg)
+        cfg = teacher_skill_environment(actual_config_module)
         train = all_moe_config()
-        train["policy"].update(group.POLICY)
-        train["runner"].update(group.RUNNER)
+        train["policy"].update(geometry_policy(True))
         return MoECTSOnPolicyRunner(CpuPlatformEnv(cfg), train, **checkpoint_args)
 
     torch.manual_seed(40)
@@ -54,21 +51,20 @@ def test_legacy_g13_to_geometry_student_round_trip(tmp_path, actual_config_modul
         del legacy["policy_config"]["teacher_map_attention"]
         del legacy["policy_config"]["teacher_frozen_terrain"]
     with pytest.raises(ValueError, match="observation_dims"):
-        validate_checkpoint_policy(legacy, get_experiment("g13_v2").POLICY)
+        validate_checkpoint_policy(legacy, geometry_policy(True))
     torch.save(legacy, path)
 
     if not legacy_attention:
-        # The archived run has the same key as the frozen experiment. Resume must
-        # reject its labelled student before restoring the saved environment.
-        frozen = get_experiment("g13_v1")
-        cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-        frozen.configure_environment(cfg)
-        train = configure_experiment(train_namespace(all_moe_config(), path), frozen.KEY)
-        cpu_task_registry.register(frozen.TASK_NAME, CpuPlatformEnv, cfg, train)
+        cfg = teacher_skill_environment(actual_config_module)
+        settings = all_moe_config()
+        settings["policy"].update(geometry_policy(False))
+        task = "frozen_terrain_fixture"
+        settings["runner"]["experiment_key"] = task
+        cpu_task_registry.register(task, CpuPlatformEnv, cfg, train_namespace(settings, path))
         with pytest.raises(ValueError, match="observation_dims"):
-            cpu_task_registry.make_env(frozen.TASK_NAME, args=restore_args("resume", path))
+            cpu_task_registry.make_env(task, args=restore_args("resume", path))
         with pytest.raises(ValueError, match="--init_from is unsupported for frozen terrain policies"):
-            cpu_task_registry.make_env(frozen.TASK_NAME, args=restore_args("init_from", path))
+            cpu_task_registry.make_env(task, args=restore_args("init_from", path))
 
     artifact_path = stage_one_artifact(tmp_path)
     target = joint_runner(map_encoder_checkpoint=artifact_path)

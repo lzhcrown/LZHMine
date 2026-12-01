@@ -11,17 +11,12 @@ configure_runtime(isaac_gym=True)
 import isaacgym  # noqa: F401 - Gym must initialize before torch
 from legged_gym.envs import *  # noqa: F401,F403 - registers the task
 from legged_gym.utils import get_args, task_registry
-from experiments.registry import RESIDUAL_EXPERIMENT_KEYS, get_experiment
 
 
 def train(args, task_name="nezha_cts_g1_student_moe"):
     modes = [bool(getattr(args, key, False)) for key in ("init_from", "resume", "from_scratch")]
     if sum(modes) > 1:
         raise ValueError("Choose only one of --init_from, --resume or --from_scratch")
-    comparison_tasks = {get_experiment(key).TASK_NAME for key in RESIDUAL_EXPERIMENT_KEYS}
-    if task_name in comparison_tasks and not any(modes):
-        raise ValueError("Residual comparison groups require --init_from G7_CHECKPOINT, "
-                         "--resume, or an explicit --from_scratch")
     if args.num_envs is not None and args.num_envs < 2:
         raise ValueError("CTS training requires at least two environments")
     if args.max_iterations is not None and args.max_iterations < 1:
@@ -75,10 +70,8 @@ def training_args():
         {"name": "--init_from", "type": str,
          "help": "Warm-start from a compatible policy, resetting the optimizers and retaining curriculum progress. "
                  "When transferring a shared critic to independent task critics, both task critics start fresh."},
-        {"name": "--map_encoder_checkpoint", "type": str,
-         "help": "Stage-one height-scan encoder required to start g13_v1 or g13_v2. Resume uses the embedded weights."},
         {"name": "--from_scratch", "action": "store_true", "default": False,
-         "help": "Explicitly train a comparison group without a pretrained starting point."},
+         "help": "Start training from fresh parameters."},
     ])
     args.headless = args.headless or not args.viewer
     return args

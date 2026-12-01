@@ -9,32 +9,16 @@ LEGACY_EXPERIMENT_KEYS = (
     "g0_mlp", "g1_student_moe", "g2_actor_moe", "g3_student_actor_moe",
     "g4_critic_moe", "g5_student_critic_moe", "g6_actor_critic_moe", "g7_all_moe",
 )
-RESIDUAL_EXPERIMENT_KEYS = (
-    "g8_all_moe_control", "g9_all_moe_residual", "g10_all_moe_temporal",
-    "g11_all_moe_residual_temporal",
-)
 G7_V1_EXPERIMENT = "g7_v1"
-PLATFORM_EXPERIMENT = "g12_high_platform"
+G7_V2_EXPERIMENT = "g7_v2"
 PLATFORM_V1_EXPERIMENT = "g12_v1"
-PLATFORM_V2_EXPERIMENT = "g12_v2"
-PLATFORM_V3_EXPERIMENT = "g12_v3"
-SKILL_V1_EXPERIMENT = "g13_v1"
-SKILL_V2_EXPERIMENT = "g13_v2"
-SKILL_EXPERIMENT_KEYS = (SKILL_V1_EXPERIMENT, SKILL_V2_EXPERIMENT)
-TASK_CRITIC_EXPERIMENT_KEYS = (PLATFORM_V3_EXPERIMENT, *SKILL_EXPERIMENT_KEYS)
-VERSIONED_PLATFORM_EXPERIMENT_KEYS = (PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, *TASK_CRITIC_EXPERIMENT_KEYS)
-PLATFORM_EXPERIMENT_KEYS = (PLATFORM_EXPERIMENT,) + VERSIONED_PLATFORM_EXPERIMENT_KEYS
-EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + (G7_V1_EXPERIMENT,) + RESIDUAL_EXPERIMENT_KEYS + PLATFORM_EXPERIMENT_KEYS
-ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe", G7_V1_EXPERIMENT) + RESIDUAL_EXPERIMENT_KEYS + tuple(
-    key for key in PLATFORM_EXPERIMENT_KEYS if key not in TASK_CRITIC_EXPERIMENT_KEYS
-)
+EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
+ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe", G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
 DEFAULT_EXPERIMENT = "g1_student_moe"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
 # Inference alias -> (training key, saved revision). Unversioned snapshots use None.
 ARCHIVED_PLATFORM_EXPERIMENTS = {
-    "g12_v2_legacy": (PLATFORM_V2_EXPERIMENT, None),
-    "g12_v3_legacy": (PLATFORM_V3_EXPERIMENT, None),
     "g12_v4": ("g12_v4", None), "g12_v5": ("g12_v5", None), "g12_v6": ("g12_v6", None),
 }
 
@@ -80,18 +64,13 @@ def get_experiment(key):
 
 
 def validate_experiment_revision(key, checkpoint):
-    """Guard reward comparisons that share a policy shape, including reused names."""
-    if key == G7_V1_EXPERIMENT:
-        source = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
-        if source != key:
-            raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
+    """Keep G7 curriculum checkpoints paired with their experiment."""
+    source = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
+    if key is None or key == source:
         return
-    if key not in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
-        return
-    revision = get_experiment(key).RUNNER["experiment_revision"]
-    saved = checkpoint.get("train_config", {}).get("runner", {})
-    if saved.get("experiment_key") != key or saved.get("experiment_revision") != revision:
-        raise ValueError(f"Expected {key} checkpoint revision {revision!r}. Select a checkpoint from this experiment.")
+    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT)
+    if key in variants or source in variants:
+        raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 
 
 def configure_experiment(train_cfg, key):

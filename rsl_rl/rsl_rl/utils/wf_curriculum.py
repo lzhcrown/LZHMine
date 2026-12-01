@@ -120,6 +120,9 @@ class WFCurriculum:
         self.steps_per_iteration = self.cfg["num_steps_per_iter"]
         self.resampling_time = self.cfg["resampling_time"]
         platform_commands = self.cfg["terrain_max_command_ranges"].get("high_platform", {})
+        self.platform_standing_probability = platform_commands.get("standing_probability", 0.0)
+        if not 0.0 <= self.platform_standing_probability <= 1.0:
+            raise ValueError("Platform standing probability must be between zero and one")
         self.platform_resampling_steps = None
         if "resampling_time" in platform_commands:
             self.platform_resampling_steps = int(platform_commands["resampling_time"] / env.dt)
@@ -279,7 +282,10 @@ class WFCurriculum:
             platform_ids = env_ids[on_platform]
             platform_commands = self.cfg["terrain_max_command_ranges"]["high_platform"]
             low, high = platform_commands["lin_vel_x"]
-            env.commands[platform_ids, 0] = torch.empty(len(platform_ids), device=env.device).uniform_(low, high)
+            speed = torch.empty(len(platform_ids), device=env.device).uniform_(low, high)
+            if self.platform_standing_probability > 0.0:
+                speed.masked_fill_(torch.rand_like(speed) < self.platform_standing_probability, 0.0)
+            env.commands[platform_ids, 0] = speed
             env.commands[platform_ids, 1:3] = 0.0
             self.commands_xy_accumulation[platform_ids] += env.commands[platform_ids, :2]
             self.time_left[platform_ids] = platform_commands.get("resampling_time", self.resampling_time)

@@ -63,7 +63,7 @@ def test_g7_v1_height_command_survives_export_and_replay(tmp_path):
     history = CTSObservationHistory(1, schema)
     for height in (None, .40, .62):
         frame = runtime.build_one_step(*inputs, height_command=height)
-        expected_height = ((.45 if height is None else height) - .51) / .11
+        expected_height = ((.52 if height is None else height) - .51) / .11
         torch.testing.assert_close(frame[:, -1], torch.tensor([expected_height]))
         with torch.inference_mode():
             expected = model.act_inference(history.update(frame)).squeeze(0)
@@ -187,14 +187,14 @@ def test_export_rejects_different_term_layout(tmp_path):
         CTSStudentExporter(make_policy(), schema)
 
 
-@pytest.mark.parametrize("group", ["g13_v1", "g13_v2"])
+@pytest.mark.parametrize("attention", [False, True])
 @pytest.mark.parametrize("legacy_dense_critic", [False, True])
-def test_g13_export_replays_with_training_student_inputs(tmp_path, group, legacy_dense_critic):
-    from experiments.registry import get_experiment
+def test_geometry_export_replays_with_training_student_inputs(tmp_path, attention, legacy_dense_critic):
+    from legged_gym.tests.test_student_terrain_encoder import geometry_policy
     from rsl_rl.utils.cts_observations import add_skill_id, flatten_history, observation_dimensions
 
     schema = add_skill_id(default_observation_config(), privileged_only=True)
-    policy = get_experiment(group).POLICY
+    policy = geometry_policy(attention)
     current, history, privileged = observation_dimensions(schema)
     config = dict(policy, num_actor_obs=history, num_one_step_obs=current, num_critic_obs=privileged,
                   history_length=4, num_actions=16, actor_hidden_dims=[24], critic_hidden_dims=[24],
@@ -213,8 +213,8 @@ def test_g13_export_replays_with_training_student_inputs(tmp_path, group, legacy
                          expected_policy=policy)
     runtime = NezhaCTSPolicyRuntime(policy_path, default_dof_pos=[0.] * 16,
                                     p_gains=[10.] * 16, d_gains=[2.] * 16, expected_policy=policy)
-    assert runtime.policy.get_teacher_map_attention() == (group == "g13_v2")
-    assert runtime.policy.get_teacher_frozen_terrain() == (group == "g13_v1")
+    assert runtime.policy.get_teacher_map_attention() == attention
+    assert runtime.policy.get_teacher_frozen_terrain() != attention
     assert runtime.policy.get_critic_type() == config["critic_type"]
     assert runtime.policy.get_num_critic_experts() == config["critic_expert_num"]
     assert runtime.policy.get_critic_task_count() == 2
@@ -243,8 +243,9 @@ def test_g13_export_replays_with_training_student_inputs(tmp_path, group, legacy
     assert not torch.allclose(*outputs)
 
 
-@pytest.mark.parametrize("group", ["g13_v1", "g13_v2", None])
-def test_runtime_rejects_the_earlier_export_with_student_id(tmp_path, group):
+@pytest.mark.parametrize("attention", [False, True, None])
+def test_runtime_rejects_the_earlier_export_with_student_id(tmp_path, attention):
+    from legged_gym.tests.test_student_terrain_encoder import geometry_policy
     from experiments.registry import get_experiment
     from rsl_rl.utils.cts_observations import add_skill_id
 
@@ -253,14 +254,14 @@ def test_runtime_rejects_the_earlier_export_with_student_id(tmp_path, group):
         **get_experiment("g12_v1").POLICY, num_actor_obs=232, num_one_step_obs=58,
         num_critic_obs=296, history_length=4, num_actions=16, observation_config=schema,
         observation_dims=[term["dim"] for term in schema["proprioceptive_terms"]],
-        teacher_map_attention=(group == "g13_v2"), actor_hidden_dims=[24], critic_hidden_dims=[24],
+        teacher_map_attention=(attention is True), actor_hidden_dims=[24], critic_hidden_dims=[24],
         teacher_encoder_hidden_dims=[24], student_encoder_hidden_dims=[24, 16],
     )
     path = CTSStudentExporter(legacy, schema).export(tmp_path / "legacy_student.pt")
     with pytest.raises(ValueError, match="observation_dims|skill_id"):
         NezhaCTSPolicyRuntime(
             path, default_dof_pos=[0.] * 16, p_gains=[10.] * 16, d_gains=[2.] * 16,
-            expected_policy=get_experiment(group).POLICY if group else None,
+            expected_policy=geometry_policy(attention) if attention is not None else None,
         )
 
 

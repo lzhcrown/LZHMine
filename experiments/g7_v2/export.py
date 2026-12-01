@@ -1,4 +1,4 @@
-"""Export this CTS ablation into its own deployment policy directory."""
+"""Export the G7 platform student policy."""
 
 from pathlib import Path
 import sys
@@ -9,5 +9,4 @@ from experiments.common import export_main
 
 
 if __name__ == "__main__":
-    export_main("g11_all_moe_residual_temporal")
-
+    export_main("g7_v2")

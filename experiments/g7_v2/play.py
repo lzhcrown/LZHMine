@@ -1,4 +1,4 @@
-"""Run the G12 v3 student in Isaac Gym."""
+"""Replay the G7 platform policy in Isaac Gym."""
 
 from pathlib import Path
 import sys
@@ -6,8 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from experiments.common import play_main
-from experiments.registry import PLATFORM_V3_EXPERIMENT
 
 
 if __name__ == "__main__":
-    play_main(PLATFORM_V3_EXPERIMENT)
+    play_main("g7_v2")

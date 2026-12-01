@@ -16,10 +16,7 @@ configure_runtime()
 
 import torch
 
-from experiments.registry import (
-    ARCHIVED_PLATFORM_EXPERIMENTS, DEFAULT_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
-    PLATFORM_V3_EXPERIMENT, archived_experiment_name, export_path, get_experiment,
-)
+from experiments.registry import DEFAULT_EXPERIMENT, export_path
 from rsl_rl.utils.cts_checkpoint import (
     load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_actor, validate_checkpoint_policy,
 )
@@ -31,14 +28,13 @@ EXPERIMENT = "nezha_moe_cts/g1_student_moe"
 DEFAULT_EXPORT_PATH = export_path(DEFAULT_EXPERIMENT)
 
 
-def _latest_model(directory, accepts=None):
+def _latest_model(directory):
     candidates = []
     for path in directory.glob("model_*.pt"):
         match = re.fullmatch(r"model_(\d+)\.pt", path.name)
         if match and path.is_file():
             candidates.append((int(match.group(1)), path))
-    return next((entry for entry in sorted(candidates, reverse=True)
-                 if accepts is None or accepts(entry[1])), None)
+    return max(candidates, default=None)
 
 
 def _newer_checkpoint(first, second):
@@ -50,35 +46,6 @@ def _newer_checkpoint(first, second):
         raise ValueError("Different checkpoints at iteration {}: {} and {}. Select an explicit checkpoint."
                          .format(first[0], first[1], second[1]))
     return max(first, second)
-
-
-def _uploaded_model(logs, experiment):
-    # A short upload folder may contain more than one revision of a training recipe.
-    for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
-        current = get_experiment(key).RUNNER
-        names = {rev: archived_experiment_name(alias)
-                 for alias, (source, rev) in ARCHIVED_PLATFORM_EXPERIMENTS.items() if source == key}
-        names[current["experiment_revision"]] = current["experiment_name"]
-        if experiment not in names.values():
-            continue
-
-        def matches(path):
-            runner = load_cts_checkpoint(str(path), map_location="cpu").get("train_config", {}).get("runner", {})
-            if runner.get("experiment_key") != key:
-                raise ValueError("Checkpoint in {} has a different experiment key".format(path))
-            revision = runner.get("experiment_revision")
-            if revision not in names:
-                raise ValueError("Unknown checkpoint revision {!r} in {}".format(revision, path))
-            saved_name = names[revision]
-            if runner.get("experiment_name") != saved_name:
-                raise ValueError("Inconsistent experiment name and revision in {}".format(path))
-            return saved_name == experiment
-
-        uploaded = _latest_model(logs / key, matches)
-        if experiment != names[None]:
-            uploaded = _newer_checkpoint(uploaded, _latest_model(logs / Path(experiment).name))
-        return uploaded
-    return _latest_model(logs / Path(experiment).name)
 
 
 def resolve_checkpoint(checkpoint=None, run=None, experiment=EXPERIMENT):
@@ -97,7 +64,7 @@ def resolve_checkpoint(checkpoint=None, run=None, experiment=EXPERIMENT):
                           key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
         run_dirs.append(root)
         if Path(experiment).parent == Path("nezha_moe_cts"):
-            uploaded = _uploaded_model(logs, experiment)
+            uploaded = _latest_model(logs / Path(experiment).name)
     for directory in run_dirs:
         trained = _latest_model(directory)
         if trained is None:
