@@ -5,7 +5,7 @@ from typing import Sequence, Tuple
 
 import torch
 
-from rsl_rl.utils.cts_observations import CTSObservationHistory, build_proprioception
+from rsl_rl.utils.cts_observations import CTSObservationHistory, build_proprioception, normalize_height_command
 from rsl_rl.utils.cts_checkpoint import normalize_policy_config, validate_checkpoint_policy
 
 NUM_ACTIONS = 16
@@ -179,7 +179,7 @@ class NezhaCTSPolicyRuntime:
         torques = self.p_gains * (position_target - position) + self.d_gains * (velocity_target - velocity)
         return torch.clamp(torques, -self.torque_limits, self.torque_limits)
 
-    def build_one_step(self, base_ang_vel, projected_gravity, commands, dof_pos, dof_vel):
+    def build_one_step(self, base_ang_vel, projected_gravity, commands, dof_pos, dof_vel, height_command=None):
         values = (base_ang_vel, projected_gravity, commands, dof_pos, dof_vel)
         tensors = [torch.as_tensor(v, dtype=torch.float32, device=self.device) for v in values]
         for tensor, width in zip(tensors, (3, 3, 3, 16, 16)):
@@ -194,11 +194,17 @@ class NezhaCTSPolicyRuntime:
             "joint_vel": velocity.unsqueeze(0),
             "actions": self.previous_actions.unsqueeze(0),
         }
+        if "height_command" in self.observation_config:
+            spec = self.observation_config["height_command"]
+            height = spec["default_m"] if height_command is None else float(height_command)
+            if not spec["range_m"][0] <= height <= spec["range_m"][1]:
+                raise ValueError("height_command is outside the training range (metres)")
+            raw["height_command"] = command.new_tensor([[normalize_height_command(height, self.observation_config)]])
         return build_proprioception(raw, config=self.observation_config, add_noise=False)
 
     @torch.inference_mode()
     def step(self, base_ang_vel, projected_gravity, commands, dof_pos, dof_vel,
-             height_scan=None) -> Tuple[torch.Tensor, torch.Tensor]:
+             height_scan=None, height_command=None) -> Tuple[torch.Tensor, torch.Tensor]:
         """Use one current scan (base z minus offset minus surface z, in metres) for a terrain student."""
         if self.student_frozen_terrain:
             if height_scan is None:
@@ -207,7 +213,7 @@ class NezhaCTSPolicyRuntime:
             if scan.shape != (self.height_term["dim"],) or not torch.isfinite(scan).all():
                 raise ValueError("height_scan must contain 187 finite heights in metres")
             scan = (scan.clamp(*self.height_term["clip"]) * self.height_term["scale"]).unsqueeze(0)
-        frame = self.build_one_step(base_ang_vel, projected_gravity, commands, dof_pos, dof_vel)
+        frame = self.build_one_step(base_ang_vel, projected_gravity, commands, dof_pos, dof_vel, height_command)
         history = self.observations.update(frame)
         if self.student_frozen_terrain:
             actions, probabilities, _, _, _ = self.policy.forward_with_diagnostics(history, scan)

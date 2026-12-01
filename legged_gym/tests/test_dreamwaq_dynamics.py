@@ -9,7 +9,6 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from experiments.g7_platform2.dynamics import configure_dynamics
 from test_platform_rewards import robot
 
 
@@ -32,12 +31,14 @@ def dynamics(robot, monkeypatch):
 
     env = CpuEnv.__new__(CpuEnv)
     env.__dict__.update(vars(robot))
-    env.cfg.sim = SimpleNamespace(physx=SimpleNamespace())
     env.cfg.control = SimpleNamespace(action_scale=.25, vel_scale=10., control_type="P")
-    env.cfg.asset = SimpleNamespace()
-    env.cfg.domain_rand = SimpleNamespace()
-    env.cfg.init_state = SimpleNamespace()
-    configure_dynamics(env.cfg)
+    env.cfg.domain_rand = SimpleNamespace(
+        randomize_kp=True, kp_range=[.9, 1.1], randomize_kd=True, kd_range=[.9, 1.1],
+        randomize_motor_strength=True, motor_strength_range=[.8, 1.2],
+        randomize_initial_joint_pos=True, initial_joint_pos_range=[.5, 1.5],
+        push_robots=True, max_push_vel_xy=1., max_push_ang_vel=.6,
+    )
+    env.cfg.terrain.spawn_xy_range = .5
     env.gym, env.sim = Mock(), object()
     env.num_dof = 16
     env.dof_state = torch.zeros(env.num_envs, 16, 2)

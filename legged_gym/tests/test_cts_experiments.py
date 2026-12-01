@@ -160,8 +160,8 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     class NativeEnv(FakeVectorEnv):
         pass
 
-    native = ModuleType("legged_gym.envs.nezha.dreamwaq_cts_env")
-    native.DreamwaqCTSNezhaEnv = NativeEnv
+    native = ModuleType("legged_gym.envs.nezha.w1w2_env")
+    native.W1W2NezhaEnv = NativeEnv
     monkeypatch.setitem(sys.modules, native.__name__, native)
     registry_module = ModuleType("legged_gym.utils.task_registry")
     registry_module.task_registry = cpu_task_registry
@@ -181,7 +181,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         "nezha_cts_g12_high_platform", "nezha_cts_g12_v1", "nezha_cts_g12_v2", "nezha_cts_g12_v3",
     }
     assert {key for key in EXPERIMENT_KEYS if key.startswith("g13_")} == {"g13_v1", "g13_v2"}
-    native_task = get_experiment("g7_platform2").TASK_NAME
+    native_task = get_experiment("g7_v1").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - {native_task})
     assert not getattr(v1_env.rewards, "platform_climb", False)
@@ -276,14 +276,14 @@ def training_args():
     )
 
 
-@pytest.mark.parametrize("key", [*GROUPS, *PLATFORM_EXPERIMENT_KEYS])
+@pytest.mark.parametrize("key", [*GROUPS, "g7_v1", *PLATFORM_EXPERIMENT_KEYS])
 def test_latest_resolution_stays_inside_selected_experiment(
         tmp_path, monkeypatch, cpu_task_registry, key):
     registry_module = sys.modules[type(cpu_task_registry).__module__]
     monkeypatch.setattr(registry_module, "LEGGED_GYM_ROOT_DIR", str(tmp_path))
     monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
     expected = {}
-    for i, candidate_key in enumerate([*GROUPS, *PLATFORM_EXPERIMENT_KEYS]):
+    for i, candidate_key in enumerate([*GROUPS, "g7_v1", *PLATFORM_EXPERIMENT_KEYS]):
         root = tmp_path / "logs" / get_experiment(candidate_key).RUNNER["experiment_name"]
         older = root / "20260101_000000_run"
         newest = root / "20260201_000000_run"
@@ -304,8 +304,8 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ) == expected[key]
 
 
-@pytest.mark.parametrize("group", ["g12_v2", "g7_platform2"])
-def test_uploaded_reused_group_routes_by_saved_recipe(tmp_path, monkeypatch, group):
+def test_uploaded_reused_group_routes_by_saved_recipe(tmp_path, monkeypatch):
+    group = "g12_v2"
     from experiments.registry import validate_archived_checkpoint
 
     monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
@@ -346,38 +346,6 @@ def test_upload_competes_with_newest_training_run(tmp_path, monkeypatch):
         export_script.resolve_checkpoint(experiment=experiment)
     (run / "model_21000.pt").touch()
     assert export_script.resolve_checkpoint(experiment=experiment) == str(run / "model_21000.pt")
-
-
-def test_platform2_mixed_map_checkpoint_stays_in_its_own_revision(tmp_path, monkeypatch):
-    from experiments.registry import archived_experiment_name, validate_archived_checkpoint, validate_experiment_revision
-
-    group = "g7_platform2"
-    alias = "g7_platform2_dreamwaq_cts_env"
-    mixed_name = archived_experiment_name(alias)
-    assert mixed_name == "nezha_moe_cts/" + alias
-    current = get_experiment(group).RUNNER
-    legacy_name = archived_experiment_name(group + "_legacy")
-    directory = tmp_path / "logs" / group
-    directory.mkdir(parents=True)
-    records = {}
-    for iteration, runner in (
-        (2000, dict(experiment_key=group, experiment_name=mixed_name, experiment_revision="dreamwaq_cts_env")),
-        (3000, dict(experiment_key=group, experiment_name=legacy_name)),
-        (1000, current),
-    ):
-        path = directory / f"model_{iteration}.pt"
-        path.touch()
-        records[path] = {"train_config": {"runner": runner}, "environment_config": {"env": {}}}
-    monkeypatch.setattr(export_script, "REPO_ROOT", str(tmp_path))
-    monkeypatch.setattr(export_script, "load_cts_checkpoint", lambda path, map_location: records[Path(path)])
-
-    mixed_path = Path(export_script.resolve_checkpoint(experiment=mixed_name))
-    validate_archived_checkpoint(alias, records[mixed_path])
-    assert mixed_path.name == "model_2000.pt"
-    assert Path(export_script.resolve_checkpoint(experiment=legacy_name)).name == "model_3000.pt"
-    assert Path(export_script.resolve_checkpoint(experiment=current["experiment_name"])).name == "model_1000.pt"
-    with pytest.raises(ValueError, match="g7_platform2"):
-        validate_experiment_revision(group, records[mixed_path])
 
 
 @pytest.fixture(scope="module")

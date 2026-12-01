@@ -7,15 +7,11 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
-import torch
 
-from experiments.g7_platform2.config import configure_environment
-from experiments.registry import clone_config
 from legged_gym.scripts._platform_play import configure_fixed_platform
 from legged_gym.terrains.dreamwaq_highplatform import configure_terrain
 from legged_gym.terrains.wf import WFTerrain
 from test_cts_experiments import actual_config_module
-from test_platform_rewards import robot
 
 
 @pytest.fixture
@@ -77,35 +73,6 @@ def test_native_map_matches_m20_all_levels_and_spawn_heights(gym_map, mesh_type)
         sdk.convert_heightfield_to_trimesh.assert_called_once_with(terrain.height_field_raw, .1, .005, .75)
     else:
         sdk.convert_heightfield_to_trimesh.assert_not_called()
-
-
-def test_platform2_generates_and_assigns_only_pits(gym_map, actual_config_module, robot):
-    factory, _ = gym_map
-    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    configure_environment(cfg)
-    terrain = factory(cfg.terrain, 4096)
-    assert terrain.tile_types.shape == (40, 20)
-    assert terrain.column_types == ["platform_pit"] * 20
-    assert np.all(terrain.tile_types == "platform_pit")
-    # Check the full raster so a correctly labelled but flat column fails.
-    for row in range(40):
-        depth_units = int((.20 + .80 * (row / 40)) / .005)
-        expected = np.zeros((80, 80), dtype=np.int16)
-        expected[20:60, 20:60] = -depth_units
-        x = terrain.border + row * 80
-        row_raster = terrain.height_field_raw[x:x + 80, terrain.border:terrain.border + 20 * 80]
-        np.testing.assert_array_equal(row_raster, np.tile(expected, (1, 20)))
-        np.testing.assert_allclose(terrain.env_origins[row, :, 2], -.005 * depth_units)
-
-    robot.cfg, robot.terrain = cfg, terrain
-    with torch.random.fork_rng(devices=[]):
-        for num_envs in (1, 4096):
-            robot.num_envs = num_envs
-            robot._get_env_origins()
-            robot._init_platform_terrain_mask()
-            assert robot.high_platform_mask.all()
-            assert (robot.env_origins[:, 2] < 0.).all()
-            assert robot.terrain_levels.min() >= 0 and robot.terrain_levels.max() <= 20
 
 
 @pytest.mark.parametrize("shape", ["pit", "block"])

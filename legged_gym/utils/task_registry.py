@@ -40,7 +40,7 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
-from experiments.registry import (G7_PLATFORM2_EXPERIMENT, G7_PLATFORM_EXPERIMENT_KEYS, PLATFORM_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT,
+from experiments.registry import (G7_V1_EXPERIMENT, PLATFORM_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT,
                                   VERSIONED_PLATFORM_EXPERIMENT_KEYS, clone_config, get_experiment,
                                   validate_experiment_revision)
 from .helpers import (
@@ -93,14 +93,15 @@ class TaskRegistry:
         # Archived checkpoints also carry task-specific environments and must not
         # silently restore them when resuming a different experiment.
         distinct_platform_tasks = (
-            *G7_PLATFORM_EXPERIMENT_KEYS, *VERSIONED_PLATFORM_EXPERIMENT_KEYS,
-            "g12_v4", "g12_v5", "g12_v6", "g13_platform_climb",
+            G7_V1_EXPERIMENT, *VERSIONED_PLATFORM_EXPERIMENT_KEYS,
+            "g7_platform1", "g7_platform2", "g12_v4", "g12_v5", "g12_v6", "g13_platform_climb",
         )
         if experiment_key != source_key and (
             experiment_key in distinct_platform_tasks or source_key in distinct_platform_tasks
         ):
             hint = " Use --init_from to change training tasks."
-            if (getattr(train_cfg.policy, "teacher_frozen_terrain", False)
+            if (G7_V1_EXPERIMENT in (experiment_key, source_key)
+                    or getattr(train_cfg.policy, "teacher_frozen_terrain", False)
                     or checkpoint.get("policy_config", {}).get("teacher_frozen_terrain", False)):
                 hint = " Use the matching experiment entry point."
             raise ValueError(
@@ -244,11 +245,10 @@ class TaskRegistry:
                 self._validate_experiment_checkpoint(train_cfg, checkpoint)
             experiment_key = getattr(train_cfg.runner, "experiment_key", None)
             saved_environment = checkpoint.get("environment_config", {})
-            # The native M20 curriculum and WF each own their commands, physics
-            # and sensor noise. Transfer weights across these environments.
+            # Native training tasks own their terrain, commands and observation schema.
             keep_target_environment = init_path and (
-                experiment_key == G7_PLATFORM2_EXPERIMENT
-                or saved_environment.get("terrain", {}).get("generator_profile") == "dreamwaq_highplatform"
+                experiment_key == G7_V1_EXPERIMENT
+                or saved_environment.get("terrain", {}).get("generator_profile") in ("dreamwaq_highplatform", "w1w2_stair_course")
             )
             if not keep_target_environment:
                 if saved_environment:

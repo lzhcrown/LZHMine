@@ -82,6 +82,12 @@ def validate_observation_config(config):
     return config
 
 
+def normalize_height_command(height, schema):
+    """Map a requested clearance in metres to the W1W2 policy command."""
+    lo, hi = schema["height_command"]["range_m"]
+    return (height - (lo + hi) / 2) / ((hi - lo) / 2)
+
+
 def observation_dimensions(config):
     """Return (current proprioception, flattened history, privileged frame)."""
     current = sum(term["dim"] for term in config["proprioceptive_terms"])

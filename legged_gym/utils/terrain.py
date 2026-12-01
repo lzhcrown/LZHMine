@@ -34,7 +34,7 @@ from scipy import interpolate
 
 from isaacgym import terrain_utils
 from legged_gym.envs.base.legged_robot_config import LeggedRobotCfg
-from legged_gym.terrains import dreamwaq_highplatform
+from legged_gym.terrains import dreamwaq_highplatform, w1w2
 
 class Terrain:
     def __init__(self, cfg: LeggedRobotCfg.terrain, num_robots) -> None:
@@ -66,6 +66,8 @@ class Terrain:
         self.height_field_raw = np.zeros((self.tot_rows , self.tot_cols), dtype=np.int16)
         if getattr(cfg, "generator_profile", None) == dreamwaq_highplatform.PROFILE:
             dreamwaq_highplatform.populate_terrain(self, terrain_utils, pit_terrain)
+        elif getattr(cfg, "generator_profile", None) == w1w2.PROFILE:
+            w1w2.populate_terrain(self, terrain_utils)
         elif cfg.curriculum:
             self.curiculum()
         elif cfg.selected:

@@ -22,6 +22,7 @@ from legged_gym.scripts._platform_play import configure_fixed_platform
 from legged_gym.scripts._platform_trace import open_platform_trace
 from legged_gym.scripts._play_env import DreamwaqStudentPlayEnv, StudentPlayEnv
 from legged_gym.terrains.dreamwaq_highplatform import PROFILE as DREAMWAQ_TERRAIN
+from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
 from legged_gym.evaluation.timing import MAX_ATTEMPT_SECONDS
 from legged_gym.scripts.export_nezha_moe_cts import DEFAULT_EXPORT_PATH, resolve_checkpoint
 from rsl_rl.utils.cts_checkpoint import (
@@ -40,6 +41,10 @@ PLAY_ARGUMENTS = [
      "help": "Total playback control steps. Defaults to continuous in the viewer, 5000 headless."},
     {"name": "--play_num_envs", "type": int, "default": 1},
     {"name": "--terrain", "type": str, "default": "trimesh"},
+    {"name": "--stair_level", "type": int,
+     "help": "Play a fixed zero-based native G7 v1 stair level; defaults to an initial curriculum level."},
+    {"name": "--stair_direction", "choices": ["up", "down"], "type": str,
+     "help": "Play native G7 v1 stairs in this direction; a single native environment defaults to up."},
     {"name": "--platform_shape", "type": str, "choices": ["block", "pit"],
      "help": "Use a fixed WF platform for student play, together with --platform_height."},
     {"name": "--platform_height", "type": float,
@@ -130,12 +135,21 @@ def play(args, task_name=TASK_NAME, export_path=None,
     for name, value in (("lin_vel_x", args.command_x), ("lin_vel_y", args.command_y), ("ang_vel_yaw", args.command_yaw)):
         setattr(env_cfg.commands.ranges, name, [value, value])
     env_cfg.terrain.mesh_type = args.terrain
-    # Assemble M20's original row/column map for native play. Explicit fixed
-    # courses override the generator below. Neither mode promotes during play.
-    env_cfg.terrain.curriculum = env_cfg.terrain.generator_profile == DREAMWAQ_TERRAIN and args.terrain != "plane"
+    # Build the native graded map before freezing the difficulty for playback.
+    native_w1w2 = env_cfg.terrain.generator_profile == W1W2_TERRAIN
+    env_cfg.terrain.curriculum = env_cfg.terrain.generator_profile in (DREAMWAQ_TERRAIN, W1W2_TERRAIN) and args.terrain != "plane"
     env_cfg.terrain.measure_heights = True
     height = configure_fixed_platform(env_cfg.terrain, args.platform_shape, args.platform_height,
                                       args.play_num_envs, args.platform_width)
+    level, direction = getattr(args, "stair_level", None), getattr(args, "stair_direction", None)
+    stair_map = native_w1w2 and args.terrain != "plane" and height is None
+    if (level is not None or direction is not None) and not stair_map:
+        raise ValueError("--stair_level and --stair_direction require the native g7_v1 stair map")
+    if stair_map:
+        env_cfg.terrain.play_stair_direction = direction
+        if direction is None and (args.play_num_envs == 1 or level is not None):
+            env_cfg.terrain.play_stair_direction = "up"
+        env_cfg.terrain.play_stair_level = level
     if height is not None:
         width = env_cfg.terrain.wf_sub_terrains["platform_" + args.platform_shape]["platform_width"]
         print("Fixed {} | height {:.3f} m | width {:.3f} m | initial yaw 0 | command ({}, {}, {})".format(
@@ -145,8 +159,13 @@ def play(args, task_name=TASK_NAME, export_path=None,
             if name.startswith("randomize_") or name in ("disturbance", "push_robots", "delay"):
                 if isinstance(getattr(env_cfg.domain_rand, name), bool):
                     setattr(env_cfg.domain_rand, name, False)
-    play_env = (DreamwaqStudentPlayEnv if getattr(env_cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts"
-                else StudentPlayEnv)
+    if native_w1w2:
+        from legged_gym.scripts._w1w2_play_env import W1W2StudentPlayEnv
+        play_env = W1W2StudentPlayEnv
+    elif getattr(env_cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts":
+        play_env = DreamwaqStudentPlayEnv
+    else:
+        play_env = StudentPlayEnv
     env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=play_env)
     env.cfg.terrain.curriculum = False
     env.reset()

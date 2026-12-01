@@ -17,7 +17,7 @@ configure_runtime()
 import torch
 
 from experiments.registry import (
-    ARCHIVED_PLATFORM_EXPERIMENTS, DEFAULT_EXPERIMENT, G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
+    ARCHIVED_PLATFORM_EXPERIMENTS, DEFAULT_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
     PLATFORM_V3_EXPERIMENT, archived_experiment_name, export_path, get_experiment,
 )
 from rsl_rl.utils.cts_checkpoint import (
@@ -54,7 +54,7 @@ def _newer_checkpoint(first, second):
 
 def _uploaded_model(logs, experiment):
     # A short upload folder may contain more than one revision of a training recipe.
-    for key in (G7_PLATFORM2_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+    for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
         current = get_experiment(key).RUNNER
         names = {rev: archived_experiment_name(alias)
                  for alias, (source, rev) in ARCHIVED_PLATFORM_EXPERIMENTS.items() if source == key}

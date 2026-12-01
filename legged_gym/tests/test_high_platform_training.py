@@ -6,7 +6,6 @@ import pytest
 import torch
 
 from experiments.registry import (
-    G7_PLATFORM2_EXPERIMENT, G7_PLATFORM_EXPERIMENT_KEYS,
     PLATFORM_EXPERIMENT, PLATFORM_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT,
     SKILL_EXPERIMENT_KEYS, SKILL_V1_EXPERIMENT, SKILL_V2_EXPERIMENT, clone_config, configure_experiment, get_experiment,
 )
@@ -78,11 +77,9 @@ def assert_wf_warm_start_environment(restored, source_cfg, target_key):
     expected_cap = 9 if target_key in SKILL_EXPERIMENT_KEYS else None
     assert getattr(restored.terrain, "ordinary_max_level", None) == expected_cap
     assert (restored.terrain.num_rows, restored.terrain.difficulty_reference_rows) == (20, 10)
-    if target_key in G7_PLATFORM_EXPERIMENT_KEYS:
-        assert set(restored.terrain.wf_sub_terrains) == {"platform_pit", "platform_block", "flat"}
     for kind in ("platform_pit", "platform_block"):
         spec = restored.terrain.wf_sub_terrains[kind]
-        assert spec["proportion"] == (.30 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else .10)
+        assert spec["proportion"] == .10
         assert spec["platform_height_range"] == [.20, .70]
     assert "obstacles" not in restored.terrain.wf_sub_terrains
     expected_commands = {
@@ -145,21 +142,10 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
             cpu_task_registry.make_env(group.TASK_NAME, args=args)
         args.map_encoder_checkpoint = stage_one_artifact(tmp_path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if target_key == G7_PLATFORM2_EXPERIMENT:
-        assert restored.terrain.generator_profile == "dreamwaq_highplatform"
-        assert (restored.terrain.num_rows, restored.terrain.num_cols) == (40, 20)
-        assert restored.terrain.terrain_proportions == [0., 0., 0., 0., 0., 1.]
-        assert restored.commands.highplatform["lin_vel_x_pos"] == [0., 1.]
-        assert restored.rewards.scales.stand_still == -.5
-        assert restored.rewards.base_height_target == restored.rewards.platform_base_height_target == .53
-        assert restored.rewards.platform_scales == dreamwaq_highplatform_reward_scales()
-        noise = {term["name"]: term["noise"] for term in env.observation_config["proprioceptive_terms"]}
-        assert (noise["joint_pos"], noise["joint_vel"]) == (.01, 1.5)
-    else:
-        assert_wf_warm_start_environment(restored, source_cfg, target_key)
+    assert_wf_warm_start_environment(restored, source_cfg, target_key)
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    assert target.policy_config["critic_task_count"] == (1 if target_key in G7_PLATFORM_EXPERIMENT_KEYS else 2)
+    assert target.policy_config["critic_task_count"] == 2
     probe = torch.randn(5, source.env.num_obs)
     scan = None
     if target_key == SKILL_V2_EXPERIMENT:
@@ -305,7 +291,7 @@ def test_platform_group_transfer_requires_warm_start_and_preserves_compatible_we
                 train_cfg=configure_experiment(train_namespace(source_config, path), source_key), log_root=None)
 
 
-@pytest.mark.parametrize("target_key", [key for key in PLATFORM_EXPERIMENT_KEYS if key != G7_PLATFORM2_EXPERIMENT])
+@pytest.mark.parametrize("target_key", PLATFORM_EXPERIMENT_KEYS)
 def test_high_platform_and_locomotion_commands_in_the_same_resample(actual_config_module, target_key):
     env = make_env(("flat",) * 32)
     group_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())

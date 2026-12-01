@@ -1,0 +1,151 @@
+"""W1W2 mixed-terrain training for the Nezha CTS policy."""
+
+import math
+
+import torch
+from isaacgym import gymtorch
+
+from legged_gym.envs.base.legged_robot import LeggedRobot
+from legged_gym.envs.nezha.nezha_moe_cts_env import NezhaMoECTSEnv
+from legged_gym.envs.nezha.w1w2_rewards import W1W2Rewards
+from legged_gym.terrains.w1w2_stair_course import StairCourse
+
+
+class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
+    grade_before_resampling = True
+    refresh_kinematics_after_callback = False
+    compute_reward = LeggedRobot.compute_reward
+    update_command_curriculum = LeggedRobot.update_command_curriculum
+    _push_robots = LeggedRobot._push_robots
+
+    def _init_buffers(self):
+        super()._init_buffers()
+        self.stair_course = None
+        if getattr(getattr(self, "terrain", None), "w1w2_stair_course", False):
+            self.stair_course = StairCourse(self)
+        self.commands[:, 4] = self.cfg.rewards.base_height_target
+
+    def check_termination(self):
+        # PPO rollouts use inference_mode; retain the buffers for later indexed resets.
+        contact = self.contact_forces[:, self.termination_contact_indices].norm(dim=-1)
+        self.time_out_buf.copy_(self.episode_length_buf > self.max_episode_length)
+        self.reset_buf.copy_((contact > 1.).any(dim=1) | self.time_out_buf)
+
+    def _resample_commands(self, ids):
+        if not len(ids):
+            return
+        commands = self.commands
+        size = len(ids)
+        speeds = self.command_ranges
+        commands[ids, 0] = commands.new_empty(size).uniform_(-1., 1.)
+        commands[ids, 1] = commands.new_empty(size).uniform_(*speeds["lin_vel_y"])
+        commands[ids, 2] = commands.new_empty(size).uniform_(*speeds["ang_vel_yaw"])
+        fast = ids[ids < self.num_envs * .2]
+        commands[fast, 0] = commands.new_empty(len(fast)).uniform_(*speeds["lin_vel_x"])
+        commands[fast, 1] *= commands[fast, 0].abs() < 1.
+        commands[ids, :2] *= (commands[ids, :2].norm(dim=1) > .2)[:, None]
+        commands[ids, 4] = commands.new_empty(size).uniform_(*speeds["range_height"])
+        standing = torch.rand(size, device=self.device) < self.cfg.commands.standing_env_ratio
+        commands[ids[standing], :3] = 0.
+        commands[ids[standing], 4] = self.cfg.rewards.base_height_target
+        course = self.stair_course
+        if course is None:
+            return
+        moving = ids[course.is_stair[ids] & ~standing]
+        n = len(moving)
+        draw = torch.rand(n, device=self.device)
+        speed = commands.new_empty(n).uniform_(.3, .8)
+        angle = commands.new_empty(n).uniform_(-math.pi, math.pi)
+        angle[draw < .5] = 0.
+        side = torch.where(torch.rand(n, device=self.device) < .5, -1., 1.)
+        angle = torch.where((draw >= .5) & (draw < .75), side * (math.pi / 2), angle)
+        commands[moving, 0] = speed * angle.cos()
+        commands[moving, 1] = speed * angle.sin()
+        commands[moving, 2] = torch.where(draw >= .75, commands.new_empty(n).uniform_(-.4, .4), 0.)
+        fixed = torch.rand(n, device=self.device) < .75
+        commands[moving[fixed], 4] = self.cfg.rewards.base_height_target
+
+    def _post_physics_step_callback(self):
+        due = self.episode_length_buf % int(self.cfg.commands.resampling_time / self.dt) == 0
+        course = self.stair_course
+        if course is not None:
+            due &= ~course.is_stair
+        self._resample_commands(due.nonzero(as_tuple=False).flatten())
+        self.measured_heights = self._get_heights()
+        self.base_height = self._get_base_heights()
+        rand = self.cfg.domain_rand
+        if rand.push_robots and self.common_step_counter % rand.push_interval == 0:
+            self._push_robots()
+        if rand.disturbance and self.common_step_counter % rand.disturbance_interval == 0:
+            self._disturbance_robots()
+        if course is not None:
+            course.update()
+
+    def _update_terrain_curriculum(self, ids):
+        if not self.init_done:
+            return
+        ids = ids[self.episode_length_buf[ids] > 0]
+        if not len(ids):
+            return
+        distance = (self.root_states[ids, :2] - self.env_origins[ids, :2]).norm(dim=1)
+        failed = (self.contact_forces[ids][:, self.termination_contact_indices].norm(dim=-1) > 1.).any(dim=1)
+        up = (distance > self.terrain.env_length / 2) & ~failed
+        short = distance < self.commands[ids, :2].norm(dim=1) * self.max_episode_length_s * .5
+        down = (short | failed) & ~up
+        levels = self.terrain_levels[ids] + up.long() - down.long()
+        levels = torch.where(levels >= self.max_terrain_level,
+                             torch.randint_like(levels, self.max_terrain_level), levels.clamp_min(0))
+        course = self.stair_course
+        if course is not None:
+            unstable = -self.projected_gravity[ids, 2] < .85
+            stair_levels = course.stair_levels(ids, failed | unstable)
+            levels = torch.where(course.is_stair[ids], stair_levels, levels)
+        self.terrain_levels[ids] = levels
+        self.env_origins[ids] = self.terrain_origins[levels, self.terrain_types[ids]]
+
+    def reset_idx(self, ids):
+        if not len(ids):
+            return
+        super().reset_idx(ids)
+        course = self.stair_course
+        if course is None:
+            return
+        # Report the finished flight before clearing its per-wheel records.
+        stair_ids = ids[course.is_stair[ids]]
+        episode = self.extras["episode"]
+        attempted = stair_ids[course.requested_distance[stair_ids] >= 2.]
+        episode["stair_attempted_episodes"] = self.rew_buf.new_tensor(len(attempted))
+        if len(stair_ids):
+            episode["stair_landed_wheel_risers"] = course.wheel_best[stair_ids].mean()
+            episode["stair_supported_risers"] = course.best[stair_ids].mean()
+            episode["stair_full_flight_rate"] = (course.best[stair_ids] >= course.risers).float().mean()
+        if len(attempted):
+            episode["stair_promotion_rate"] = course.last_promoted[attempted].float().mean()
+            episode["stair_demotion_rate"] = course.last_demoted[attempted].float().mean()
+            episode["stair_failure_rate"] = course.last_failed[attempted].float().mean()
+        course.reset(ids)
+
+    def _reset_dofs(self, ids):
+        self.dof_pos[ids] = self.default_dof_pos
+        rand = self.cfg.domain_rand
+        if rand.randomize_initial_joint_pos:
+            self.dof_pos[ids] *= self.dof_pos.new_empty(len(ids), self.num_dof).uniform_(*rand.initial_joint_pos_range)
+        self.dof_vel[ids] = 0.
+        indices = ids.to(torch.int32)
+        self.gym.set_dof_state_tensor_indexed(self.sim, gymtorch.unwrap_tensor(self.dof_state),
+                                              gymtorch.unwrap_tensor(indices), len(ids))
+
+    def _randomize_dof_props(self, ids):
+        rand = self.cfg.domain_rand
+        for enabled, factors, limits in (
+            (rand.randomize_kp, self.Kp_factors, rand.kp_range),
+            (rand.randomize_kd, self.Kd_factors, rand.kd_range),
+            (rand.randomize_motor_strength, self.motor_strength_factors, rand.motor_strength_range),
+        ):
+            if enabled:
+                factors[ids] = factors.new_empty(len(ids), 1).uniform_(*limits)
+
+    def _compute_torques(self, actions):
+        self.joint_pos_target.copy_(self.default_dof_pos + actions * self.cfg.control.action_scale)
+        self.joint_pos_target[:, self.wheel_indices] = self.default_dof_pos[:, self.wheel_indices]
+        return LeggedRobot._compute_torques(self, actions)

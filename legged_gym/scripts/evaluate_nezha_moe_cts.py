@@ -19,7 +19,7 @@ else:
     from _bootstrap import configure_runtime
 configure_runtime(isaac_gym=True)
 
-from experiments.registry import REPO_ROOT, get_experiment, validate_experiment_revision
+from experiments.registry import G7_V1_EXPERIMENT, REPO_ROOT, get_experiment, validate_experiment_revision
 from legged_gym.evaluation.config import (parse_args, resolve_checkpoint, protocol_dict,
                                          configure_evaluation, selected_groups)
 
@@ -53,7 +53,10 @@ def evaluate_one(args, group, path, output):
     from legged_gym.envs import task_registry
     from legged_gym.utils.helpers import class_to_dict, set_seed, parse_sim_params
     from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_checkpoint_policy, policy_from_checkpoint
-    from legged_gym.evaluation.patch_env import PatchEvaluationEnv
+    if group == G7_V1_EXPERIMENT:
+        from legged_gym.evaluation.w1w2_env import W1W2PatchEvaluationEnv as env_class
+    else:
+        from legged_gym.evaluation.patch_env import PatchEvaluationEnv as env_class
     from legged_gym.evaluation.selective_writer import SelectiveCsvEvaluationWriter
     from legged_gym.evaluation.experts import (apply_residual_scale, record_expert_step,
                                               record_residual_step)
@@ -88,7 +91,7 @@ def evaluate_one(args, group, path, output):
     sim_params = parse_sim_params(sim_args, {'sim': class_to_dict(cfg.sim)})
     if args.no_record:
         from legged_gym.evaluation.preview import run_preview
-        return run_preview(args, cfg, sim_params, gymapi.SIM_PHYSX, policy, PatchEvaluationEnv)
+        return run_preview(args, cfg, sim_params, gymapi.SIM_PHYSX, policy, env_class)
     output.mkdir(parents=True, exist_ok=False)
     metadata = dict(status='initializing', group=group, started_utc=datetime.now(timezone.utc).isoformat(),
         run_id=uuid4().hex, trial_annotation_schema=1,
@@ -119,7 +122,7 @@ def evaluate_one(args, group, path, output):
                                       detail_selection=args.detail_selection,
                                       detail_trial_indices=args.detail_trial_indices) as writer, ExitStack() as resources:
         try:
-            env = PatchEvaluationEnv(cfg, sim_params, gymapi.SIM_PHYSX, args.sim_device, not args.viewer,
+            env = env_class(cfg, sim_params, gymapi.SIM_PHYSX, args.sim_device, not args.viewer,
                 episode_sink=writer.write_episodes,
                 trajectory_sink=None if args.expert_weights_only else writer.write_trajectories,
                 physics_sink=None if args.expert_weights_only else writer.write_physics)

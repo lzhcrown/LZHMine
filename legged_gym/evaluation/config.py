@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
-from experiments.registry import (EXPERIMENT_KEYS, G7_PLATFORM_EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS,
+from experiments.registry import (EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, RESIDUAL_EXPERIMENT_KEYS,
                                   ALL_MOE_EXPERIMENT_KEYS, TASK_CRITIC_EXPERIMENT_KEYS, REPO_ROOT, get_experiment)
 from .presets import (PATCH_TERRAIN_TYPES, PATCH_SUPPORTED_TERRAIN_TYPES, PATCH_SIZE_M, PATCH_PLATFORM_LENGTH_M,
                       PATCH_CORRIDOR_WIDTH_M, PATCH_SLOPE_ANGLE_DEG, PATCH_SLOPE_LENGTH_M, PATCH_SLOPE_WIDTH_M)
@@ -106,8 +106,6 @@ def parse_args(argv=None):
         args.detail_trial_indices = tuple(sorted(indices))
     if args.terrain_types is not None:
         args.terrain_types = tuple(args.terrain_types.split(','))
-    elif args.group in G7_PLATFORM_EXPERIMENT_KEYS:
-        args.terrain_types = ('flat', 'platform_50cm', 'platform_100cm')
     else:
         args.terrain_types = tuple(PATCH_TERRAIN_TYPES)
     if (len(set(args.terrain_types)) != len(args.terrain_types) or

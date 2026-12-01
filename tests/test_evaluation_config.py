@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from experiments.registry import EXPERIMENT_KEYS, G7_PLATFORM_EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment
+from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment
 from legged_gym.evaluation.config import parse_args, resolve_checkpoint, configure_evaluation, protocol_dict
 
 
@@ -28,12 +28,6 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
         (extra / 'model_20000.pt').touch()
         with pytest.raises(ValueError, match='Ambiguous'):
             resolve_checkpoint(args, EXPERIMENT_KEYS[0])
-
-
-@pytest.mark.parametrize('group', G7_PLATFORM_EXPERIMENT_KEYS)
-def test_platform_reward_comparison_uses_fixed_flat_and_platform_benchmarks(group):
-    assert parse_args(['--group', group]).terrain_types == ('flat', 'platform_50cm', 'platform_100cm')
-    assert parse_args(['--group', group, '--terrain-types', 'platform_85cm']).terrain_types == ('platform_85cm',)
 
 
 def test_evaluation_overrides_do_not_mutate_training_snapshot():

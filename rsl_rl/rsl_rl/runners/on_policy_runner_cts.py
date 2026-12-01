@@ -485,10 +485,11 @@ class MoECTSOnPolicyRunner:
         if getattr(curriculum, "uses_reward_command_curriculum", False):
             return "nezha_reward"
         commands = getattr(getattr(self.env, "cfg", None), "commands", None)
+        profile = getattr(commands, "curriculum_profile", None)
         if (hasattr(self.env, "command_ranges")
-                and getattr(commands, "curriculum_profile", None) == "dreamwaq_cts"
+                and profile in ("dreamwaq_cts", "w1w2_stair_course")
                 and commands.curriculum):
-            return "dreamwaq_cts"
+            return profile
         return None
 
     def _restore_training_progress(self, checkpoint):

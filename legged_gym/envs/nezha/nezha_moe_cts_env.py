@@ -14,6 +14,7 @@ from rsl_rl.utils.cts_observations import (
     build_proprioception,
     contact_history_features,
     default_observation_config,
+    normalize_height_command,
     observation_dimensions,
     observation_term_slice,
     validate_observation_config,
@@ -203,6 +204,8 @@ class NezhaMoECTSEnv(NezhaRobot):
             "contact_force": contact_history_features(self.wheel_contact_history),
             "height_scan": self.root_states[:, 2:3] - self.observation_config["height_offset"] - self.measured_heights,
         }
+        if "height_command" in self.observation_config:
+            raw["height_command"] = normalize_height_command(self.commands[:, 4:5], self.observation_config)
         if self.uses_skill_id:
             raw["skill_id"] = self.high_platform_mask[:, None].to(dtype=self.dof_pos.dtype)
         return raw

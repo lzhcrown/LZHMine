@@ -139,3 +139,74 @@ def test_play_samples_all_robots_before_the_terminal_pose_is_reset(monkeypatch):
     reasons, angles = samples[0]
     assert reasons == {0: "time_limit"}
     torch.testing.assert_close(angles, torch.arange(32).reshape(2, 16).float())
+
+
+def test_w1w2_native_stair_play_and_eval_height(monkeypatch):
+    import importlib.util
+    import sys
+    from types import ModuleType
+    from pathlib import Path
+
+    import torch
+
+    class Base:
+        def _get_env_origins(self):
+            self.terrain_levels = torch.zeros(2, dtype=torch.long)
+            self.terrain_types = torch.zeros(2, dtype=torch.long)
+            self.env_origins = torch.zeros(2, 3)
+
+    class StairEnv(Base):
+        pass
+
+    class PlayEnv(Base):
+        pass
+
+    class PatchEnv(Base):
+        def _resample_commands(self, ids):
+            self.commands[ids] = 0.
+            self.commands[ids, 0] = 0.7
+
+    for module_name, cls_name, stub in (
+        ("legged_gym.envs.nezha.w1w2_env", "W1W2NezhaEnv", StairEnv),
+        ("legged_gym.scripts._play_env", "StudentPlayEnv", PlayEnv),
+        ("legged_gym.evaluation.patch_env", "PatchEvaluationEnv", PatchEnv),
+    ):
+        module = ModuleType(module_name)
+        setattr(module, cls_name, stub)
+        monkeypatch.setitem(sys.modules, module_name, module)
+    gym_root = Path(__file__).resolve().parents[1]
+
+    def load(relative, name):
+        spec = importlib.util.spec_from_file_location(name, gym_root / relative)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return getattr(module, name)()
+
+    play = load("scripts/_w1w2_play_env.py", "W1W2StudentPlayEnv")
+    play.cfg = SimpleNamespace(
+        terrain=SimpleNamespace(play_stair_direction="down", play_stair_level=10),
+        commands=SimpleNamespace(ranges=SimpleNamespace(lin_vel_x=[.6], lin_vel_y=[0.], ang_vel_yaw=[-.1])),
+        rewards=SimpleNamespace(base_height_target=.45),
+    )
+    play.terrain = SimpleNamespace(column_types=["smooth_slope", "stairs_up", "stairs_down"])
+    play.terrain_origins = torch.arange(11 * 3 * 3, dtype=torch.float32).reshape(11, 3, 3)
+    play._get_env_origins()
+    torch.testing.assert_close(play.env_origins, play.terrain_origins[10, 2].repeat(2, 1))
+    # An older checkpoint restores its own seven-row map.
+    play.terrain_origins = play.terrain_origins[:7]
+    with pytest.raises(ValueError, match=r"\[0, 6\]"):
+        play._get_env_origins()
+    play.commands = torch.zeros(2, 5)
+    ids = torch.tensor([1])
+    play._resample_commands(ids)
+    torch.testing.assert_close(play.commands[1], torch.tensor([.6, 0., -.1, 0., .45]))
+    del play.cfg.terrain.play_stair_direction
+    del play.terrain  # Plane play has no heightfield or stair column to select.
+    play._get_env_origins()
+    assert play.env_origins.count_nonzero() == 0
+
+    evaluation = load("evaluation/w1w2_env.py", "W1W2PatchEvaluationEnv")
+    evaluation.cfg = play.cfg
+    evaluation.commands = torch.zeros(2, 5)
+    evaluation._resample_commands(ids)
+    torch.testing.assert_close(evaluation.commands[1], torch.tensor([.7, 0., 0., 0., .45]))

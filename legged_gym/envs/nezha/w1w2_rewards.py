@@ -1,0 +1,90 @@
+"""Wheel, height-command and supported-stair rewards for G7 v1."""
+
+import torch
+
+
+class W1W2Rewards:
+    def _terrain_posture_factor(self):
+        if self.stair_course is None:
+            return 1.0
+        return 1.0 - self.cfg.rewards.terrain_posture_relief * self.stair_course.relief
+
+    def _reward_supported_stair_progress(self):
+        if self.stair_course is None:
+            return torch.zeros_like(self.rew_buf)
+        return self.stair_course.progress_reward
+
+    def _reward_stair_stall(self):
+        if self.stair_course is None:
+            return torch.zeros_like(self.rew_buf)
+        return self.stair_course.stall_penalty()
+
+    def _upright_scale(self):
+        return (-self.projected_gravity[:, 2]).clamp(0.0, 0.7) / 0.7
+
+    def _leg_posture_error(self):
+        return self.dof_pos[:, self.LEG_JOINT_IDS] - self.default_dof_pos[:, self.LEG_JOINT_IDS]
+
+    def _moving_mask(self, body_speed_threshold):
+        commanded = self.commands[:, :3].norm(dim=1) > self.cfg.rewards.reward_command_threshold
+        return commanded | (self.base_lin_vel[:, :2].norm(dim=1) > body_speed_threshold)
+
+    def _reward_stand_still(self):
+        standing = self.commands[:, :3].norm(dim=1) < self.cfg.rewards.reward_command_threshold
+        return self._leg_posture_error().abs().sum(dim=1) * standing * self._upright_scale()
+
+    def _reward_joint_pos_penalty(self):
+        cfg = self.cfg.rewards
+        moving = self._moving_mask(cfg.joint_pos_velocity_threshold)
+        gain = torch.where(moving, 1.0, cfg.joint_pos_stand_still_scale)
+        return self._leg_posture_error().norm(dim=1) * gain * self._upright_scale() * self._terrain_posture_factor()
+
+    def _reward_moving_hip_default(self):
+        moving = (self.commands[:, :2].norm(dim=1) > 0.1) | (self.commands[:, 2].abs() > 0.1)
+        upright = -self.projected_gravity[:, 2] > 0.7
+        # Nezha's DOFs repeat hip, thigh, calf, wheel in FL/FR/RL/RR order.
+        hip_error = (self.dof_pos[:, ::4] - self.default_dof_pos[:, ::4]).abs().sum(dim=1)
+        return hip_error * (moving & upright) * self._terrain_posture_factor()
+
+    def _reward_wheel_speed(self):
+        speeds = self.dof_vel[:, self.wheel_indices].abs()
+        return (speeds - self.cfg.rewards.max_wheel_speed).clamp_min(0.0).square().sum(dim=1)
+
+    def _reward_wheel_vel_penalty(self):
+        speeds = self.dof_vel[:, self.wheel_indices].abs()
+        contact = self.contact_forces[:, self.wheel_body_indices, 2] > 1.0
+        moving = self._moving_mask(self.cfg.rewards.wheel_vel_velocity_threshold)
+        return torch.where(moving, (speeds * ~contact).sum(dim=1), speeds.sum(dim=1))
+
+    def _reward_wheel_contact_loss(self):
+        contact = self.contact_forces[:, self.wheel_body_indices, 2] > 1.0
+        # Rolling contacts can flicker for a single control step.
+        airborne_count = (~(contact | self.last_contacts)).float().sum(dim=1)
+        self.last_contacts.copy_(contact)
+        moving = self.commands[:, :3].norm(dim=1) > self.cfg.rewards.reward_command_threshold
+        factor = torch.where(airborne_count == 1, self._terrain_posture_factor(), 1.0)
+        return airborne_count * moving * self._upright_scale() * factor
+
+    def _joint_acceleration_cost(self, indices):
+        acceleration = (self.last_dof_vel[:, indices] - self.dof_vel[:, indices]) / self.dt
+        return acceleration.square().sum(dim=1)
+
+    def _reward_leg_dof_acc(self):
+        return self._joint_acceleration_cost(self.LEG_JOINT_IDS)
+
+    def _reward_wheel_dof_acc(self):
+        return self._joint_acceleration_cost(self.wheel_indices)
+
+    def _reward_smoothness(self):
+        return (self.actions - 2.0 * self.last_actions + self.last_last_actions).square().sum(dim=1)
+
+    def _reward_base_height(self):
+        # The environment samples the 63-point under-body grid once per control step.
+        return (self.base_height - self.commands[:, 4]).square()
+
+    def _reward_height_tracking(self):
+        sigma = self.cfg.rewards.height_tracking_sigma
+        if self.stair_course is not None:
+            span = self.stair_course.ground_span.clamp(max=0.4)
+            sigma = sigma + (0.25 * span).square() * self.stair_course.relief
+        return torch.exp(-self._reward_base_height() / sigma)

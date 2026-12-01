@@ -61,9 +61,8 @@ def train(args, task_name="nezha_cts_g1_student_moe"):
     ))
     print("Terrain={} | Curriculum={} | Speed ranges={} | Episode={} s | TensorBoard=enabled".format(
         env_cfg.terrain.generator_profile,
-        getattr(env_cfg.commands, "curriculum_profile", "legacy")
-        if env.wf_curriculum is not None else "legacy",
-        env.wf_curriculum.range_curriculum if env.wf_curriculum is not None else "nezha_reward",
+        getattr(env_cfg.commands, "curriculum_profile", "legacy"),
+        env.wf_curriculum.range_curriculum if env.wf_curriculum is not None else env.command_ranges["lin_vel_x"],
         env_cfg.env.episode_length_s,
     ))
     runner.learn(cfg.runner.max_iterations, init_at_random_ep_len=True)

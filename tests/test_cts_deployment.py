@@ -42,6 +42,35 @@ def make_runtime(tmp_path, history_length=4, expert_num=8, control_config=None, 
     return policy, schema, runtime, path
 
 
+def test_g7_v1_height_command_survives_export_and_replay(tmp_path):
+    from types import SimpleNamespace
+    from experiments.g7_v1.config import POLICY, configure_environment
+
+    cfg = SimpleNamespace(**{name: SimpleNamespace() for name in
+                            ("terrain", "rewards", "env", "commands", "asset", "sim", "control", "domain_rand")})
+    cfg.commands.ranges = SimpleNamespace()
+    cfg.env.frame_stack = 4
+    configure_environment(cfg)
+    schema = cfg.env.observation_config
+    model = ActorCriticMoECTS(**POLICY, num_actor_obs=232, num_critic_obs=296, num_one_step_obs=58,
+                              num_actions=16, observation_dims=[t["dim"] for t in schema["proprioceptive_terms"]],
+                              actor_hidden_dims=[24], critic_hidden_dims=[24],
+                              teacher_encoder_hidden_dims=[24], student_encoder_hidden_dims=[24, 16]).eval()
+    path = tmp_path / "g7_v1.pt"
+    CTSStudentExporter(model, schema).export(path)
+    runtime = NezhaCTSPolicyRuntime(str(path), [0.] * 16, [10.] * 16, [2.] * 16)
+    inputs = ([0.] * 3, [0., 0., -1.], [.5, 0., 0.], [0.] * 16, [0.] * 16)
+    history = CTSObservationHistory(1, schema)
+    for height in (None, .40, .62):
+        frame = runtime.build_one_step(*inputs, height_command=height)
+        expected_height = ((.45 if height is None else height) - .51) / .11
+        torch.testing.assert_close(frame[:, -1], torch.tensor([expected_height]))
+        with torch.inference_mode():
+            expected = model.act_inference(history.update(frame)).squeeze(0)
+        actions, _ = runtime.step(*inputs, height_command=height)
+        torch.testing.assert_close(actions, expected)
+
+
 @pytest.mark.parametrize("history_length,expert_num", [(4, 8), (2, 3)])
 @pytest.mark.parametrize("actor_type", ["mlp", "moe"])
 def test_export_is_student_only_and_matches_full_policy(tmp_path, history_length, expert_num, actor_type):

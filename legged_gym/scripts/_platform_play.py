@@ -6,6 +6,7 @@ import numpy as np
 
 from legged_gym.terrains.wf import default_wf_sub_terrains, make_height_field
 from legged_gym.terrains.dreamwaq_highplatform import PROFILE as DREAMWAQ_TERRAIN
+from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
 
 
 def wf_obstacle_bounds(terrain, cfg, row, col):
@@ -64,8 +65,8 @@ def configure_fixed_platform(terrain, shape, height, num_envs, width=None):
     if shape not in ("block", "pit") or height is None:
         raise ValueError("Supply both --platform_shape {block,pit} and --platform_height METRES")
     native_dreamwaq = terrain.generator_profile == DREAMWAQ_TERRAIN
-    if terrain.mesh_type not in ("trimesh", "heightfield") or terrain.generator_profile not in ("legbot_wf", DREAMWAQ_TERRAIN):
-        raise ValueError("Fixed platform play requires a WF or Dreamwaq trimesh or heightfield")
+    if terrain.mesh_type not in ("trimesh", "heightfield") or terrain.generator_profile not in ("legbot_wf", DREAMWAQ_TERRAIN, W1W2_TERRAIN):
+        raise ValueError("Fixed platform play requires a supported trimesh or heightfield")
     if not math.isfinite(height) or height <= 0:
         raise ValueError("--platform_height must be finite and positive")
     samples = round(height / terrain.vertical_scale)

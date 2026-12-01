@@ -23,6 +23,7 @@ class NezhaRobot(LeggedRobot):
     """Nezha mixed leg-position and wheel-velocity control."""
 
     LEG_JOINT_IDS = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]
+    grade_before_resampling = False
 
     @property
     def _uses_dreamwaq_highplatform_rewards(self):
@@ -243,7 +244,9 @@ class NezhaRobot(LeggedRobot):
         if len(env_ids) == 0:
             return
 
-        if self.wf_curriculum is None and not self._uses_dreamwaq_terrain_curriculum:
+        resample_after_grading = self.wf_curriculum is None and (
+            self._uses_dreamwaq_terrain_curriculum or self.grade_before_resampling)
+        if self.wf_curriculum is None and not resample_after_grading:
             self._resample_commands(env_ids)
         if self.cfg.terrain.curriculum:
             self._update_terrain_curriculum(env_ids)
@@ -276,7 +279,7 @@ class NezhaRobot(LeggedRobot):
             # Isaac Lab resets CommandManager before the episode clock. The
             # first sample therefore still sees the completed episode length.
             self.wf_curriculum.reset(env_ids)
-        elif self._uses_dreamwaq_terrain_curriculum:
+        elif resample_after_grading:
             # Grade the completed episode before sampling its replacement command.
             self._resample_commands(env_ids)
         self.episode_length_buf[env_ids] = 0

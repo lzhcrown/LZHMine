@@ -1,4 +1,4 @@
-"""Run platform2 reward, heading and curriculum calculations without native Gym."""
+"""Run Dreamwaq CTS reward, heading and curriculum calculations without native Gym."""
 import ast
 from pathlib import Path
 from types import SimpleNamespace

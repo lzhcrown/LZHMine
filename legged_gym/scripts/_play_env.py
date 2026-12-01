@@ -156,4 +156,4 @@ class StudentPlayEnv(NezhaMoECTSEnv):
 
 
 class DreamwaqStudentPlayEnv(StudentPlayEnv, DreamwaqCTSNezhaEnv):
-    """Use platform2 actuators and push timing with the standard play course and commands."""
+    """Use Dreamwaq CTS actuators and push timing with the standard play course and commands."""
