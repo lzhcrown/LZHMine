@@ -159,6 +159,11 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         pass
     recovery.NezhaRecoveryEnv = RecoveryEnv
     monkeypatch.setitem(sys.modules, recovery.__name__, recovery)
+    recovery_v4 = ModuleType("legged_gym.envs.nezha.recovery_v4_env")
+    class RecoveryV4Env(RecoveryEnv):
+        pass
+    recovery_v4.NezhaRecoveryV4Env = RecoveryV4Env
+    monkeypatch.setitem(sys.modules, recovery_v4.__name__, recovery_v4)
     registry_module = ModuleType("legged_gym.utils.task_registry")
     registry_module.task_registry = cpu_task_registry
     monkeypatch.setitem(sys.modules, registry_module.__name__, registry_module)
@@ -168,20 +173,29 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     tasks = {get_experiment(key).TASK_NAME for key in EXPERIMENT_KEYS}
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
-    assert set(EXPERIMENT_KEYS) == set(GROUPS) | {"g7_v1", "g7_v2", "g7_v3", "g12_v1", "g12_v2"}
+    assert set(EXPERIMENT_KEYS) == set(GROUPS) | {"g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2"}
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
+    method1_task = get_experiment("g7_v4").TASK_NAME
     mixed_task = get_experiment("g12_v2").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
+    assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv
-               for task in tasks - {native_task, recovery_task, mixed_task})
+               for task in tasks - {native_task, recovery_task, method1_task, mixed_task})
     general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
     platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
     recovery_env, recovery_train = cpu_task_registry.get_cfgs(recovery_task)
     assert config_dict(cpu_task_registry, recovery_train.policy) == config_dict(cpu_task_registry, general_train.policy)
+    env4, train4 = cpu_task_registry.get_cfgs(method1_task)
+    assert config_dict(cpu_task_registry, train4.policy) == config_dict(cpu_task_registry, general_train.policy)
+    assert (env4.env.num_observations, env4.env.num_privileged_obs) == (78, 285)
+    assert (env4.rewards.base_height_target, env4.rewards.support_height_min) == (0.52, 0.30)
+    assert (train4.seed, train4.runner.num_steps_per_env, train4.runner.save_interval) == (42, 48, 200)
+    assert (train4.algorithm.entropy_coef, train4.algorithm.max_grad_norm) == (0.0, 10.0)
+    assert recovery_env.env.num_observations == 228
     assert recovery_env.terrain.mesh_type == "plane" and not recovery_env.terrain.curriculum
     assert recovery_env.terrain.measure_heights and not recovery_train.runner.init_at_random_ep_len
     assert recovery_env.recovery.passive_steps * recovery_env.sim.dt * recovery_env.control.decimation == 2.0
@@ -235,15 +249,23 @@ def training_args():
     )
 
 
+@pytest.mark.parametrize("key", ("g7_v3", "g7_v4"))
 def test_recovery_training_logs_actual_falls_and_exports_student(
-        tmp_path, actual_config_module, monkeypatch):
-    experiment = get_experiment("g7_v3")
+        tmp_path, actual_config_module, monkeypatch, key):
+    experiment = get_experiment(key)
 
     class RecoveryTrials(FakeVectorEnv):
         def __init__(self):
-            super().__init__()
             self.cfg = actual_config_module.NezhaMoECTSCfg()
             experiment.configure_environment(self.cfg)
+            cfg = self.cfg.env
+            self.num_obs = cfg.num_observations
+            self.num_one_step_obs = cfg.num_one_step_observations
+            self.num_privileged_obs = cfg.num_privileged_obs
+            self.max_episode_length = settings["runner"]["num_steps_per_env"]
+            super().__init__()
+            if cfg.observation_config is not None:
+                self.observation_config = cfg.observation_config
             self.dt = self.cfg.sim.dt * self.cfg.control.decimation
 
         def step(self, actions):
@@ -260,6 +282,7 @@ def test_recovery_training_logs_actual_falls_and_exports_student(
     settings = runner_config()
     settings["policy"].update(experiment.POLICY)
     settings["runner"].update(experiment.RUNNER)
+    settings["algorithm"].update(getattr(experiment, "ALGORITHM", {}))
     logdir = tmp_path / "train"
     runner = MoECTSOnPolicyRunner(RecoveryTrials(), settings, log_dir=str(logdir))
     runner.learn(1)
@@ -277,11 +300,11 @@ def test_recovery_training_logs_actual_falls_and_exports_student(
     assert restored.env.cfg.recovery.steps_per_iteration == settings["runner"]["num_steps_per_env"]
     output = tmp_path / "recovery.pt"
     monkeypatch.setattr(sys, "argv", ["export.py", "--checkpoint", str(checkpoint), "--output", str(output)])
-    export_main("g7_v3")
+    export_main(key)
     deployed = torch.jit.load(str(output))
     protocol = json.loads(deployed.get_control_config_json())["recovery"]
     assert (protocol["passive_steps"], protocol["hold_steps"], protocol["episode_length_s"]) == (100, 50, 5.0)
-    history = torch.randn(2, FakeVectorEnv.num_obs)
+    history = torch.randn(2, restored.env.num_obs)
     with torch.no_grad():
         torch.testing.assert_close(deployed(history), restored.get_inference_policy()(history))
     with pytest.raises(ValueError, match="Expected a checkpoint from g7_v2"):

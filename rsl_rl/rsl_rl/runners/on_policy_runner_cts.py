@@ -385,6 +385,9 @@ class MoECTSOnPolicyRunner:
             "control_dt": env.dt,
             "clip_actions": env.cfg.normalization.clip_actions,
         }
+        for key in ("hip_action_scale", "target_clip"):
+            if hasattr(env.cfg.control, key):
+                result[key] = getattr(env.cfg.control, key)
         for key in ("default_dof_pos", "p_gains", "d_gains", "torque_limits", "wheel_indices"):
             if hasattr(env, key):
                 result[key] = getattr(env, key).detach().cpu().reshape(-1).tolist()

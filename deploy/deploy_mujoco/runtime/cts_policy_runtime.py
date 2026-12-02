@@ -7,6 +7,7 @@ import torch
 
 from rsl_rl.utils.cts_observations import CTSObservationHistory, build_proprioception, normalize_height_command
 from rsl_rl.utils.cts_checkpoint import normalize_policy_config, validate_checkpoint_policy
+from rsl_rl.utils.recovery_observations import METHOD1_PROFILE, recovery_proprioceptive_signals
 
 NUM_ACTIONS = 16
 
@@ -25,7 +26,7 @@ class NezhaCTSPolicyRuntime:
         p_gains: Sequence[float],
         d_gains: Sequence[float],
         action_scale: float = 0.25,
-        wheel_velocity_scale: float = 10.0,
+        wheel_velocity_scale: float = None,
         torque_limits: Sequence[float] = None,
         device: str = "cpu",
         history_steps: int = None,
@@ -87,6 +88,7 @@ class NezhaCTSPolicyRuntime:
                     actual_scales, saved_scales, rtol=1e-6, atol=1e-8):
                 raise ValueError("Export residual scales disagree with metadata")
         self.observation_config = json.loads(self.policy.get_observation_config_json())
+        self.recovery_method1 = self.observation_config.get("observation_profile") == METHOD1_PROFILE
         terms = self.observation_config["proprioceptive_terms"]
         self.policy_config["observation_dims"] = [term["dim"] for term in terms]
         if expected_policy and not hasattr(self.policy, "get_critic_task_count"):
@@ -105,6 +107,14 @@ class NezhaCTSPolicyRuntime:
             pretrained_scan_slice(self.observation_config, sum(term["dim"] for term in privileged))
             self.height_term = next(term for term in privileged if term["name"] == "height_scan")
         self.control_config = json.loads(self.policy.get_control_config_json())
+        if self.recovery_method1:
+            if not {"hip_action_scale", "wheel_velocity_scale", "target_clip"} <= self.control_config.keys():
+                raise ValueError("Method 1 export requires hip_action_scale, wheel_velocity_scale and target_clip")
+            self.target_clip = float(self.control_config["target_clip"])
+            if not 0 < self.target_clip < float("inf"):
+                raise ValueError("Method 1 target_clip must be finite and positive")
+        if wheel_velocity_scale is None:
+            wheel_velocity_scale = self.control_config.get("wheel_velocity_scale", 10.0)
         self.clip_actions = float(self.control_config.get("clip_actions", 100.0))
         if self.clip_actions <= 0:
             raise ValueError("clip_actions must be positive")
@@ -156,12 +166,19 @@ class NezhaCTSPolicyRuntime:
         self.action_scale = float(action_scale)
         self.wheel_velocity_scale = float(wheel_velocity_scale)
         self.wheel_ids = torch.tensor(self.observation_config["wheel_indices"], dtype=torch.long, device=self.device)
+        self._leg_ids = [i for i in range(NUM_ACTIONS) if i not in self.observation_config["wheel_indices"]]
+        self._leg_action_scales = torch.full_like(self.default_dof_pos, self.action_scale)
+        if self.recovery_method1:
+            # Nezha's native order is FL, FR, RL, RR, each hip/thigh/calf/wheel.
+            self._leg_action_scales[::4] = float(self.control_config["hip_action_scale"])
+        self._previous_joint_state = None
         self.previous_actions = torch.zeros(NUM_ACTIONS, device=self.device)
         self.expert_names = tuple("expert_{}".format(i) for i in range(self.num_experts))
         self.last_expert_probabilities = torch.zeros(self.num_experts, device=self.device)
 
     def reset(self):
         self.previous_actions.zero_()
+        self._previous_joint_state = None
         self.last_expert_probabilities.zero_()
         self.observations.reset()
 
@@ -172,10 +189,13 @@ class NezhaCTSPolicyRuntime:
         """Recompute leg-position PD and wheel-velocity control each physics step."""
         position = torch.as_tensor(dof_pos, dtype=torch.float32, device=self.device)
         velocity = torch.as_tensor(dof_vel, dtype=torch.float32, device=self.device)
-        position_target = self.default_dof_pos + actions * self.action_scale
+        position_target = self.default_dof_pos + actions * self._leg_action_scales
         velocity_target = torch.zeros_like(actions)
-        position_target[self.wheel_ids] = position[self.wheel_ids]
         velocity_target[self.wheel_ids] = actions[self.wheel_ids] * self.wheel_velocity_scale
+        if self.recovery_method1:
+            position_target.clamp_(-self.target_clip, self.target_clip)
+            velocity_target.clamp_(-self.target_clip, self.target_clip)
+        position_target[self.wheel_ids] = position[self.wheel_ids]
         torques = self.p_gains * (position_target - position) + self.d_gains * (velocity_target - velocity)
         return torch.clamp(torques, -self.torque_limits, self.torque_limits)
 
@@ -186,6 +206,13 @@ class NezhaCTSPolicyRuntime:
             if tensor.shape != (width,):
                 raise ValueError("Runtime input has shape {}; expected [{}]".format(tuple(tensor.shape), width))
         angular, gravity, command, position, velocity = tensors
+        if self.recovery_method1:
+            previous = (position, velocity) if self._previous_joint_state is None else self._previous_joint_state
+            raw = recovery_proprioceptive_signals(
+                self.previous_actions, gravity, angular, position, velocity, *previous,
+                self._leg_ids, self.wheel_ids,
+            )
+            return build_proprioception(raw, self.observation_config).unsqueeze(0)
         raw = {
             "base_ang_vel": angular.unsqueeze(0),
             "projected_gravity": gravity.unsqueeze(0),
@@ -220,7 +247,9 @@ class NezhaCTSPolicyRuntime:
         else:
             actions = self.policy(history)
             probabilities = self.policy.get_expert_probabilities(history)
-        actions = actions.squeeze(0).clamp(-self.clip_actions, self.clip_actions)
+        actions = actions.squeeze(0)
+        if not self.recovery_method1:
+            actions = actions.clamp(-self.clip_actions, self.clip_actions)
         if actions.shape != (NUM_ACTIONS,) or not torch.isfinite(actions).all():
             raise RuntimeError("CTS policy must return 16 finite actions")
         probabilities = probabilities.squeeze(0)
@@ -228,5 +257,10 @@ class NezhaCTSPolicyRuntime:
             raise RuntimeError("CTS policy returned invalid expert weights")
         self.last_expert_probabilities.copy_(probabilities)
         torques = self.compute_torques(actions, dof_pos, dof_vel)
+        if self.recovery_method1:
+            self._previous_joint_state = tuple(
+                torch.as_tensor(value, device=self.device, dtype=torch.float32).clone()
+                for value in (dof_pos, dof_vel)
+            )
         self.previous_actions.copy_(actions)
         return actions, torques

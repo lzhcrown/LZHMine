@@ -51,12 +51,14 @@ def replay_fall_recovery(mujoco, model, data, runtime, args, cfg, root_id, root_
             gravity = -data.xmat[root_id].reshape(3, 3)[2]
             sensors = (data.sensordata[gyro].copy(), gravity, commands,
                        data.qpos[qpos_ids].copy(), data.qvel[dof_ids].copy())
-            if step < passive_steps:
+            if step < passive_steps and not runtime.recovery_method1:
                 runtime.observations.update(runtime.build_one_step(*sensors))
             else:
                 if step == passive_steps:
                     print(f"takeover episode={1 + total // episode_steps} at {step * dt:.2f}s | "
                           f"base_z={data.qpos[root_qpos + 2]:.3f}m | projected_gravity={gravity.round(3)}")
+                # Method 1 observes previous policy commands during free fall.
+                # Commands still produce zero applied torque until takeover.
                 actions, _ = runtime.step(*sensors)
             for _ in range(substeps):
                 data.qfrc_applied[:] = 0.

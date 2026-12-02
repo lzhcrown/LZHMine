@@ -97,12 +97,15 @@ class NezhaMoECTSEnv(NezhaRobot):
         points[:, :, 1] = y.repeat_interleave(x.numel())
         return points
 
-    def step(self, actions):
-        self.envs_steps_buf += self.cfg.control.decimation
+    def _store_actions(self, actions):
         clip = self.cfg.normalization.clip_actions
         # Keep persistent buffers allocated outside inference_mode. Replacing
         # them during rollout would make a later external reset/load fail.
         self.actions.copy_(actions.to(self.device).clamp(-clip, clip))
+
+    def step(self, actions):
+        self.envs_steps_buf += self.cfg.control.decimation
+        self._store_actions(actions)
         self.delayed_actions = self.actions.unsqueeze(1).repeat(1, self.cfg.control.decimation, 1)
         if self.cfg.domain_rand.delay:
             delays = torch.randint(0, self.cfg.control.decimation, (self.num_envs, 1), device=self.device)

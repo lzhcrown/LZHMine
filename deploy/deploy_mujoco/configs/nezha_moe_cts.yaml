@@ -31,4 +31,5 @@ p_gains: [150.0, 150.0, 300.0, 0.0, 150.0, 150.0, 300.0, 0.0, 150.0, 150.0, 300.
 d_gains: [4.0, 4.0, 4.0, 1.2, 4.0, 4.0, 4.0, 1.2, 4.0, 4.0, 4.0, 1.2, 4.0, 4.0, 4.0, 1.2]
 torque_limits: [150.0, 150.0, 225.0, 56.0, 150.0, 150.0, 225.0, 56.0, 150.0, 150.0, 225.0, 56.0, 150.0, 150.0, 225.0, 56.0]
 action_scale: 0.25
-wheel_velocity_scale: 10.0
+# Read the wheel velocity scale from the exported policy. Legacy models use 10.0.
+# Specify wheel_velocity_scale here to check it against a particular experiment.

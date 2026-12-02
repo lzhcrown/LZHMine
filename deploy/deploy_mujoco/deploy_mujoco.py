@@ -280,7 +280,7 @@ def run(args):
         p_gains=cfg["p_gains"],
         d_gains=cfg["d_gains"],
         action_scale=cfg["action_scale"],
-        wheel_velocity_scale=cfg["wheel_velocity_scale"],
+        wheel_velocity_scale=cfg.get("wheel_velocity_scale"),
         history_steps=cfg.get("history_steps"),
         control_dt=1.0 / float(cfg.get("control_frequency_hz", 50)),
         joint_names=cfg["joint_names"],
@@ -301,7 +301,7 @@ def run(args):
             qpos_addresses, dof_addresses, gyro_slice, policy_dt, sim_steps_per_policy,
         )
     if getattr(args, "recovery_pose", None) is not None:
-        raise ValueError("--recovery-pose requires a G7 v3 recovery student export")
+        raise ValueError("--recovery-pose requires a recovery student export")
     scanner = None
     if runtime.student_frozen_terrain:
         from deploy.deploy_mujoco.runtime.terrain_scan import TerrainHeightScanner

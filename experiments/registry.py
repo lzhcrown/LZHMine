@@ -12,9 +12,11 @@ LEGACY_EXPERIMENT_KEYS = (
 G7_V1_EXPERIMENT = "g7_v1"
 G7_V2_EXPERIMENT = "g7_v2"
 G7_V3_EXPERIMENT = "g7_v3"
+G7_V4_EXPERIMENT = "g7_v4"
+RECOVERY_EXPERIMENT_KEYS = (G7_V3_EXPERIMENT, G7_V4_EXPERIMENT)
 PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
-COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT,
+COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
                           PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT)
 EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
 ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
@@ -76,7 +78,7 @@ def validate_experiment_revision(key, checkpoint):
             raise ValueError("Expected a g12_v2 W1W2/platform checkpoint; this checkpoint uses an earlier revision.")
     if key is None or key == source:
         return
-    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT, PLATFORM_V2_EXPERIMENT)
+    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, PLATFORM_V2_EXPERIMENT)
     if key in variants or source in variants:
         raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 
@@ -85,6 +87,8 @@ def configure_experiment(train_cfg, key):
     """Create isolated config instances while keeping common PPO defaults."""
     experiment = get_experiment(key)
     train_cfg = clone_config(train_cfg)
+    if hasattr(experiment, "SEED"):
+        train_cfg.seed = experiment.SEED
     for section, overrides in (("policy", experiment.POLICY),
                                ("algorithm", getattr(experiment, "ALGORITHM", {})),
                                ("runner", experiment.RUNNER)):

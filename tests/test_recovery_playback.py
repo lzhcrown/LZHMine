@@ -38,22 +38,32 @@ def test_recovery_rejects_traversal_objective():
         parse_args(["--group", "g7_v3"])
 
 
-def test_exported_recovery_student_passively_falls_then_drives_at_zero_command(tmp_path, monkeypatch):
+@pytest.mark.parametrize("version", ["g7_v3", "g7_v4"])
+def test_exported_recovery_student_passively_falls_then_drives_at_zero_command(tmp_path, monkeypatch, version):
     mujoco = pytest.importorskip("mujoco")
     from deploy.deploy_mujoco import deploy_mujoco as deploy
-    from experiments.g7_v3.config import POLICY
+    from experiments.g7_all_moe.config import POLICY
     from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
     from rsl_rl.utils.cts_export import CTSStudentExporter
-    from rsl_rl.utils.cts_observations import default_observation_config
+    from rsl_rl.utils.cts_observations import default_observation_config, observation_dimensions
+    from rsl_rl.utils.recovery_observations import recovery_method1_observation_config
 
-    policy = ActorCriticMoECTS(**POLICY, num_actor_obs=228, num_critic_obs=295,
-                              num_one_step_obs=57, num_actions=16, actor_hidden_dims=[16],
+    schema = recovery_method1_observation_config() if version == "g7_v4" else default_observation_config()
+    current, history, privileged = observation_dimensions(schema)
+    policy = ActorCriticMoECTS(**POLICY, num_actor_obs=history, num_critic_obs=privileged,
+                              num_one_step_obs=current, num_actions=16,
+                              history_length=schema["history_length"],
+                              observation_dims=[t["dim"] for t in schema["proprioceptive_terms"]],
+                              actor_hidden_dims=[16],
                               critic_hidden_dims=[16], teacher_encoder_hidden_dims=[16],
                               student_encoder_hidden_dims=[16]).eval()
     recovery = {"initial_pose": "random", "drop_height": 1.1, "leg_angle_noise": .3,
                 "passive_steps": 100, "episode_length_s": 5.}
-    path = tmp_path / "g7_v3.pt"
-    CTSStudentExporter(policy, default_observation_config(), {"recovery": recovery}).export(path)
+    control = {"recovery": recovery}
+    if version == "g7_v4":
+        control.update(hip_action_scale=.125, wheel_velocity_scale=.8, target_clip=100.0)
+    path = tmp_path / (version + ".pt")
+    CTSStudentExporter(policy, schema, control).export(path)
     args = SimpleNamespace(policy=str(path), config="nezha_moe_cts.yaml", device="cpu",
                            headless=True, vx=0., vy=0., yaw=0., duration=5.02,
                            recovery_pose="left", recovery_seed=10)

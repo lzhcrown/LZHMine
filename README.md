@@ -106,6 +106,28 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v3/
 .venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py --policy nezha/policy/g7_v3.pt --recovery-pose back --duration 5
 ```
 
+### G7 v4 倒地恢复 · Recovery Method 1 对照
+
+`g7_v4` 将 Thunder Recovery Method 1 的观测、奖励和释放过程移植到 Nezha，在 G7 的并行教师–学生 MoE 上从头训练。教师环境占 75%，学生占 25%，学生编码器、共享 Actor 和 Critic 各有 8 个专家。默认每轮采样 48 个控制步，训练 10,000 轮，每 200 轮保存检查点。[训练配置](experiments/g7_v4/config.py) · [上游任务配置](https://github.com/Kitjesen/recovery/blob/5b57477598963695be27474c0ba941a1ba4afd38/src/thunder_recovery/config/method1_deng/env_cfg.py)
+
+| 输入 | 具体内容 |
+|---|---|
+| 学生，78 维 | 上次动作 16、重力投影 3、机身角速度 3、当前腿角 12、腿角速度 12、轮速 4、上一控制帧的腿角 12、腿角速度 12、轮速 4。腿角用绝对值。训练时只对当前传感器量加噪。 |
+| 教师和 Critic，285 维 | 上述 78 维的无噪版本，再加机身线速度 3、机身角速度 3、机身世界高度 1、四轮接触标记 4、躯干与大小腿的接触力模长 9、平地高程扫描 187。 |
+| 执行 | 每 20 ms 输出 12 个腿位置偏移和 4 个轮速目标。单位动作对应髋外展 0.125 rad、大小腿 0.25 rad、轮速 0.8 rad/s。保留 Nezha 的关节顺序、默认站姿、PD 增益及力矩上限。源码规定的上次动作顺序在观测入口按关节映射。 |
+
+每个回合从 1.10 m 高处以随机方向释放。前 2 s 保留网络发出的动作记录，每个物理子步电机力矩为零，之后接管 3 s。站姿奖励按 16 个关节相对默认角的平方误差计算，包含 4 个持续旋转的轮角。机身高度奖励目标为 0.52 m，四轮接触力模长均超过 1 N 且机身高于 0.30 m 时可获得支撑奖励。腿部偏差常量项只计算 12 个腿关节。其他项及其随回合和训练进度的权重按 Method 1 计算。[观测](rsl_rl/rsl_rl/utils/recovery_observations.py) · [奖励](legged_gym/envs/nezha/recovery_v4_rewards.py)
+
+仿真对各形状在 64 个材质桶中采样，用 0.3–0.8 的单一摩擦系数近似 Isaac Lab 中分开的静、动摩擦。躯干质量按标称值的 0.9–1.1 倍在创建各并行环境时采样，原版在回合重置时采样。每次释放重新采样躯干各轴的外力和外力矩并持续施加。平地扫描按 Isaac Lab 2.3.0 的传感器坐标约定取机身高度减去地面高度与 0.50 m 偏置。上一帧关节数据在每次控制决策前缓存一次，确保教师和学生看到同一时间点。[Isaac Gym 环境](legged_gym/envs/nezha/recovery_v4_env.py)
+
+```bash
+.venv/bin/python experiments/g7_v4/train.py --from_scratch --headless
+tensorboard --logdir logs/nezha_moe_cts/g7_v4
+.venv/bin/python experiments/g7_v4/play.py --headless --play_num_envs 16 --recovery_pose random --recovery_episodes 8 --seed 11 --recovery_csv logs/g7_v4_seed11.csv
+```
+
+`Episode/recovery_source_last_second_fraction` 是最后 50 帧中满足原版四条判据的比例，判据包括机身高于 0.30 m、16 轴角误差的 L2 范数小于 0.50 rad、最大关节速率小于 0.10 rad/s、重力投影误差的 L2 范数小于 0.10。`Recovery/student_fallen_success_rate` 按实际倒地的学生回合统计，要求最后连续 1 s 满足 Nezha 站稳条件。可与 `Recovery/teacher_fallen_success_rate`、各自的 `*_fallen_episodes` 及回放对照。默认同步释放，首批完整回合在第 6 个 rollout 中结束。
+
 ### G12 v1 高台与常规地形混合训练
 
 后续 G12 实验以 [g12_v1 配置](experiments/g12_v1/config.py) 为基线。

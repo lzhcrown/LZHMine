@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
-from experiments.registry import ALL_MOE_EXPERIMENT_KEYS, EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, REPO_ROOT, get_experiment
+from experiments.registry import ALL_MOE_EXPERIMENT_KEYS, EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, RECOVERY_EXPERIMENT_KEYS, REPO_ROOT, get_experiment
 from .presets import (PATCH_TERRAIN_TYPES, PATCH_SUPPORTED_TERRAIN_TYPES, PATCH_SIZE_M, PATCH_PLATFORM_LENGTH_M,
                       PATCH_CORRIDOR_WIDTH_M, PATCH_SLOPE_ANGLE_DEG, PATCH_SLOPE_LENGTH_M, PATCH_SLOPE_WIDTH_M)
 from .timing import MAX_ATTEMPT_SECONDS
@@ -57,8 +57,8 @@ def parse_args(argv=None):
                         help='Skip the evaluation capture. An explicit --joint-angles-csv still writes its own file.')
     parser.add_argument('--dry-run', action='store_true', help='Validate paths and print protocol without simulation.')
     args = parser.parse_args(argv)
-    if args.group == "g7_v3":
-        parser.error("Use experiments/g7_v3/play.py --headless --recovery_episodes N for fall recovery evaluation")
+    if args.group in RECOVERY_EXPERIMENT_KEYS:
+        parser.error(f"Use experiments/{args.group}/play.py --headless --recovery_episodes N for fall recovery evaluation")
     if args.no_record and args.output_dir is not None:
         parser.error('--no-record cannot be combined with --output-dir')
     if args.metric_successes_per_terrain < 0:

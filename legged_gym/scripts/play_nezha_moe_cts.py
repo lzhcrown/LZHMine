@@ -42,7 +42,7 @@ PLAY_ARGUMENTS = [
      "help": "Limit playback control steps. Headless defaults to 5000 locomotion steps or one full recovery attempt."},
     {"name": "--play_num_envs", "type": int, "default": 1},
     {"name": "--recovery_pose", "type": str, "choices": ["random", "left", "right", "back", "prone"],
-     "help": "G7 v3 release orientation. Episodes are scored by the actual posture at takeover."},
+     "help": "Recovery release orientation. Episodes are scored by the actual posture at takeover."},
     {"name": "--recovery_episodes", "type": int, "help": "Completed recovery episodes per environment."},
     {"name": "--recovery_csv", "type": str, "help": "Write one result per recovery episode to a new CSV."},
     {"name": "--terrain", "type": str, "help": "Default trimesh for traversal, plane for recovery."},
@@ -191,7 +191,7 @@ def play(args, task_name=TASK_NAME, export_path=None,
     else:
         if any(getattr(args, name, None) is not None for name in
                ("recovery_pose", "recovery_episodes", "recovery_csv")):
-            raise ValueError("Recovery playback options require g7_v3")
+            raise ValueError("Recovery playback options require g7_v3 or g7_v4")
         play_env, height = _configure_traversal_play(env_cfg, args)
     env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=play_env)
     env.cfg.terrain.curriculum = False
