@@ -6,7 +6,9 @@ from argparse import Namespace
 import pytest
 import torch
 
-from experiments.registry import PLATFORM_V1_EXPERIMENT, clone_config, configure_experiment, get_experiment
+from experiments.registry import (
+    PLATFORM_V1_EXPERIMENT, clone_config, configure_experiment, get_experiment, validate_experiment_revision,
+)
 from legged_gym.scripts.export_nezha_moe_cts import export
 from legged_gym.terrains.platform_rewards import (
     platform_reward_scales, platform_v1_reward_scales, platform_v2_reward_scales,
@@ -93,35 +95,39 @@ def assert_wf_warm_start_environment(restored, source_cfg):
     assert "high_platform" not in source_cfg.commands.wf_settings["terrain_max_command_ranges"]
 
 
-@pytest.mark.parametrize("key", ["g7_v2", PLATFORM_V1_EXPERIMENT])
-def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
+@pytest.mark.parametrize("key", ["g7_v2", PLATFORM_V1_EXPERIMENT, "g12_v3"])
+def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key):
     source_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    source_key = "g12_v2" if key == "g12_v3" else "g7_all_moe"
+    if key == "g12_v3":
+        get_experiment(source_key).configure_environment(source_cfg)
     source_cfg.rewards.scales.stand_still = -3.1  # distinguish the restored source settings
     source_settings = config_dict(cpu_task_registry, configure_experiment(
-        actual_config_module.NezhaMoECTSCfgPPO(), "g7_all_moe",
+        actual_config_module.NezhaMoECTSCfgPPO(), source_key,
     ))
     for section, overrides in all_moe_config().items():
         if isinstance(overrides, dict):
             source_settings[section].update(overrides)
     source_settings["policy"].pop("residual_hidden_dims")
     source = MoECTSOnPolicyRunner(CpuPlatformEnv(source_cfg), source_settings)
-    path = tmp_path / "g7.pt"
+    path = tmp_path / "source.pt"
     source.save(path)
-    # Exercise the on-disk schema from before the extension and platform split.
-    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
-    saved_terrain = checkpoint["environment_config"]["terrain"]
-    saved_terrain["num_rows"] = 10
-    saved_terrain.pop("difficulty_reference_rows", None)
-    for kind in ("platform_pit", "platform_block"):
-        saved_terrain["wf_sub_terrains"].pop(kind)
-        checkpoint["environment_config"]["commands"]["wf_settings"]["terrain_max_command_ranges"].pop(kind)
-    saved_terrain["wf_sub_terrains"]["obstacles"] = dict(
-        proportion=.20, slope_threshold=.25, obstacle_height_mode="choice",
-        obstacle_width_range=[1., 2.], obstacle_height_range=[.05, .275],
-        num_obstacles=20, platform_width=3.,
-    )
-    torch.save(checkpoint, path)
+    if source_key == "g7_all_moe":
+        # Exercise the on-disk schema from before the extension and platform split.
+        checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+        saved_terrain = checkpoint["environment_config"]["terrain"]
+        saved_terrain["num_rows"] = 10
+        saved_terrain.pop("difficulty_reference_rows", None)
+        for kind in ("platform_pit", "platform_block"):
+            saved_terrain["wf_sub_terrains"].pop(kind)
+            checkpoint["environment_config"]["commands"]["wf_settings"]["terrain_max_command_ranges"].pop(kind)
+        saved_terrain["wf_sub_terrains"]["obstacles"] = dict(
+            proportion=.20, slope_threshold=.25, obstacle_height_mode="choice",
+            obstacle_width_range=[1., 2.], obstacle_height_range=[.05, .275],
+            num_obstacles=20, platform_width=3.,
+        )
+        torch.save(checkpoint, path)
 
     group = get_experiment(key)
     env_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
@@ -132,7 +138,7 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key == "g7_v2":
+    if key in ("g7_v2", "g12_v3"):
         for section in ("terrain", "commands", "rewards"):
             assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
                 cpu_task_registry, getattr(env_cfg, section))
@@ -159,6 +165,21 @@ def test_g7_warm_start_retains_target_terrain_commands_rewards_and_policy(
     output = tmp_path / "student.pt"
     export(Namespace(checkpoint=saved, output=output, run=None), expected_policy=group.POLICY, experiment_key=key)
     torch.testing.assert_close(torch.jit.load(str(output))(probe), target.alg.actor_critic.act_inference(probe))
+
+
+@pytest.mark.parametrize("old_revision", [None, "task_heads"])
+def test_g12_v3_checkpoint_uses_current_posture_revision(old_revision):
+    runner = {"experiment_key": "g12_v3"}
+    if old_revision is not None:
+        runner["experiment_revision"] = old_revision
+    checkpoint = {"train_config": {"runner": runner}}
+    with pytest.raises(ValueError):
+        validate_experiment_revision("g12_v3", checkpoint)
+    runner["experiment_revision"] = get_experiment("g12_v3").RUNNER["experiment_revision"]
+    assert runner["experiment_revision"] == "m20_posture"
+    validate_experiment_revision("g12_v3", checkpoint)
+    with pytest.raises(ValueError):
+        validate_experiment_revision(PLATFORM_V1_EXPERIMENT, checkpoint)
 
 
 def test_resume_preserves_pre_alignment_g12_v1_rewards_and_commands(actual_config_module, cpu_task_registry):

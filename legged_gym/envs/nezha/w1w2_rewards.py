@@ -29,9 +29,12 @@ class W1W2Rewards:
         commanded = self.commands[:, :3].norm(dim=1) > self.cfg.rewards.reward_command_threshold
         return commanded | (self.base_lin_vel[:, :2].norm(dim=1) > body_speed_threshold)
 
-    def _reward_stand_still(self):
+    def _stand_still_weight(self):
         standing = self.commands[:, :3].norm(dim=1) < self.cfg.rewards.reward_command_threshold
-        return self._leg_posture_error().abs().sum(dim=1) * standing * self._upright_scale()
+        return standing * self._upright_scale()
+
+    def _reward_stand_still(self):
+        return self._leg_posture_error().abs().sum(dim=1) * self._stand_still_weight()
 
     def _reward_joint_pos_penalty(self):
         cfg = self.cfg.rewards

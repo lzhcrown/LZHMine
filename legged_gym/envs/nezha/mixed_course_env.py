@@ -1,4 +1,4 @@
-"""G12 v2: supported stair locomotion and high-platform climbing on one map."""
+"""G12 mixed courses for supported stair locomotion and high-platform climbing."""
 
 import math
 
@@ -14,6 +14,10 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
     # Both source tasks floor the summed reward, with no cap on individual terms.
     compute_reward = NezhaRobot.compute_reward
     clip_ordinary_reward_terms = False
+
+    @property
+    def _uses_m20_posture(self):
+        return getattr(self.cfg.rewards, "platform_reward_profile", None) == "m20_posture"
 
     def _get_env_origins(self):
         super()._get_env_origins()
@@ -92,6 +96,40 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         ordinary = ids[~self.high_platform_mask[ids]]
         if len(ordinary):
             super().update_command_curriculum(ordinary)
+
+    def _prepare_reward_function(self):
+        super()._prepare_reward_function()
+        if self._uses_m20_posture and "dof_pos_limits" in self.platform_scales:
+            # The asset buffer contains ordinary soft limits. Convert its half-range
+            # back to the URDF range before applying the platform reward's fraction.
+            limits = self.dof_pos_limits[self.LEG_JOINT_IDS]
+            midpoint = limits.mean(dim=1, keepdim=True)
+            ratio = self.cfg.rewards.platform_soft_dof_pos_limit / self.cfg.rewards.soft_dof_pos_limit
+            self.platform_leg_pos_limits = midpoint + (limits - midpoint) * ratio
+
+    def _stand_still_weight(self):
+        ordinary = super()._stand_still_weight()
+        if not self._uses_m20_posture:
+            return ordinary
+        # G12 v1 gates only on the commanded planar speed and counts a tilted
+        # robot's posture error in full. W1W2 also gates on yaw and uprightness.
+        platform = self.commands[:, :2].norm(dim=1) < 0.1
+        return torch.where(self.high_platform_mask, platform, ordinary)
+
+    def _reward_collision(self):
+        if self._uses_m20_posture:
+            # W1W2's body list already includes the trunk that G12 v1 adds
+            # separately to its hip, thigh and calf contacts.
+            return LeggedRobot._reward_collision(self)
+        return super()._reward_collision()
+
+    def _reward_dof_pos_limits(self):
+        if not self._uses_m20_posture:
+            return super()._reward_dof_pos_limits()
+        # This term is exclusive to the platform reward table in this course.
+        positions = self.dof_pos[:, self.LEG_JOINT_IDS]
+        lower, upper = self.platform_leg_pos_limits.unbind(dim=1)
+        return ((lower - positions).clamp_min(0.) + (positions - upper).clamp_min(0.)).sum(dim=1)
 
     def _reward_base_height(self):
         # G7 v1 uses 63 under-body points and its sampled clearance command.

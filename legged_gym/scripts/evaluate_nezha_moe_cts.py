@@ -19,7 +19,8 @@ else:
     from _bootstrap import configure_runtime
 configure_runtime(isaac_gym=True)
 
-from experiments.registry import G7_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, REPO_ROOT, get_experiment, validate_experiment_revision
+from experiments.registry import (G7_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT,
+                                  REPO_ROOT, get_experiment, validate_experiment_revision)
 from legged_gym.evaluation.config import (parse_args, resolve_checkpoint, protocol_dict,
                                          configure_evaluation, selected_groups)
 
@@ -53,7 +54,7 @@ def evaluate_one(args, group, path, output):
     from legged_gym.envs import task_registry
     from legged_gym.utils.helpers import class_to_dict, set_seed, parse_sim_params
     from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_checkpoint_policy, policy_from_checkpoint
-    if group in (G7_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT):
+    if group in (G7_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
         from legged_gym.evaluation.w1w2_env import W1W2PatchEvaluationEnv as env_class
     else:
         from legged_gym.evaluation.patch_env import PatchEvaluationEnv as env_class

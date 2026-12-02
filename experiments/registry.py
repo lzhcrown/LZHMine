@@ -16,8 +16,9 @@ G7_V4_EXPERIMENT = "g7_v4"
 RECOVERY_EXPERIMENT_KEYS = (G7_V3_EXPERIMENT, G7_V4_EXPERIMENT)
 PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
+PLATFORM_V3_EXPERIMENT = "g12_v3"
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                          PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT)
+                          PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)
 EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
 ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
 DEFAULT_EXPERIMENT = "g1_student_moe"
@@ -73,12 +74,14 @@ def validate_experiment_revision(key, checkpoint):
     """Keep task-specific checkpoints paired with their training configuration."""
     runner = checkpoint.get("train_config", {}).get("runner", {})
     source = runner.get("experiment_key")
-    if key == PLATFORM_V2_EXPERIMENT and source == key:
-        if runner.get("experiment_revision") != get_experiment(key).RUNNER["experiment_revision"]:
-            raise ValueError("Expected a g12_v2 W1W2/platform checkpoint; this checkpoint uses an earlier revision.")
+    if source == key and key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+        revision = get_experiment(key).RUNNER["experiment_revision"]
+        if runner.get("experiment_revision") != revision:
+            raise ValueError(f"Expected a {key} {revision} checkpoint. This checkpoint uses an earlier revision.")
     if key is None or key == source:
         return
-    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, PLATFORM_V2_EXPERIMENT)
+    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
+                PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)
     if key in variants or source in variants:
         raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 

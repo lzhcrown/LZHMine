@@ -1,4 +1,4 @@
-"""G12 v2 joins the native W1W2 map and the G12 platform map side by side."""
+"""G12 mixed courses join the native W1W2 map and the G12 platform map side by side."""
 
 from copy import copy
 
@@ -39,6 +39,17 @@ def add_platform_course(cfg, platform):
     cfg.num_cols = cfg.ordinary_num_cols + sum(platform_cols)
     cfg.terrain_proportions = [p * cfg.ordinary_num_cols / cfg.num_cols for p in cfg.ordinary_terrain_proportions]
     cfg.terrain_proportions += [count / cfg.num_cols for count in platform_cols]
+
+
+def remove_ordinary_obstacles(cfg):
+    """Remove the W1W2 rectangular obstacle columns, retaining all other column counts."""
+    ordinary_counts = [round(p * cfg.ordinary_num_cols) for p in cfg.ordinary_terrain_proportions]
+    platform_counts = [round(p * cfg.num_cols) for p in cfg.terrain_proportions[len(ordinary_counts):]]
+    ordinary_counts[w1w2.TERRAIN_TYPES.index("obstacles")] = 0
+    cfg.ordinary_num_cols = sum(ordinary_counts)
+    cfg.num_cols = cfg.ordinary_num_cols + sum(platform_counts)
+    cfg.ordinary_terrain_proportions = [n / cfg.ordinary_num_cols for n in ordinary_counts]
+    cfg.terrain_proportions = [n / cfg.num_cols for n in ordinary_counts + platform_counts]
 
 
 class MixedTerrain:

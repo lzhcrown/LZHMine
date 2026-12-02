@@ -187,6 +187,22 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 .venv/bin/python experiments/g12_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --no_export
 ```
 
+### G12 v3 高台站姿对照
+
+`g12_v3` 沿用 G12 v2 的常规奖励与楼梯课程，移除常规区的 3 列离散矩形障碍。新地图共 21 列。常规区有 7 列上楼梯、6 列下楼梯，各有 1 列光滑坡、粗糙坡、碎石坑和乱石坑。高台区保留 2 列凸台和 2 列凹台，使用 G12 v1 的高台奖励并调整下表三项。两组目标净高均为 0.52 m。所有地形从 0 级开始，楼梯最高 15 级（单阶 42.5 cm），高台最高 19 级。[实验配置](experiments/g12_v3/config.py)
+
+| 高台姿态代价 | G12 v1 | G12 v3 |
+|---|---:|---:|
+| 运动指令下，12 个腿关节相对默认角的绝对偏差和（`run_still`） | −0.05 | −0.30 |
+| 静止指令下，同一组腿关节的绝对偏差和（`stand_still`） | −0.50 | −0.80 |
+| 运动和静止时，4 个髋外展关节相对默认角的平方偏差和（`hip_default`） | −0.50 | −0.80 |
+
+高台每 5 s 采样一次速度指令，有 10% 的概率给零速指令，其余采样 0.5–1.0 m/s 前进，侧向和偏航指令均为零。静止站姿项按指令触发，机器人执行前进指令时即使在台沿受阻，仍使用运动态权重。
+
+```bash
+.venv/bin/python experiments/g12_v3/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
 ### G0–G7 对照实验
 
 ```bash
