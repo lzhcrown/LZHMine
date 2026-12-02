@@ -57,6 +57,8 @@ def parse_args(argv=None):
                         help='Skip the evaluation capture. An explicit --joint-angles-csv still writes its own file.')
     parser.add_argument('--dry-run', action='store_true', help='Validate paths and print protocol without simulation.')
     args = parser.parse_args(argv)
+    if args.group == "g7_v3":
+        parser.error("Use experiments/g7_v3/play.py --headless --recovery_episodes N for fall recovery evaluation")
     if args.no_record and args.output_dir is not None:
         parser.error('--no-record cannot be combined with --output-dir')
     if args.metric_successes_per_terrain < 0:

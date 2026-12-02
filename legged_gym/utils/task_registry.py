@@ -40,7 +40,7 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
-from experiments.registry import (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT, clone_config, get_experiment,
+from experiments.registry import (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT, PLATFORM_V1_EXPERIMENT, clone_config, get_experiment,
                                   validate_experiment_revision)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
@@ -87,7 +87,7 @@ class TaskRegistry:
         source_key = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
         # Archived checkpoints also carry task-specific environments and must not
         # silently restore them when resuming a different experiment.
-        dedicated_tasks = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
+        dedicated_tasks = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
         saved_platform_task = (source_key or "").startswith(("g7_platform", "g12_", "g13_"))
         if experiment_key != source_key and (
                 experiment_key in dedicated_tasks or source_key in dedicated_tasks or saved_platform_task):
@@ -223,8 +223,8 @@ class TaskRegistry:
             saved_environment = checkpoint.get("environment_config", {})
             # Native training tasks own their terrain, commands and observation schema.
             keep_target_environment = init_path and (
-                experiment_key in (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT)
-                or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") == G7_V2_EXPERIMENT
+                experiment_key in (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT)
+                or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") in (G7_V2_EXPERIMENT, G7_V3_EXPERIMENT)
                 or saved_environment.get("terrain", {}).get("generator_profile") in ("dreamwaq_highplatform", "w1w2_stair_course")
             )
             if not keep_target_environment:

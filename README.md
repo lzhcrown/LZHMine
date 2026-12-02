@@ -83,6 +83,29 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v1/
 .venv/bin/python experiments/g7_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --command_y 0 --command_yaw 0 --no_export
 ```
 
+### G7 v3 倒地恢复专训
+
+`g7_v3` 在平地单独训练 Nezha 从倒地到站稳。它沿用 G7 的并行教师–学生训练，学生编码器、Actor 和 Critic 各有 8 个专家。学生读取四帧本体观测和恒为零的速度指令，共 228 维。教师训练时使用 295 维特权观测。导出的学生可直接输出 12 个腿关节位置动作和 4 个轮速动作。[实验配置](experiments/g7_v3/config.py)
+
+每个回合 5 s。机器人从 1.10 m 高处、随机空间朝向释放，腿关节在默认角附近扰动 ±0.30 rad。前 2 s 在每个物理子步把全部 16 个电机的最终施加力矩置零。落地后，策略有 3 s 执行翻身和站稳，躯干或髋触地时回合继续。被动释放仅用于仿真生成初始状态。现阶段三个技能分别通过各自的实验入口调用。[恢复环境](legged_gym/envs/nezha/recovery_env.py)
+
+奖励参考 Thunder recovery 的 Method 1。主动阶段对 12 个腿关节趋近默认站姿、机身达到 0.52 m 净高和机身转正分别给 +42、+120、+50 的系数，三项随回合进度的三次方增强。高度项在达到目标后饱和。四轮承重且净高达到 0.40 m 时获得支撑奖励，倾斜时转轮有早期奖励，后期则惩罚过高轮速。默认腿角为每条腿 `[0, 0.8, -1.6]` rad。站姿误差排除连续旋转的轮角。[上游配置](https://github.com/Kitjesen/recovery/blob/5b57477598963695be27474c0ba941a1ba4afd38/src/thunder_recovery/config/method1_deng/env_cfg.py) · [Nezha 奖励与验收阈值](legged_gym/terrains/recovery_rewards.py)
+
+```bash
+.venv/bin/python experiments/g7_v3/train.py --from_scratch --headless --num_envs 4096 --max_iterations 10000 --seed 10
+tensorboard --logdir logs/nezha_moe_cts/g7_v3/
+```
+
+优先看 TensorBoard 的 `Recovery/student_fallen_success_rate` 与对应的 `student_fallen_episodes`。从零训练、每轮采样 24 步时，第一个完整回合在第 11 轮结束，届时才会有恢复率数据。按接管时实际姿态另计 `left`、`right`、`back`、`prone` 各组的样本数和恢复率，落地后已直立的回合单独计数。成功要求最后连续 1 s 机身净高在 0.48–0.58 m、倾角不超过 15°、腿角均方根误差不超过 0.20 rad，同时满足四轮承重、躯干和大小腿脱离支撑、机身与关节速度低于阈值。
+
+以下命令分别用于观察一次背部释放、按默认模型评估 128 次随机释放并导出逐回合 CSV，以及在 MuJoCo 中回放导出的学生。可用 `--checkpoint_path` 给 Isaac Gym 回放指定检查点。CSV 的 `release_pose` 是释放方式，`takeover_pose` 是被动落地后策略实际接管的姿态。
+
+```bash
+.venv/bin/python experiments/g7_v3/play.py --recovery_pose back --recovery_episodes 1
+.venv/bin/python experiments/g7_v3/play.py --headless --play_num_envs 16 --recovery_pose random --recovery_episodes 8 --seed 11 --recovery_csv logs/g7_v3_seed11.csv
+.venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py --policy nezha/policy/g7_v3.pt --recovery-pose back --duration 5
+```
+
 ### G12 v1 高台与常规地形混合训练
 
 后续 G12 实验以 [g12_v1 配置](experiments/g12_v1/config.py) 为基线。

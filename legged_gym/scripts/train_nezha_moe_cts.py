@@ -60,7 +60,8 @@ def train(args, task_name="nezha_cts_g1_student_moe"):
         env.wf_curriculum.range_curriculum if env.wf_curriculum is not None else env.command_ranges["lin_vel_x"],
         env_cfg.env.episode_length_s,
     ))
-    runner.learn(cfg.runner.max_iterations, init_at_random_ep_len=True)
+    runner.learn(cfg.runner.max_iterations,
+                 init_at_random_ep_len=getattr(cfg.runner, "init_at_random_ep_len", True))
 
 
 def training_args():

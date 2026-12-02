@@ -3,11 +3,13 @@
 from legged_gym.envs.base.legged_robot import LeggedRobot
 from legged_gym.envs.nezha import NezhaMoECTSCfg, NezhaMoECTSCfgPPO, NezhaMoECTSEnv
 from legged_gym.envs.nezha.w1w2_env import W1W2NezhaEnv
+from legged_gym.envs.nezha.recovery_env import NezhaRecoveryEnv
 from legged_gym.utils.task_registry import task_registry
-from experiments.registry import (EXPERIMENT_KEYS, G7_V1_EXPERIMENT,
+from experiments.registry import (EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V3_EXPERIMENT,
                                   clone_config, configure_experiment, get_experiment)
 
 
+_env_classes = {G7_V1_EXPERIMENT: W1W2NezhaEnv, G7_V3_EXPERIMENT: NezhaRecoveryEnv}
 for _key in EXPERIMENT_KEYS:
     _experiment = get_experiment(_key)
     _env_cfg = NezhaMoECTSCfg()
@@ -16,7 +18,7 @@ for _key in EXPERIMENT_KEYS:
         _experiment.configure_environment(_env_cfg)
     task_registry.register(
         _experiment.TASK_NAME,
-        W1W2NezhaEnv if _key == G7_V1_EXPERIMENT else NezhaMoECTSEnv,
+        _env_classes.get(_key, NezhaMoECTSEnv),
         _env_cfg,
         configure_experiment(NezhaMoECTSCfgPPO(), _key),
     )

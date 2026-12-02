@@ -34,13 +34,17 @@ from rsl_rl.utils.cts_export import CTSStudentExporter
 TASK_NAME = "nezha_cts_g1_student_moe"
 PLAY_ARGUMENTS = [
     {"name": "--checkpoint_path", "type": str, "help": "Explicit CTS model_<iteration>.pt path."},
-    {"name": "--command_x", "type": float, "default": 1.0},
+    {"name": "--command_x", "type": float, "help": "Default 1.0 m/s for traversal; zero for recovery."},
     {"name": "--command_y", "type": float, "default": 0.0},
     {"name": "--command_yaw", "type": float, "default": 0.0},
     {"name": "--play_steps", "type": int,
-     "help": "Total playback control steps. Defaults to continuous in the viewer, 5000 headless."},
+     "help": "Limit playback control steps. Headless defaults to 5000 locomotion steps or one full recovery attempt."},
     {"name": "--play_num_envs", "type": int, "default": 1},
-    {"name": "--terrain", "type": str, "default": "trimesh"},
+    {"name": "--recovery_pose", "type": str, "choices": ["random", "left", "right", "back", "prone"],
+     "help": "G7 v3 release orientation. Episodes are scored by the actual posture at takeover."},
+    {"name": "--recovery_episodes", "type": int, "help": "Completed recovery episodes per environment."},
+    {"name": "--recovery_csv", "type": str, "help": "Write one result per recovery episode to a new CSV."},
+    {"name": "--terrain", "type": str, "help": "Default trimesh for traversal, plane for recovery."},
     {"name": "--stair_level", "type": int,
      "help": "Play a fixed zero-based native G7 v1 stair level; defaults to an initial curriculum level."},
     {"name": "--stair_direction", "choices": ["up", "down"], "type": str,
@@ -83,13 +87,50 @@ def _fixed_commands(env, observations, command):
     return observations
 
 
+def _configure_traversal_play(env_cfg, args):
+    env_cfg.env.episode_length_s = MAX_ATTEMPT_SECONDS
+    env_cfg.commands.heading_command = False
+    env_cfg.commands.curriculum = False
+    env_cfg.commands.resampling_time = env_cfg.env.episode_length_s * 1000.0
+    for name, value in (("lin_vel_x", args.command_x), ("lin_vel_y", args.command_y), ("ang_vel_yaw", args.command_yaw)):
+        setattr(env_cfg.commands.ranges, name, [value, value])
+    env_cfg.terrain.mesh_type = args.terrain
+    # Build the native graded map before freezing the difficulty for playback.
+    native_w1w2 = env_cfg.terrain.generator_profile == W1W2_TERRAIN
+    env_cfg.terrain.curriculum = env_cfg.terrain.generator_profile in (DREAMWAQ_TERRAIN, W1W2_TERRAIN) and args.terrain != "plane"
+    env_cfg.terrain.measure_heights = True
+    height = configure_fixed_platform(env_cfg.terrain, args.platform_shape, args.platform_height,
+                                      args.play_num_envs, args.platform_width)
+    level, direction = getattr(args, "stair_level", None), getattr(args, "stair_direction", None)
+    stair_map = native_w1w2 and args.terrain != "plane" and height is None
+    if (level is not None or direction is not None) and not stair_map:
+        raise ValueError("--stair_level and --stair_direction require the native g7_v1 stair map")
+    if stair_map:
+        env_cfg.terrain.play_stair_direction = direction
+        if direction is None and (args.play_num_envs == 1 or level is not None):
+            env_cfg.terrain.play_stair_direction = "up"
+        env_cfg.terrain.play_stair_level = level
+    if height is not None:
+        width = env_cfg.terrain.wf_sub_terrains["platform_" + args.platform_shape]["platform_width"]
+        print("Fixed {} | height {:.3f} m | width {:.3f} m | initial yaw 0 | command ({}, {}, {})".format(
+            args.platform_shape, height, width, args.command_x, args.command_y, args.command_yaw))
+    if native_w1w2:
+        from legged_gym.scripts._w1w2_play_env import W1W2StudentPlayEnv
+        play_env = W1W2StudentPlayEnv
+    elif getattr(env_cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts":
+        play_env = DreamwaqStudentPlayEnv
+    else:
+        play_env = StudentPlayEnv
+    return play_env, height
+
+
 def play(args, task_name=TASK_NAME, export_path=None,
          expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, archived_group=None):
     from experiments.registry import get_experiment, validate_archived_checkpoint, validate_experiment_revision
 
     if args.play_num_envs < 1 or (args.play_steps is not None and args.play_steps < 1):
         raise ValueError("play_num_envs and play_steps must be positive")
-    if args.terrain not in ("plane", "heightfield", "trimesh"):
+    if args.terrain not in (None, "plane", "heightfield", "trimesh"):
         raise ValueError("terrain must be plane, heightfield or trimesh")
     export_path = Path(export_path or DEFAULT_EXPORT_PATH)
     export_name = getattr(args, "export_name", None)
@@ -126,46 +167,27 @@ def play(args, task_name=TASK_NAME, export_path=None,
         task_registry._restore_asset_path(env_cfg)
     env_cfg.env.observation_config = checkpoint["observation_config"]
     env_cfg.env.num_envs = args.play_num_envs
-    env_cfg.env.episode_length_s = MAX_ATTEMPT_SECONDS
+    recovery = hasattr(env_cfg, "recovery")
+    if args.command_x is None:
+        args.command_x = 0.0 if recovery else 1.0
+    if args.terrain is None:
+        args.terrain = "plane" if recovery else "trimesh"
     env_cfg.sim.physx.max_gpu_contact_pairs = max(2 ** 10, args.play_num_envs * 256)
     env_cfg.noise.add_noise = args.enable_noise
-    env_cfg.commands.heading_command = False
-    env_cfg.commands.curriculum = False
-    env_cfg.commands.resampling_time = env_cfg.env.episode_length_s * 1000.0
-    for name, value in (("lin_vel_x", args.command_x), ("lin_vel_y", args.command_y), ("ang_vel_yaw", args.command_yaw)):
-        setattr(env_cfg.commands.ranges, name, [value, value])
-    env_cfg.terrain.mesh_type = args.terrain
-    # Build the native graded map before freezing the difficulty for playback.
-    native_w1w2 = env_cfg.terrain.generator_profile == W1W2_TERRAIN
-    env_cfg.terrain.curriculum = env_cfg.terrain.generator_profile in (DREAMWAQ_TERRAIN, W1W2_TERRAIN) and args.terrain != "plane"
-    env_cfg.terrain.measure_heights = True
-    height = configure_fixed_platform(env_cfg.terrain, args.platform_shape, args.platform_height,
-                                      args.play_num_envs, args.platform_width)
-    level, direction = getattr(args, "stair_level", None), getattr(args, "stair_direction", None)
-    stair_map = native_w1w2 and args.terrain != "plane" and height is None
-    if (level is not None or direction is not None) and not stair_map:
-        raise ValueError("--stair_level and --stair_direction require the native g7_v1 stair map")
-    if stair_map:
-        env_cfg.terrain.play_stair_direction = direction
-        if direction is None and (args.play_num_envs == 1 or level is not None):
-            env_cfg.terrain.play_stair_direction = "up"
-        env_cfg.terrain.play_stair_level = level
-    if height is not None:
-        width = env_cfg.terrain.wf_sub_terrains["platform_" + args.platform_shape]["platform_width"]
-        print("Fixed {} | height {:.3f} m | width {:.3f} m | initial yaw 0 | command ({}, {}, {})".format(
-            args.platform_shape, height, width, args.command_x, args.command_y, args.command_yaw))
     if not args.enable_domain_rand:
         for name in dir(env_cfg.domain_rand):
             if name.startswith("randomize_") or name in ("disturbance", "push_robots", "delay"):
                 if isinstance(getattr(env_cfg.domain_rand, name), bool):
                     setattr(env_cfg.domain_rand, name, False)
-    if native_w1w2:
-        from legged_gym.scripts._w1w2_play_env import W1W2StudentPlayEnv
-        play_env = W1W2StudentPlayEnv
-    elif getattr(env_cfg.rewards, "platform_reward_profile", None) == "dreamwaq_cts":
-        play_env = DreamwaqStudentPlayEnv
+    if recovery:
+        from legged_gym.scripts._recovery_play import configure_recovery_play, play_recovery
+        configure_recovery_play(env_cfg, args)
+        play_env = None  # Use the registered recovery dynamics, reset and success criteria.
     else:
-        play_env = StudentPlayEnv
+        if any(getattr(args, name, None) is not None for name in
+               ("recovery_pose", "recovery_episodes", "recovery_csv")):
+            raise ValueError("Recovery playback options require g7_v3")
+        play_env, height = _configure_traversal_play(env_cfg, args)
     env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=play_env)
     env.cfg.terrain.curriculum = False
     env.reset()
@@ -175,6 +197,8 @@ def play(args, task_name=TASK_NAME, export_path=None,
     if not args.no_export:
         CTSStudentExporter(policy, checkpoint["observation_config"], checkpoint.get("control_config")).export(export_path)
         print("Student exported to {}".format(export_path))
+    if recovery:
+        return play_recovery(env, policy, args)
     command = (args.command_x, args.command_y, args.command_yaw)
     observations = _fixed_commands(env, env.get_observations(), command)
     rewards = 0.0

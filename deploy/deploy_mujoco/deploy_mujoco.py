@@ -252,7 +252,7 @@ def run(args):
     _require_file(config_path, "Deployment config")
     cfg = _load_config(config_path)
     model_path = _resolve(cfg.get("model_path"))
-    policy_path = _resolve(cfg.get("policy_path"))
+    policy_path = _resolve(getattr(args, "policy", None) or cfg.get("policy_path"))
     if not model_path:
         raise ValueError("Set model_path in the deployment YAML")
     if not policy_path:
@@ -287,6 +287,21 @@ def run(args):
         torque_limits=cfg["torque_limits"],
         device=args.device,
     )
+    policy_dt = 1.0 / float(cfg.get("control_frequency_hz", 50))
+    sim_steps_per_policy = max(1, int(round(policy_dt / model.opt.timestep)))
+    if not np.isclose(sim_steps_per_policy * model.opt.timestep, policy_dt, atol=1e-9):
+        raise ValueError("Control period must be an integer multiple of the MuJoCo timestep")
+    recovery = runtime.control_config.get("recovery")
+    if recovery is not None:
+        if any((args.vx, args.vy, args.yaw)):
+            raise ValueError("Recovery requires zero velocity commands")
+        from deploy.deploy_mujoco.runtime.recovery import replay_fall_recovery
+        return replay_fall_recovery(
+            mujoco, model, data, runtime, args, cfg, root_body_id, root_qpos_address,
+            qpos_addresses, dof_addresses, gyro_slice, policy_dt, sim_steps_per_policy,
+        )
+    if getattr(args, "recovery_pose", None) is not None:
+        raise ValueError("--recovery-pose requires a G7 v3 recovery student export")
     scanner = None
     if runtime.student_frozen_terrain:
         from deploy.deploy_mujoco.runtime.terrain_scan import TerrainHeightScanner
@@ -317,10 +332,6 @@ def run(args):
         settle_time_s,
     )
 
-    policy_dt = 1.0 / float(cfg.get("control_frequency_hz", 50))
-    sim_steps_per_policy = max(1, int(round(policy_dt / model.opt.timestep)))
-    if not np.isclose(sim_steps_per_policy * model.opt.timestep, policy_dt, atol=1e-9):
-        raise ValueError("Control period must be an integer multiple of the MuJoCo timestep")
     command_controller = KeyboardCommandController(
         initial=[args.vx, args.vy, args.yaw],
         linear_step=args.linear_step,
@@ -494,6 +505,10 @@ def parse_args():
         "--terrain", choices=TERRAIN_NAMES, default=TERRAIN_NAMES[0],
         help="Starting lane (default: stairs_25cm). Keys 1-4 switch lanes.",
     )
+    parser.add_argument("--policy", help="Override the YAML export path, relative to deploy/deploy_mujoco or absolute.")
+    parser.add_argument("--recovery-pose", choices=("random", "left", "right", "back", "prone"),
+                        help="Release orientation for a recovery student on flat ground.")
+    parser.add_argument("--recovery-seed", type=int, default=10, help="Seed for recovery drops and joint perturbations.")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--vx", type=float, default=0.0)
     parser.add_argument("--vy", type=float, default=0.0)

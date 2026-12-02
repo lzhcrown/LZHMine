@@ -75,6 +75,9 @@ class MoECTSOnPolicyRunner:
         policy.observation_config = copy.deepcopy(self.observation_config)
         self.alg = MoECTS(policy, num_envs=env.num_envs, device=device, **self.train_cfg["algorithm"])
         self.num_steps_per_env = int(self.cfg["num_steps_per_env"])
+        recovery = getattr(getattr(env, "cfg", None), "recovery", None)
+        if recovery is not None:
+            recovery.steps_per_iteration = self.num_steps_per_env
         curriculum = getattr(env, "wf_curriculum", None)
         if curriculum is not None:
             curriculum.steps_per_iteration = self.num_steps_per_env
@@ -192,6 +195,7 @@ class MoECTSOnPolicyRunner:
             start = time.perf_counter()
             episodes = []
             platform_outcomes = []
+            recovery_outcomes = []
             with torch.inference_mode():
                 for _ in range(self.num_steps_per_env):
                     platform = self._platform_mask()
@@ -212,6 +216,10 @@ class MoECTSOnPolicyRunner:
                     # privileged observations (Gym's two extra return fields)
                     # must never replace the next episode's current observation.
                     self.alg.process_env_step(rewards, dones, infos)
+                    if "recovery_outcomes" in infos:
+                        outcome = infos["recovery_outcomes"]
+                        roles = is_teacher[outcome["env_ids"].to(self.device)]
+                        recovery_outcomes.append((outcome["group"], outcome["success"], roles))
                     rewards_by_env += rewards
                     lengths_by_env += 1
                     done_mask = dones.bool().reshape(-1)
@@ -242,13 +250,13 @@ class MoECTSOnPolicyRunner:
             self.current_learning_iteration = iteration + 1
             self.tot_timesteps += self.env.num_envs * self.num_steps_per_env
             self.tot_time += collected + learned
-            self._log(iteration, losses, collected, learned, buffers, episodes, platform_outcomes)
+            self._log(iteration, losses, collected, learned, buffers, episodes, platform_outcomes, recovery_outcomes)
             if self.log_dir is not None and self.current_learning_iteration % self.save_interval == 0:
                 self.save(os.path.join(self.log_dir, "model_{}.pt".format(self.current_learning_iteration)))
         if self.log_dir is not None:
             self.save(os.path.join(self.log_dir, "model_{}.pt".format(self.current_learning_iteration)))
 
-    def _log(self, iteration, losses, collected, learned, buffers, episodes, platform_outcomes):
+    def _log(self, iteration, losses, collected, learned, buffers, episodes, platform_outcomes, recovery_outcomes=()):
         metrics = {}
         for key, value in losses.items():
             if key.startswith("actor_"):
@@ -271,6 +279,7 @@ class MoECTSOnPolicyRunner:
         for name, values in episode_values.items():
             metrics["Episode/" + name] = statistics.mean(values)
         metrics.update(self._platform_outcome_metrics(platform_outcomes))
+        metrics.update(self._recovery_outcome_metrics(recovery_outcomes))
         metrics.update(self._terrain_metrics())
         metrics.update({
             "Perf/fps": self.num_steps_per_env * self.env.num_envs / max(collected + learned, 1e-8),
@@ -312,6 +321,24 @@ class MoECTSOnPolicyRunner:
                 metrics[prefix + "success_rate"] = (selected & success).sum().item() / count
                 metrics[prefix + "bypass_rate"] = (selected & bypass).sum().item() / count
                 metrics[prefix + "mean_peak_wheel_fraction"] = peak_wheel_fraction[selected].mean().item()
+        return metrics
+
+    @staticmethod
+    def _recovery_outcome_metrics(outcomes):
+        if not outcomes:
+            return {}
+        groups, successes, teachers = (torch.cat(column).detach().cpu() for column in zip(*outcomes))
+        successes = successes.bool()
+        fallen = groups >= 0
+        metrics = {"Recovery/finished_episodes": groups.numel(),
+                   "Recovery/nonfallen_episodes": (groups < 0).sum().item()}
+        for name, selected in (("fallen", fallen), ("student_fallen", fallen & ~teachers),
+                               ("teacher_fallen", fallen & teachers), ("left", groups == 0),
+                               ("right", groups == 1), ("back", groups == 2), ("prone", groups == 3)):
+            count = selected.sum().item()
+            metrics["Recovery/" + name + "_episodes"] = count
+            if count:
+                metrics["Recovery/" + name + "_success_rate"] = successes[selected].float().mean().item()
         return metrics
 
     def _terrain_metrics(self):
@@ -363,6 +390,9 @@ class MoECTSOnPolicyRunner:
                 result[key] = getattr(env, key).detach().cpu().reshape(-1).tolist()
         if hasattr(env, "dof_names"):
             result["joint_names"] = list(env.dof_names)
+        if hasattr(env.cfg, "recovery"):
+            result["recovery"] = dict(_config_dict(env.cfg.recovery),
+                                      episode_length_s=env.cfg.env.episode_length_s)
         return result
 
     def save(self, path, infos=None):
