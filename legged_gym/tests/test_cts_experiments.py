@@ -148,6 +148,12 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     native = ModuleType("legged_gym.envs.nezha.w1w2_env")
     native.W1W2NezhaEnv = NativeEnv
     monkeypatch.setitem(sys.modules, native.__name__, native)
+    class MixedEnv(NativeEnv):
+        pass
+
+    mixed = ModuleType("legged_gym.envs.nezha.mixed_course_env")
+    mixed.MixedCourseNezhaEnv = MixedEnv
+    monkeypatch.setitem(sys.modules, mixed.__name__, mixed)
     recovery = ModuleType("legged_gym.envs.nezha.recovery_env")
     class RecoveryEnv(FakeVectorEnv):
         pass
@@ -162,12 +168,15 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     tasks = {get_experiment(key).TASK_NAME for key in EXPERIMENT_KEYS}
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
-    assert set(EXPERIMENT_KEYS) == set(GROUPS) | {"g7_v1", "g7_v2", "g7_v3", "g12_v1"}
+    assert set(EXPERIMENT_KEYS) == set(GROUPS) | {"g7_v1", "g7_v2", "g7_v3", "g12_v1", "g12_v2"}
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
+    mixed_task = get_experiment("g12_v2").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
-    assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - {native_task, recovery_task})
+    assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
+    assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv
+               for task in tasks - {native_task, recovery_task, mixed_task})
     general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
     platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)

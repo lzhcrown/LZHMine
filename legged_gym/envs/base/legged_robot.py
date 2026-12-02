@@ -613,12 +613,16 @@ class LeggedRobot(BaseTask):
         self.terrain_levels[env_ids] = torch.where(levels >= count, random_levels, levels.clamp_min(0))
         self.env_origins[env_ids] = self.terrain_origins[self.terrain_levels[env_ids], self.terrain_types[env_ids]]
 
-    def _terrain_move_masks(self, env_ids):
+    def _terrain_move_masks(self, env_ids, terrain_length=None, episode_length_s=None):
         """Dreamwaq uses the final XY displacement and command at reset."""
         distance = torch.norm(self.root_states[env_ids, :2] - self.env_origins[env_ids, :2], dim=1)
         commanded_speed = torch.norm(self.commands[env_ids, :2], dim=1)
-        move_up = distance > self.terrain.env_length / 2
-        move_down = (distance < 0.5 * self.max_episode_length_s * commanded_speed) & ~move_up
+        if terrain_length is None:
+            terrain_length = self.terrain.env_length
+        if episode_length_s is None:
+            episode_length_s = self.max_episode_length_s
+        move_up = distance > terrain_length / 2
+        move_down = (distance < 0.5 * episode_length_s * commanded_speed) & ~move_up
         return move_up, move_down
     
     def update_command_curriculum(self, env_ids):

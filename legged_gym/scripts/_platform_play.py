@@ -7,6 +7,7 @@ import numpy as np
 from legged_gym.terrains.wf import default_wf_sub_terrains, make_height_field
 from legged_gym.terrains.dreamwaq_highplatform import PROFILE as DREAMWAQ_TERRAIN
 from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
+from legged_gym.terrains.g12_mixed import PROFILE as MIXED_TERRAIN
 
 
 def wf_obstacle_bounds(terrain, cfg, row, col):
@@ -65,7 +66,8 @@ def configure_fixed_platform(terrain, shape, height, num_envs, width=None):
     if shape not in ("block", "pit") or height is None:
         raise ValueError("Supply both --platform_shape {block,pit} and --platform_height METRES")
     native_dreamwaq = terrain.generator_profile == DREAMWAQ_TERRAIN
-    if terrain.mesh_type not in ("trimesh", "heightfield") or terrain.generator_profile not in ("legbot_wf", DREAMWAQ_TERRAIN, W1W2_TERRAIN):
+    if terrain.mesh_type not in ("trimesh", "heightfield") or terrain.generator_profile not in (
+            "legbot_wf", DREAMWAQ_TERRAIN, W1W2_TERRAIN, MIXED_TERRAIN):
         raise ValueError("Fixed platform play requires a supported trimesh or heightfield")
     if not math.isfinite(height) or height <= 0:
         raise ValueError("--platform_height must be finite and positive")
@@ -73,6 +75,10 @@ def configure_fixed_platform(terrain, shape, height, num_envs, width=None):
     if not 1 <= samples <= 32767:
         raise ValueError("--platform_height must fit a nonzero signed 16-bit terrain sample")
     kind = "platform_" + shape
+    if terrain.generator_profile == MIXED_TERRAIN:
+        terrain.terrain_length = terrain.platform_terrain_length
+        terrain.terrain_width = terrain.platform_terrain_width
+        terrain.sub_terrain_border_width = terrain.platform_sub_terrain_border_width
     specs = {name: dict(spec, proportion=0.0) for name, spec in terrain.wf_sub_terrains.items()}
     # Older maps store scattered obstacles or a pit under 'high_platform'.
     if kind not in specs:

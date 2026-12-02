@@ -1,7 +1,6 @@
 """G7 v1 mixed-terrain curriculum based on W1W_2's supported-stair course."""
 import numpy as np
 
-
 PROFILE = "w1w2_stair_course"
 TERRAIN_TYPES = (
     "smooth_slope", "rough_slope", "stairs_up", "stairs_down", "obstacles",
@@ -60,6 +59,8 @@ def _pit_surface(tile, rubble):
 
 
 def populate_terrain(terrain, sdk):
+    from legged_gym.terrains.wf import terrain_level_count
+
     cfg = terrain.cfg
     rows, cols = cfg.num_rows, cfg.num_cols
     bounds = np.cumsum(cfg.terrain_proportions)
@@ -71,14 +72,14 @@ def populate_terrain(terrain, sdk):
     terrain.w1w2_stair_course = True
     tiles = ((r, c) for c in range(cols) for r in range(rows)) if cfg.curriculum else np.ndindex(rows, cols)
     for row, col in tiles:
-        if cfg.curriculum:
-            choice = column_choice[col]
-            ratio = row / max(1, rows - 1)
-        else:
-            choice = np.random.uniform(0., 1.)
-            difficulty = np.random.choice([.5, .75, .9])
-            ratio = min(1., difficulty / max((rows - 1) / rows, 1e-6))
+        choice = column_choice[col] if cfg.curriculum else np.random.uniform(0., 1.)
         kind = TERRAIN_TYPES[bounds.searchsorted(choice, side="right")]
+        levels = terrain_level_count(cfg, kind)
+        if cfg.curriculum:
+            ratio = min(row, levels - 1) / max(1, levels - 1)
+        else:
+            difficulty = np.random.choice([.5, .75, .9])
+            ratio = min(1., difficulty / max((levels - 1) / levels, 1e-6))
         tile = sdk.SubTerrain("terrain", width=terrain.length_per_env_pixels, length=terrain.width_per_env_pixels,
                               vertical_scale=cfg.vertical_scale, horizontal_scale=cfg.horizontal_scale)
         height = cfg.min_step_height + ratio * (cfg.max_step_height - cfg.min_step_height)

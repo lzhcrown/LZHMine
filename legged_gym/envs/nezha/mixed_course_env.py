@@ -1,0 +1,132 @@
+"""G12 v2: supported stair locomotion and high-platform climbing on one map."""
+
+import math
+
+import torch
+
+from legged_gym.envs.base.legged_robot import LeggedRobot
+from legged_gym.envs.nezha.nezha_robot import NezhaRobot
+from legged_gym.envs.nezha.w1w2_env import W1W2NezhaEnv
+from legged_gym.terrains.wf import PLATFORM_TYPES
+
+
+class MixedCourseNezhaEnv(W1W2NezhaEnv):
+    # Both source tasks floor the summed reward, with no cap on individual terms.
+    compute_reward = NezhaRobot.compute_reward
+    clip_ordinary_reward_terms = False
+
+    def _get_env_origins(self):
+        super()._get_env_origins()
+        cfg = self.cfg.terrain
+        if not cfg.curriculum or not hasattr(self.terrain, "tile_centers_xy"):
+            return
+        # The base class already sampled all columns using the ordinary cap.
+        if cfg.platform_max_init_terrain_level == cfg.max_init_terrain_level:
+            return
+        columns = torch.tensor([kind in PLATFORM_TYPES for kind in self.terrain.column_types],
+                               device=self.device)
+        ids = columns[self.terrain_types].nonzero(as_tuple=True)[0]
+        count = min(cfg.platform_max_init_terrain_level + 1, cfg.num_rows)
+        self.terrain_levels[ids] = torch.randint(count, (len(ids),), device=self.device)
+        self.env_origins[ids] = self.terrain_origins[self.terrain_levels[ids], self.terrain_types[ids]]
+
+    def _init_buffers(self):
+        super()._init_buffers()
+        self.platform_term_indices = torch.tensor([
+            self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], leg + "_hip")
+            for leg in ("FL", "FR", "RL", "RR")
+        ], device=self.device)
+        if (self.platform_term_indices < 0).any():
+            raise ValueError("The G12 v1 platform termination rule requires four hip bodies")
+        centers = getattr(getattr(self, "terrain", None), "tile_centers_xy", None)
+        self.tile_centers_xy = None if centers is None else self.root_states.new_tensor(centers)
+        control_dt = self.cfg.control.decimation * self.cfg.sim.dt
+        self.platform_timeout_steps = math.ceil(self.cfg.env.platform_episode_length_s / control_dt)
+        self.platform_resampling_steps = max(1, round(self.cfg.commands.platform_resampling_time / control_dt))
+
+    def _apply_spawn_jitter(self, ids):
+        if not self.custom_origins:
+            return
+        cfg = self.cfg.terrain
+        platform = self.high_platform_mask[ids]
+        xy_range = torch.where(platform, cfg.platform_spawn_xy_range, cfg.spawn_xy_range)
+        xy_noise = self.root_states.new_empty(len(ids), 2).uniform_(-1., 1.)
+        self.root_states[ids, :2] += xy_range[:, None] * xy_noise
+        platform_ids = ids[platform]
+        self.root_states[platform_ids, 2] += self.root_states.new_empty(len(platform_ids)).uniform_(
+            *cfg.platform_spawn_z_range)
+
+    def _sample_spawn_yaws(self, ids):
+        # Ordinary starts face +X. Pits allow any yaw. Blocks face their near wall.
+        yaws = super()._sample_spawn_yaws(ids)
+        platform = self.high_platform_mask[ids]
+        if self.block_tiles is not None:
+            platform &= ~self.block_tiles[self.terrain_levels[ids], self.terrain_types[ids]]
+        limit = self.cfg.terrain.platform_yaw_init_range
+        yaws[platform] = yaws.new_empty(len(ids[platform]), 1).uniform_(-limit, limit)
+        return yaws
+
+    def _commands_due(self):
+        ordinary = super()._commands_due()
+        platform = self.episode_length_buf.remainder(self.platform_resampling_steps) == 0
+        return torch.where(self.high_platform_mask, platform, ordinary)
+
+    def _resample_commands(self, ids):
+        if not len(ids):
+            return
+        if not self.cfg.commands.curriculum:
+            NezhaRobot._resample_commands(self, ids)
+            self.commands[ids, 4] = self.cfg.rewards.base_height_target
+            return
+        mask = self.high_platform_mask[ids]
+        super()._resample_commands(ids[~mask])
+        platform = ids[mask]
+        settings = self.cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]
+        speed = self.commands.new_empty(len(platform)).uniform_(*settings["lin_vel_x"])
+        speed.masked_fill_(torch.rand_like(speed) < settings["standing_probability"], 0.)
+        self.commands[platform, 0] = speed
+        self.commands[platform, 1:3] = 0.
+        self.commands[platform, 4] = self.cfg.rewards.platform_base_height_target
+
+    def update_command_curriculum(self, ids):
+        ordinary = ids[~self.high_platform_mask[ids]]
+        if len(ordinary):
+            super().update_command_curriculum(ordinary)
+
+    def _reward_base_height(self):
+        # G7 v1 uses 63 under-body points and its sampled clearance command.
+        # G7 v2 uses the 187-point scan and a fixed clearance above its mean.
+        platform_height = (self.root_states[:, 2:3] - self.measured_heights).mean(dim=1)
+        platform_cost = (platform_height - self.cfg.rewards.platform_base_height_target).square()
+        return torch.where(self.high_platform_mask, platform_cost, super()._reward_base_height())
+
+    def _reward_log_duration(self, ids):
+        return torch.where(self.high_platform_mask[ids], self.cfg.env.platform_episode_length_s,
+                           self.max_episode_length_s)
+
+    def check_termination(self):
+        super().check_termination()
+        contact = self.contact_forces[:, self.platform_term_indices].norm(dim=-1)
+        failed = self._delayed_fall((contact > 1.).any(dim=1))
+        timed_out = self.episode_length_buf >= self.platform_timeout_steps
+        if self.cfg.terrain.curriculum and self.tile_centers_xy is not None:
+            center = self.tile_centers_xy[self.terrain_levels, self.terrain_types]
+            offset = (self.root_states[:, :2] - center).abs()
+            timed_out |= (offset > self.cfg.terrain.platform_terrain_length / 2).any(dim=1)
+        timed_out &= ~failed
+        self.time_out_buf.copy_(torch.where(self.high_platform_mask, timed_out, self.time_out_buf))
+        self.reset_buf.copy_(torch.where(self.high_platform_mask, failed | timed_out, self.reset_buf))
+
+    def _update_terrain_curriculum(self, ids):
+        if not self.init_done:
+            return
+        mask = self.high_platform_mask[ids]
+        super()._update_terrain_curriculum(ids[~mask])
+        platform = ids[mask & (self.episode_length_buf[ids] > 0)]
+        if len(platform):
+            LeggedRobot._update_terrain_curriculum(self, platform)
+
+    def _terrain_move_masks(self, ids):
+        # Called only for platform episodes. Ordinary grading stays in W1W2NezhaEnv.
+        return LeggedRobot._terrain_move_masks(self, ids, self.cfg.terrain.platform_terrain_length,
+                                               self.cfg.env.platform_episode_length_s)

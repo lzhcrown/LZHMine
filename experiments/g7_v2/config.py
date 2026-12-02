@@ -18,15 +18,21 @@ RUNNER = {
 }
 
 
-def configure_environment(cfg):
+def configure_platform_task(cfg):
+    """Apply the G12 v1 terrain, with G7 v2 climbing rewards and commands."""
     from legged_gym.terrains.g7_v2_rewards import configure_platform_rewards
-    from legged_gym.terrains.wf import PLATFORM_TYPES
 
     configure_g12_v1(cfg)
+    cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]["standing_probability"] = 0.1
+    configure_platform_rewards(cfg.rewards)
+
+
+def configure_environment(cfg):
+    from legged_gym.terrains.wf import PLATFORM_TYPES
+
+    configure_platform_task(cfg)
     cfg.terrain.wf_sub_terrains = {
         kind: dict(cfg.terrain.wf_sub_terrains[kind], proportion=0.5)
         for kind in PLATFORM_TYPES
     }
     cfg.terrain.terrain_proportions = [0.5, 0.5]
-    cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]["standing_probability"] = 0.1
-    configure_platform_rewards(cfg.rewards)

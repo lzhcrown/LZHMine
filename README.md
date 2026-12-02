@@ -146,6 +146,25 @@ G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置�
 
 轨迹中，`leg_pose_mae_rad` 记录 12 个腿关节相对默认姿态的平均绝对偏差。`terminal=1` 的行用 `termination_reason` 标明平稳落地（`stable_landing`）、跌倒（`fall`）或超时（`time_limit`）。只观看时可省略 `--platform_trace` 及其路径。
 
+### G12 v2 楼梯课程与高台混合训练
+
+`g12_v2` 共用一套学生策略和 MoE Actor，沿用 G12 v1 的两个任务价值输出。每个并行环境按所分配的地形选择奖励和价值输出。训练地图保留 G7 v1 的 20 列常规地形，另设 2 列凹台和 2 列凸台。常规区的离散矩形障碍、碎石坑和乱石坑都使用常规奖励。[实验配置](experiments/g12_v2/config.py) · [地图生成](legged_gym/terrains/g12_mixed.py)
+
+| | 常规地形 | 高台地形 |
+|---|---|---|
+| 奖励 | G7 v1 全部奖励，楼梯启用受支撑的落阶进度与停滞项 | G7 v2 全部九项奖励，在接近台沿、爬升和台面行驶期间持续生效 |
+| 课程 | 8 m × 8 m。上下楼梯为 0–15 级，单阶高从 5 cm 起，每级增加 2.5 cm，最高 42.5 cm。楼梯按稳定落阶数晋级。其余常规地形为 0–10 级，按位移和失败情况晋级 | 9 m × 9 m，0–19 级。高差幅值按 `0.20 + 0.05 × (等级 + u)` m 生成，`u` 在 [0, 1) 内均匀采样，按 5 mm 栅格取整。回合末水平位移超过 4.5 m 晋级 |
+| 指令与净高 | 使用 G7 v1 的速度指令，运动和静止的目标净高均固定为 0.52 m | 前进 0.5–1.0 m/s，每 5 s 重采样，静止指令占 10%，目标净高固定为 0.52 m |
+
+新训练的所有环境都从地形 0 级开始，随后按各自的课程规则升降级。两类地形共用 G7 v1 的机器人控制和域随机化设置。新版检查点带有 `w1w2_platform` 版本标记，可与历史同名实验区分。以下命令从零训练，并分别回放 42.5 cm 上楼梯和 100 cm 凸台。
+
+```bash
+.venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+tensorboard --logdir logs/nezha_moe_cts/g12_v2/
+.venv/bin/python experiments/g12_v2/play.py --stair_direction up --stair_level 15 --command_x 0.6 --no_export
+.venv/bin/python experiments/g12_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --no_export
+```
+
 ### G0–G7 对照实验
 
 ```bash

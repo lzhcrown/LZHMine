@@ -532,7 +532,11 @@ class MoECTSOnPolicyRunner:
         command_state = checkpoint.get("command_curriculum_state")
         if (command_profile is not None and command_state is not None
                 and command_state.get("profile") == command_profile):
-            self.env.command_ranges.update(copy.deepcopy(command_state["ranges"]))
+            ranges = copy.deepcopy(command_state["ranges"])
+            if command_profile == "w1w2_stair_course":
+                # Clearance is a task setting. Only speed limits evolve with training.
+                ranges.pop("range_height", None)
+            self.env.command_ranges.update(ranges)
             if command_profile == "nezha_reward":
                 self.env.wf_curriculum.update_command_ranges()
         # Physics and per-environment histories are intentionally reinitialised.

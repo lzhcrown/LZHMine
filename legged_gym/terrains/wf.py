@@ -57,6 +57,8 @@ def terrain_level_count(cfg, kind):
         return cfg.num_rows
     if type(limit) is not int or limit < 0:
         raise ValueError("ordinary_max_level must be a nonnegative integer")
+    if kind in ("stairs_up", "stairs_down") and hasattr(cfg, "required_stair_steps"):
+        return min(cfg.num_rows, len(cfg.required_stair_steps))
     return min(cfg.num_rows, limit + 1)
 
 

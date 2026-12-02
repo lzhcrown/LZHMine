@@ -65,12 +65,14 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         fixed = torch.rand(n, device=self.device) < .75
         commands[moving[fixed], 4] = self.cfg.rewards.base_height_target
 
-    def _post_physics_step_callback(self):
+    def _commands_due(self):
         due = self.episode_length_buf % int(self.cfg.commands.resampling_time / self.dt) == 0
-        course = self.stair_course
-        if course is not None:
-            due &= ~course.is_stair
-        self._resample_commands(due.nonzero(as_tuple=False).flatten())
+        if self.stair_course is not None:
+            due &= ~self.stair_course.is_stair
+        return due
+
+    def _post_physics_step_callback(self):
+        self._resample_commands(self._commands_due().nonzero(as_tuple=False).flatten())
         self.measured_heights = self._get_heights()
         self.base_height = self._get_base_heights()
         rand = self.cfg.domain_rand
@@ -78,8 +80,8 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             self._push_robots()
         if rand.disturbance and self.common_step_counter % rand.disturbance_interval == 0:
             self._disturbance_robots()
-        if course is not None:
-            course.update()
+        if self.stair_course is not None:
+            self.stair_course.update()
 
     def _update_terrain_curriculum(self, ids):
         if not self.init_done:
@@ -93,8 +95,12 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         short = distance < self.commands[ids, :2].norm(dim=1) * self.max_episode_length_s * .5
         down = (short | failed) & ~up
         levels = self.terrain_levels[ids] + up.long() - down.long()
-        levels = torch.where(levels >= self.max_terrain_level,
-                             torch.randint_like(levels, self.max_terrain_level), levels.clamp_min(0))
+        # This distance rule grades non-stairs; stair levels below use supported landings.
+        ordinary_cap = getattr(self.cfg.terrain, "ordinary_max_level", None)
+        if ordinary_cap is None:
+            ordinary_cap = len(self.cfg.terrain.required_stair_steps) - 1
+        count = min(self.max_terrain_level, ordinary_cap + 1)
+        levels = torch.where(levels >= count, torch.randint_like(levels, count), levels.clamp_min(0))
         course = self.stair_course
         if course is not None:
             unstable = -self.projected_gravity[ids, 2] < .85

@@ -15,6 +15,9 @@ class W1W2StudentPlayEnv(StudentPlayEnv, W1W2NezhaEnv):
         level = self.cfg.terrain.play_stair_level
         if level is not None:
             max_level = self.terrain_origins.shape[0] - 1
+            required_steps = getattr(self.cfg.terrain, "required_stair_steps", None)
+            if required_steps is not None:
+                max_level = min(max_level, len(required_steps) - 1)
             if not 0 <= level <= max_level:
                 raise ValueError(f"--stair_level must be in [0, {max_level}] for this checkpoint's terrain, got {level}")
             self.terrain_levels.fill_(level)

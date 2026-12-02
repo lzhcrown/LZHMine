@@ -40,3 +40,15 @@ def test_dreamwaq_ignores_other_profiles_and_disabled_curriculum(tmp_path):
     runner.env.cfg.commands.curriculum = False
     runner.save(path)
     assert "command_curriculum_state" not in load_cts_checkpoint(path)
+
+
+def test_w1w2_restore_keeps_configured_clearance_and_restores_speed_progress():
+    env = DreamwaqCommandEnv()
+    env.cfg.commands.curriculum_profile = "w1w2_stair_course"
+    env.command_ranges["range_height"] = [.52, .52]
+    runner = MoECTSOnPolicyRunner(env, runner_config())
+    runner._restore_training_progress({
+        "iter": 10, "command_curriculum_state": {"profile": "w1w2_stair_course",
+        "ranges": {"range_height": [.40, .62], "lin_vel_x": [-1.5, 2.5]}}})
+    assert env.command_ranges["range_height"] == [.52, .52]
+    assert env.range_at_reset == [-1.5, 2.5]

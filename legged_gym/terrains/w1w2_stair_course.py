@@ -111,10 +111,11 @@ class StairCourse:
         mature = e.episode_length_buf[ids] * e.dt >= .8 * e.max_episode_length_s
         up = practiced & completed & mature & ~failed
         down = practiced & (failed | ((self.best[ids] < 1) & ~completed)) & ~up
-        self.last_promoted[ids] = up & (levels < e.max_terrain_level - 1)
+        last_level = min(e.max_terrain_level, len(self.required_steps)) - 1
+        self.last_promoted[ids] = up & (levels < last_level)
         self.last_demoted[ids] = down & (levels > 0)
         self.last_failed[ids] = failed
-        return (levels + up.long() - down.long()).clamp(0, e.max_terrain_level - 1)
+        return (levels + up.long() - down.long()).clamp(0, last_level)
 
     def stall_penalty(self):
         e = self.env

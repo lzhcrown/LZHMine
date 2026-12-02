@@ -24,6 +24,7 @@ class NezhaRobot(LeggedRobot):
 
     LEG_JOINT_IDS = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]
     grade_before_resampling = False
+    clip_ordinary_reward_terms = True
 
     @property
     def _uses_dreamwaq_highplatform_rewards(self):
@@ -176,17 +177,12 @@ class NezhaRobot(LeggedRobot):
             > 1.0,
             dim=1,
         )
-        # Preserve the snapshot's double increment for contact failures.
-        self.fail_buf += fail
-        fail |= self.projected_gravity[:, 2] > -0.5
-        self.fail_buf *= fail
-        self.fail_buf += fail
+        failed = self._delayed_fall(fail)
         self.time_out_buf.copy_(
             self.episode_length_buf >= self.max_episode_length
             if self.wf_curriculum is not None
             else self.episode_length_buf > self.max_episode_length
         )
-        failed = self.fail_buf > self.cfg.env.fail_to_terminal_time_s / self.dt
         if self.platform_scales and self.wf_curriculum is not None and self.cfg.terrain.curriculum:
             # The episode label belongs to its spawn tile. Truncate at its
             # boundary; a simultaneous fall is a failure.
@@ -205,6 +201,14 @@ class NezhaRobot(LeggedRobot):
             self.time_out_buf &= ~failed
         self.reset_buf.copy_(failed | self.time_out_buf)
 
+    def _delayed_fall(self, contact_failure):
+        # Preserve the snapshot's double increment for contact failures.
+        self.fail_buf += contact_failure
+        unstable = contact_failure | (self.projected_gravity[:, 2] > -0.5)
+        self.fail_buf *= unstable
+        self.fail_buf += unstable
+        return self.fail_buf > self.cfg.env.fail_to_terminal_time_s / self.dt
+
     def compute_reward(self):
         self.rew_buf[:] = 0.0
         clip = self.cfg.rewards.clip_single_reward * self.dt
@@ -215,7 +219,8 @@ class NezhaRobot(LeggedRobot):
             raw = reward_function()
             reward = raw * self.reward_scales.get(name, 0.0)
             if not shared:
-                reward = torch.clip(reward, -clip, clip)
+                if self.clip_ordinary_reward_terms:
+                    reward = torch.clip(reward, -clip, clip)
                 if self.platform_scales:
                     platform_reward = raw * self.platform_scales[name] if name in self.platform_scales else 0.0
                     reward = torch.where(self.high_platform_mask, platform_reward, reward)
@@ -288,11 +293,9 @@ class NezhaRobot(LeggedRobot):
         self.envs_steps_buf[env_ids] = 0
 
         self.extras["episode"] = {}
+        duration = self._reward_log_duration(env_ids)
         for key in self.episode_sums:
-            self.extras["episode"]["rew_" + key] = (
-                torch.mean(self.episode_sums[key][env_ids])
-                / self.max_episode_length_s
-            )
+            self.extras["episode"]["rew_" + key] = (self.episode_sums[key][env_ids] / duration).mean()
             self.episode_sums[key][env_ids] = 0.0
         if self.cfg.terrain.mesh_type == "trimesh":
             self.extras["episode"]["terrain_level"] = torch.mean(
@@ -311,6 +314,9 @@ class NezhaRobot(LeggedRobot):
         self.obs_buf[env_ids] = 0.0
         if self.privileged_obs_buf is not None:
             self.privileged_obs_buf[env_ids] = 0.0
+
+    def _reward_log_duration(self, env_ids):
+        return self.max_episode_length_s
 
     def _reset_dofs(self, env_ids):
         self.dof_pos[env_ids] = self.default_dof_pos
@@ -333,19 +339,7 @@ class NezhaRobot(LeggedRobot):
     def _reset_root_states(self, env_ids):
         self.root_states[env_ids] = self.base_init_state
         self.root_states[env_ids, :3] += self.env_origins[env_ids]
-        if self.custom_origins:
-            xy_range = (
-                self.cfg.terrain.spawn_xy_range
-                if self.wf_curriculum is not None else 1.0
-            )
-            self.root_states[env_ids, :2] += torch_rand_float(
-                -xy_range, xy_range, (len(env_ids), 2), device=self.device
-            )
-        if self.wf_curriculum is not None:
-            self.root_states[env_ids, 2] += torch_rand_float(
-                *self.cfg.terrain.spawn_z_range,
-                (len(env_ids), 1), device=self.device,
-            ).squeeze(1)
+        self._apply_spawn_jitter(env_ids)
         self.root_states[env_ids, 7:13] = torch_rand_float(
             -0.5, 0.5, (len(env_ids), 6), device=self.device
         )
@@ -361,6 +355,21 @@ class NezhaRobot(LeggedRobot):
             gymtorch.unwrap_tensor(env_ids_int32),
             len(env_ids_int32),
         )
+
+    def _apply_spawn_jitter(self, env_ids):
+        if self.custom_origins:
+            xy_range = (
+                self.cfg.terrain.spawn_xy_range
+                if self.wf_curriculum is not None else 1.0
+            )
+            self.root_states[env_ids, :2] += torch_rand_float(
+                -xy_range, xy_range, (len(env_ids), 2), device=self.device
+            )
+        if self.wf_curriculum is not None:
+            self.root_states[env_ids, 2] += torch_rand_float(
+                *self.cfg.terrain.spawn_z_range,
+                (len(env_ids), 1), device=self.device,
+            ).squeeze(1)
 
     def _sample_spawn_yaws(self, env_ids):
         yaws = torch_rand_float(

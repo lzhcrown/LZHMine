@@ -34,7 +34,7 @@ from scipy import interpolate
 
 from isaacgym import terrain_utils
 from legged_gym.envs.base.legged_robot_config import LeggedRobotCfg
-from legged_gym.terrains import dreamwaq_highplatform, w1w2
+from legged_gym.terrains import dreamwaq_highplatform, g12_mixed, w1w2
 
 class Terrain:
     def __init__(self, cfg: LeggedRobotCfg.terrain, num_robots) -> None:
@@ -43,6 +43,10 @@ class Terrain:
         self.num_robots = num_robots
         self.type = cfg.mesh_type
         if self.type in ["none", 'plane']:
+            return
+        if getattr(cfg, "generator_profile", None) == g12_mixed.PROFILE:
+            terrain = g12_mixed.MixedTerrain(cfg, num_robots, Terrain)
+            self.__dict__.update(terrain.__dict__)
             return
         if getattr(cfg, "generator_profile", None) == "legbot_wf":
             from legged_gym.terrains.wf import WFTerrain

@@ -13,8 +13,11 @@ G7_V1_EXPERIMENT = "g7_v1"
 G7_V2_EXPERIMENT = "g7_v2"
 G7_V3_EXPERIMENT = "g7_v3"
 PLATFORM_V1_EXPERIMENT = "g12_v1"
-EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
-ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe", G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT, PLATFORM_V1_EXPERIMENT)
+PLATFORM_V2_EXPERIMENT = "g12_v2"
+COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT,
+                          PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT)
+EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
+ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
 DEFAULT_EXPERIMENT = "g1_student_moe"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
@@ -65,11 +68,15 @@ def get_experiment(key):
 
 
 def validate_experiment_revision(key, checkpoint):
-    """Keep G7 curriculum checkpoints paired with their experiment."""
-    source = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key")
+    """Keep task-specific checkpoints paired with their training configuration."""
+    runner = checkpoint.get("train_config", {}).get("runner", {})
+    source = runner.get("experiment_key")
+    if key == PLATFORM_V2_EXPERIMENT and source == key:
+        if runner.get("experiment_revision") != get_experiment(key).RUNNER["experiment_revision"]:
+            raise ValueError("Expected a g12_v2 W1W2/platform checkpoint; this checkpoint uses an earlier revision.")
     if key is None or key == source:
         return
-    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT)
+    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G7_V3_EXPERIMENT, PLATFORM_V2_EXPERIMENT)
     if key in variants or source in variants:
         raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 

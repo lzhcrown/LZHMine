@@ -225,6 +225,7 @@ def test_actual_reset_entry_checks_rewards_only_on_original_global_cadence(step,
     ):
         setattr(env, name, lambda ids: None)
     env.update_command_curriculum = MethodType(load_nezha_method("update_command_curriculum"), env)
+    env._reward_log_duration = MethodType(load_nezha_method("_reward_log_duration"), env)
     set_tracking_scores(env, 1.0, 1.0)
     load_nezha_method("reset_idx")(env, torch.arange(env.num_envs))
     assert env.command_ranges["lin_vel_x"] == pytest.approx([-expected_x, expected_x])
