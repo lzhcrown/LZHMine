@@ -211,20 +211,25 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert platform_env.rewards.platform_scales["run_still"] == -.05
     assert platform_env.terrain.curriculum_rule == "dreamwaq"
     v3_env, v3_train = cpu_task_registry.get_cfgs(posture_task)
-    mixed_env, _ = cpu_task_registry.get_cfgs(mixed_task)
+    mixed_env, mixed_train = cpu_task_registry.get_cfgs(mixed_task)
     expected = dict(platform_env.rewards.platform_scales, run_still=-.3, stand_still=-.8, hip_default=-.8)
     assert v3_env.rewards.platform_scales == expected
     assert v3_env.rewards.platform_base_height_target == .52
-    assert config_dict(cpu_task_registry, v3_env.rewards.scales) == config_dict(cpu_task_registry, mixed_env.rewards.scales)
-    assert config_dict(cpu_task_registry, v3_env.commands) == config_dict(cpu_task_registry, mixed_env.commands)
-    assert config_dict(cpu_task_registry, v3_env.env) == config_dict(cpu_task_registry, mixed_env.env)
+    expected_v2 = config_dict(cpu_task_registry, v3_env)
+    expected_v2["rewards"]["platform_scales"] = dict(platform_env.rewards.platform_scales)
+    for term in ("run_still", "stand_still", "hip_default"):
+        expected_v2["rewards"]["platform_scales"][term] *= 1.2
+    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
+    assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
+    assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
     assert config_dict(cpu_task_registry, v3_train.algorithm) == config_dict(cpu_task_registry, platform_train.algorithm)
     for kind in ("platform_pit", "platform_block"):
         assert general_env.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.05, .275]
         for cfg in (v2_env, platform_env):
             assert cfg.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.20, .70]
-    for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train), ("g12_v3", v3_train)):
+    for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train),
+                     ("g12_v2", mixed_train), ("g12_v3", v3_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")

@@ -19,12 +19,15 @@ from test_w1w2_training import env
 
 
 ORDINARY_COLUMNS = (["smooth_slope", "rough_slope"] + ["stairs_up"] * 7 + ["stairs_down"] * 6
-                    + ["obstacles"] * 3 + ["gravel", "rubble"])
+                    + ["gravel", "rubble"])
 MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
-COURSE_COLUMNS = {"g12_v2": MIXED_COLUMNS, "g12_v3": [name for name in MIXED_COLUMNS if name != "obstacles"]}
+POSTURE_SCALES = {
+    "g12_v2": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
+    "g12_v3": dict(run_still=-.30, stand_still=-.80, hip_default=-.80),
+}
 
 
-@pytest.mark.parametrize("key", COURSE_COLUMNS)
+@pytest.mark.parametrize("key", POSTURE_SCALES)
 def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_config_module, monkeypatch, key):
     # Stub only the native geometry primitives; the G12 mixed assembler, ordinary
     # Gym primitive arguments, and G12 platform collision rasters are exercised.
@@ -42,7 +45,7 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_co
     cfg.terrain.mesh_type = "heightfield"
     cfg.terrain.seed = 10
     terrain = module.Terrain(cfg.terrain, 48)
-    names = COURSE_COLUMNS[key]
+    names = MIXED_COLUMNS
     assert list(terrain.column_types) == names
     np.testing.assert_array_equal(terrain.tile_types, np.tile(names, (20, 1)))
     for kind in ("stairs_up", "stairs_down"):
@@ -55,8 +58,7 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_co
         if not kind.startswith("stairs_"):
             np.testing.assert_allclose(terrain.difficulties[:11, column], np.linspace(0, 1, 11))
             np.testing.assert_allclose(terrain.difficulties[11:, column], 1.)
-    obstacle_heights = [c.args[1] for c in sdk.discrete_obstacles_terrain.call_args_list]
-    np.testing.assert_allclose(np.unique(obstacle_heights), np.linspace(.05, .30, 11) if key == "g12_v2" else [])
+    sdk.discrete_obstacles_terrain.assert_not_called()
     actual_risers = [c.kwargs["step_height"] for c in sdk.pyramid_stairs_terrain.call_args_list]
     assert min(actual_risers) == pytest.approx(-.425)
     assert max(actual_risers) == pytest.approx(.425)
@@ -81,7 +83,7 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_co
         np.testing.assert_allclose(offset, 0. if pit else 3.05, atol=1e-5)
 
 
-@pytest.fixture(params=COURSE_COLUMNS)
+@pytest.fixture(params=POSTURE_SCALES)
 def mixed(env, actual_config_module, request):
     w1w2 = type(env)
     nezha = next(c for c in w1w2.__mro__ if c.__name__ == "NezhaRobot")
@@ -99,8 +101,7 @@ def mixed(env, actual_config_module, request):
 
 def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_config_module):
     sources = []
-    v3 = mixed.experiment_key == "g12_v3"
-    for name in ("g7_v1", "g12_v1" if v3 else "g7_v2"):
+    for name in ("g7_v1", "g12_v1"):
         cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
         get_experiment(name).configure_environment(cfg)
         sources.append(cfg.rewards)
@@ -108,8 +109,7 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env = mixed
     assert vars(env.cfg.rewards.scales) == vars(ordinary.scales)
     platform_scales = platform.platform_scales.copy()
-    if v3:
-        platform_scales.update(run_still=-.3, stand_still=-.8, hip_default=-.8)
+    platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
     assert env.cfg.rewards.platform_scales == platform_scales
     assert env.cfg.rewards.platform_base_height_target == platform.platform_base_height_target
     assert not env.uses_shared_platform_rewards
@@ -140,8 +140,7 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([27.48, 2.764, 2.764]))
 
 
-@pytest.mark.parametrize("mixed", ["g12_v3"], indirect=True)
-def test_v3_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
+def test_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
     env = mixed
     # Ordinary, stationary pit, moving block. Deliberately tilt all three;
     # W1W2 scales static posture by uprightness, while v1 counts full leg error.
@@ -166,9 +165,11 @@ def test_v3_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
     terms = {name: env.episode_sums[name] / env.dt for name in names}
     leg_error = .2 + .4 + .99
     ordinary_stand = env.cfg.rewards.scales.stand_still * leg_error * .5
-    torch.testing.assert_close(terms["stand_still"], torch.tensor([ordinary_stand, -.8 * leg_error, 0.]))
-    torch.testing.assert_close(terms["run_still"], torch.tensor([0., 0., -.3 * leg_error]))
-    torch.testing.assert_close(terms["hip_default"], torch.tensor([0., -.8 * .2**2, -.8 * .2**2]))
+    scales = POSTURE_SCALES[mixed.experiment_key]
+    torch.testing.assert_close(terms["stand_still"], torch.tensor([ordinary_stand, scales["stand_still"] * leg_error, 0.]))
+    torch.testing.assert_close(terms["run_still"], torch.tensor([0., 0., scales["run_still"] * leg_error]))
+    hip_cost = scales["hip_default"] * .2**2
+    torch.testing.assert_close(terms["hip_default"], torch.tensor([0., hip_cost, hip_cost]))
     torch.testing.assert_close(terms["dof_pos_limits"], torch.tensor([0., -5. * .09, -5. * .09]))
     torch.testing.assert_close(terms["collision"], torch.tensor([0., -2., -2.]))
 
@@ -217,15 +218,18 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     assert env.terrain_levels[0].item() == 10
 
 
-def test_old_g12_v2_checkpoint_is_distinguished():
+@pytest.mark.parametrize("old_revision", [None, "w1w2_platform"])
+def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
 
     env_key = "g12_v2"
     run = {"experiment_key": env_key}
+    if old_revision is not None:
+        run["experiment_revision"] = old_revision
     checkpoint = {"train_config": {"runner": run}}
     with pytest.raises(ValueError, match="earlier revision"):
         validate_experiment_revision(env_key, checkpoint)
-    run["experiment_revision"] = get_experiment(env_key).RUNNER["experiment_revision"]
+    run["experiment_revision"] = "m20_posture_1p2"
     validate_experiment_revision(env_key, checkpoint)
 
 
@@ -254,7 +258,7 @@ def test_starts_and_commands_follow_assigned_terrain(mixed):
     env = mixed
     cfg = env.cfg.terrain
     env.num_envs = 2400
-    names = COURSE_COLUMNS[env.experiment_key]
+    names = MIXED_COLUMNS
     env.terrain.column_types = names
     env.terrain.env_origins = np.zeros((cfg.num_rows, cfg.num_cols, 3))
     env.terrain.tile_centers_xy = env.terrain.env_origins[:, :, :2]
@@ -344,7 +348,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
         play = cls.__new__(cls)
         play.__dict__.update(vars(mixed))
         play.num_envs = 1
-        names = COURSE_COLUMNS[mixed.experiment_key]
+        names = MIXED_COLUMNS
         origins = np.arange(20 * len(names) * 3).reshape(20, len(names), 3)
         play.terrain = SimpleNamespace(column_types=names, env_origins=origins,
                                        tile_centers_xy=origins[:, :, :2])
