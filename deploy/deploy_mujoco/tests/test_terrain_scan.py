@@ -1,12 +1,15 @@
 """Cross-check the deployed student's scan against physical terrain and Isaac's sampling convention."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 import mujoco
 import numpy as np
+import torch
 
 from deploy.deploy_mujoco.runtime.terrain_scan import TerrainHeightScanner
+from legged_gym.evaluation.patch_terrain import PatchEvaluationTerrain
 
 
 class TerrainScanTest(unittest.TestCase):
@@ -53,3 +56,31 @@ class TerrainScanTest(unittest.TestCase):
                 scan = sensor.scan(data, [x, y, base_z], [1., 0., 0., 0.])
                 self.assertEqual(scan.shape, (187,))
                 self.assertAlmostEqual(float(scan[5 * 17 + 8]), base_z - .5 - expected_surface, places=6)
+
+    def test_course_scans_match_isaac_raw_vertices_at_stair_and_platform_edges(self):
+        scene = Path(__file__).resolve().parents[1] / "nezha/mjcf/scene.xml"
+        model = mujoco.MjModel.from_xml_path(str(scene))
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        sensor = TerrainHeightScanner(mujoco, model, .5)
+        names = ["stairs_convex_25cm", "stairs_convex_30cm", "platform_90cm", "platform_100cm"]
+        terrain = PatchEvaluationTerrain(SimpleNamespace(mesh_type="heightfield", type_names=names), 1)
+        raw = torch.from_numpy(terrain.heightsamples)
+        offsets = torch.tensor([[i / 10, j / 10] for j in range(-5, 6) for i in range(-8, 9)])
+        spawns = terrain.sample_spawns(np.arange(4), np.random.default_rng(0))["ground_positions"]
+        for i, name in enumerate(names):
+            mj_name = name.replace("stairs_convex", "stairs")
+            mj_spawn = model.site("spawn_" + mj_name).pos
+            for distance in (1.05, 1.069, 2.15, 4.65, 7.15, 8.25):
+                # Include points on both the approach axis and the side/corner of each obstacle.
+                for lateral in (0., 2.5, 3.6):
+                    delta = np.array([distance, lateral])
+                    isaac_xy = torch.tensor(spawns[i, :2] + delta, dtype=torch.float32)
+                    px, py = ((offsets + isaac_xy + terrain.cfg.border_size)
+                              / terrain.horizontal_scale).long().T
+                    ground = torch.minimum(raw[px, py], torch.minimum(raw[px + 1, py], raw[px, py + 1]))
+                    expected = .125 - terrain.vertical_scale * ground
+                    position = [*(mj_spawn[:2] + delta), .625]
+                    with self.subTest(terrain=name, distance=distance, lateral=lateral):
+                        np.testing.assert_allclose(sensor.scan(data, position, [1., 0., 0., 0.]),
+                                                   expected, atol=1e-6)

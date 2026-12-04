@@ -23,7 +23,7 @@ ORDINARY_COLUMNS = (["smooth_slope", "rough_slope"] + ["stairs_up"] * 7 + ["stai
 MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
 POSTURE_SCALES = {
     "g12_v2": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
-    "g12_v3": dict(run_still=-.30, stand_still=-.80, hip_default=-.80),
+    "g12_v3": dict(run_still=-.10, stand_still=-.60, hip_default=-.60),
 }
 
 

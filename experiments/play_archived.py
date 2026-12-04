@@ -5,7 +5,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS, PLATFORM_V1_EXPERIMENT, POLICY_DIR, archived_experiment_name, get_experiment
+from experiments.registry import (
+    ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, POLICY_DIR,
+    archived_experiment_name, get_experiment,
+)
 from legged_gym.scripts._bootstrap import configure_runtime
 
 
@@ -17,6 +20,6 @@ if __name__ == "__main__":
         {"name": "--group", "type": str, "choices": tuple(ARCHIVED_PLATFORM_EXPERIMENTS), "required": True},
     ])
     args.experiment_name = archived_experiment_name(args.group)
-    # StudentPlayEnv restores the checkpoint environment before creating the robot.
-    play(args, task_name=get_experiment(PLATFORM_V1_EXPERIMENT).TASK_NAME,
+    base = args.group if args.group in EXPERIMENT_KEYS else PLATFORM_V1_EXPERIMENT
+    play(args, task_name=get_experiment(base).TASK_NAME,
          export_path=POLICY_DIR / (args.group + ".pt"), archived_group=args.group)

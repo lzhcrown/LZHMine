@@ -51,6 +51,18 @@ def test_play_without_fixed_platform_preserves_the_restored_environment():
     assert vars(cfg) == saved
 
 
+def test_fixed_block_on_a_mixed_w1w2_map_uses_the_checkpoint_platform_tile():
+    cfg = terrain_cfg(generator_profile="w1w2_with_platforms", terrain_length=8., terrain_width=8.,
+                      platform_terrain_length=9., platform_terrain_width=9., platform_sub_terrain_border_width=.5)
+    assert configure_fixed_platform(cfg, "block", .65, num_envs=1) == pytest.approx(.65)
+    terrain = WFTerrain(cfg, 1, mesh_converter=None)
+    outer, _, height = wf_obstacle_bounds(terrain, cfg, 0, 0)
+    assert (cfg.terrain_length, cfg.terrain_width, cfg.sub_terrain_border_width) == (9., 9., .5)
+    assert height == pytest.approx(.65)
+    assert 0 < terrain.env_origins[0, 0, 0] < outer[0]
+    assert terrain.env_origins[0, 0, 2] == 0
+
+
 @pytest.mark.parametrize("shape", ["block", "pit"])
 def test_fixed_play_can_match_a_five_metre_square(shape):
     cfg = terrain_cfg(generator_profile="legbot_wf", border_size=0.)

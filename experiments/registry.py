@@ -24,21 +24,27 @@ ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
 DEFAULT_EXPERIMENT = "g1_student_moe"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
-# Inference alias -> (training key, saved revision). Unversioned snapshots use None.
+# Mixed-course revisions supported for student inference.
+G12_W1W2_REVISIONS = {
+    PLATFORM_V2_EXPERIMENT: ("w1w2_platform", "m20_posture_1p2"),
+    PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
+}
+# Inference alias -> (training key, accepted revisions). Unversioned snapshots use None.
 ARCHIVED_PLATFORM_EXPERIMENTS = {
-    "g12_v4": ("g12_v4", None), "g12_v5": ("g12_v5", None), "g12_v6": ("g12_v6", None),
+    **{key: (key, revisions) for key, revisions in G12_W1W2_REVISIONS.items()},
+    "g12_v4": ("g12_v4", (None,)), "g12_v5": ("g12_v5", (None,)), "g12_v6": ("g12_v6", (None,)),
 }
 
 
 def archived_experiment_name(alias):
-    key, revision = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
-    return "nezha_moe_cts/" + (key if revision is None else key + "_" + revision)
+    key, _ = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
+    return "nezha_moe_cts/" + key
 
 
 def validate_archived_checkpoint(alias, checkpoint):
-    source, revision = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
+    source, revisions = ARCHIVED_PLATFORM_EXPERIMENTS[alias]
     saved = checkpoint.get("train_config", {}).get("runner", {})
-    if (saved.get("experiment_key") != source or saved.get("experiment_revision") != revision
+    if (saved.get("experiment_key") != source or saved.get("experiment_revision") not in revisions
             or saved.get("experiment_name") != archived_experiment_name(alias)):
         raise ValueError("Expected an original {} checkpoint for {}".format(source, alias))
     if not checkpoint.get("environment_config"):
@@ -70,13 +76,14 @@ def get_experiment(key):
     return importlib.import_module("experiments.{}.config".format(key))
 
 
-def validate_experiment_revision(key, checkpoint):
+def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
     """Keep task-specific checkpoints paired with their training configuration."""
     runner = checkpoint.get("train_config", {}).get("runner", {})
     source = runner.get("experiment_key")
-    if source == key and key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT):
+    if source == key and key in G12_W1W2_REVISIONS:
         revision = get_experiment(key).RUNNER["experiment_revision"]
-        if runner.get("experiment_revision") != revision:
+        saved_revision = runner.get("experiment_revision")
+        if saved_revision != revision and not (allow_archived and saved_revision in G12_W1W2_REVISIONS[key]):
             raise ValueError(f"Expected a {key} {revision} checkpoint. This checkpoint uses an earlier revision.")
     if key is None or key == source:
         return

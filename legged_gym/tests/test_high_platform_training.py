@@ -138,6 +138,9 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
+    if key == "g12_v3":
+        assert source_cfg.rewards.platform_scales["run_still"] == -.06
+        assert restored.rewards.platform_scales["run_still"] == -.10
     if key in ("g7_v2", "g12_v3"):
         for section in ("terrain", "commands", "rewards"):
             assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
@@ -167,7 +170,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     torch.testing.assert_close(torch.jit.load(str(output))(probe), target.alg.actor_critic.act_inference(probe))
 
 
-@pytest.mark.parametrize("old_revision", [None, "task_heads"])
+@pytest.mark.parametrize("old_revision", [None, "task_heads", "m20_posture"])
 def test_g12_v3_checkpoint_uses_current_posture_revision(old_revision):
     runner = {"experiment_key": "g12_v3"}
     if old_revision is not None:
@@ -175,8 +178,13 @@ def test_g12_v3_checkpoint_uses_current_posture_revision(old_revision):
     checkpoint = {"train_config": {"runner": runner}}
     with pytest.raises(ValueError):
         validate_experiment_revision("g12_v3", checkpoint)
+    if old_revision == "m20_posture":
+        validate_experiment_revision("g12_v3", checkpoint, allow_archived=True)
+    else:
+        with pytest.raises(ValueError):
+            validate_experiment_revision("g12_v3", checkpoint, allow_archived=True)
     runner["experiment_revision"] = get_experiment("g12_v3").RUNNER["experiment_revision"]
-    assert runner["experiment_revision"] == "m20_posture"
+    assert runner["experiment_revision"] == "m20_posture_run_still_0p1"
     validate_experiment_revision("g12_v3", checkpoint)
     with pytest.raises(ValueError):
         validate_experiment_revision(PLATFORM_V1_EXPERIMENT, checkpoint)

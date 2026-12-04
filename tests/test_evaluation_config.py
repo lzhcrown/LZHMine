@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment
+from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment, validate_experiment_revision
 from legged_gym.evaluation.config import parse_args, resolve_checkpoint, configure_evaluation, protocol_dict
 
 
@@ -28,6 +28,27 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
         (extra / 'model_20000.pt').touch()
         with pytest.raises(ValueError, match='Ambiguous'):
             resolve_checkpoint(args, EXPERIMENT_KEYS[0])
+
+
+@pytest.mark.parametrize(('group', 'iteration'), [('g12_v2', 23000), ('g12_v3', 20000)])
+def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
+    path = tmp_path / group / f'model_{iteration}.pt'
+    path.parent.mkdir()
+    path.touch()
+    args = parse_args(['--group', group, '--log-root', str(tmp_path), '--checkpoint', str(iteration),
+                       '--terrain-types', 'stairs_convex_35cm,platform_100cm', '--viewer', '--no-record'])
+    assert resolve_checkpoint(args, args.group) == path
+
+
+def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group():
+    runner = {'experiment_key': 'g12_v2', 'experiment_revision': 'w1w2_platform'}
+    checkpoint = {'train_config': {'runner': runner}}
+    validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
+    with pytest.raises(ValueError):
+        validate_experiment_revision('g12_v3', checkpoint, allow_archived=True)
+    runner['experiment_revision'] = 'unknown'
+    with pytest.raises(ValueError):
+        validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
 
 
 def test_evaluation_overrides_do_not_mutate_training_snapshot():

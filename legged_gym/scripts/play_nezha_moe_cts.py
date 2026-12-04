@@ -159,7 +159,7 @@ def play(args, task_name=TASK_NAME, export_path=None,
         path = os.path.join(os.path.dirname(path), filename)
     checkpoint = load_cts_checkpoint(path, map_location="cpu")
     if archived_group is None:
-        validate_experiment_revision(train_cfg.runner.experiment_key, checkpoint)
+        validate_experiment_revision(train_cfg.runner.experiment_key, checkpoint, allow_archived=True)
         if expected_policy is None:
             expected_policy = get_experiment(train_cfg.runner.experiment_key).POLICY
     else:

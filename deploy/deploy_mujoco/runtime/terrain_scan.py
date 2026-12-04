@@ -24,9 +24,13 @@ class TerrainHeightScanner:
         self.lower = np.zeros(2)
         self.spacing = np.full(2, 0.1)
         self.samples = None
-        self.sole_hfield = False
+        self.grid_only = False
+        self.isaac_translation = None
         fields = ground_ids[model.geom_type[world] == mujoco.mjtGeom.mjGEOM_HFIELD]
-        if fields.size:
+        grid_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_NUMERIC, "terrain_scan_grid")
+        if grid_id >= 0:
+            self._load_course_grid(model.numeric(grid_id).data, ground_ids)
+        elif fields.size:
             if len(fields) != 1 or not np.allclose(model.geom_quat[fields[0]], [1, 0, 0, 0]):
                 raise ValueError("CTS terrain sampling requires a single axis-aligned heightfield")
             geom = fields[0]
@@ -40,11 +44,43 @@ class TerrainHeightScanner:
             self.base_z = model.geom_pos[geom, 2]
             self.scale_z = model.hfield_size[field, 2]
             self.ray_z = max(self.ray_z, self.base_z + self.scale_z + 1.0)
-            self.sole_hfield = len(ground_ids) == 1
+            self.grid_only = len(ground_ids) == 1
         self.plane_z = None
         if (len(ground_ids) == 1 and model.geom_type[ground_ids[0]] == mujoco.mjtGeom.mjGEOM_PLANE
                 and np.allclose(model.geom_quat[ground_ids[0]], [1, 0, 0, 0])):
             self.plane_z = model.geom_pos[ground_ids[0], 2]
+
+    def _load_course_grid(self, spec, ground_ids):
+        """Rasterize the fixed Isaac evaluation course's flat, grid-aligned terraces."""
+        model, kinds = self.model, self.mujoco.mjtGeom
+        if len(spec) != 4 or not np.isfinite(spec).all() or spec[2] <= 0 or spec[3] < 0:
+            raise ValueError("terrain_scan_grid requires origin x, origin y, spacing and Isaac border size")
+        origin = spec[:2]
+        self.spacing = np.full(2, spec[2])
+        border = spec[3]
+        self.isaac_translation = origin + border
+        # Scan in the original Isaac world frame before adding the border in float32.
+        self.lower = np.full(2, -border)
+        boxes = ground_ids[model.geom_type[ground_ids] == kinds.mjGEOM_BOX]
+        floors = ground_ids[model.geom_type[ground_ids] == kinds.mjGEOM_PLANE]
+        if (not len(boxes) or len(floors) != 1 or len(boxes) + 1 != len(ground_ids)
+                or not np.allclose(model.geom_quat[ground_ids], [1., 0., 0., 0.])):
+            raise ValueError("terrain_scan_grid requires axis-aligned course boxes on a horizontal plane")
+        centers, sizes = model.geom_pos[boxes], model.geom_size[boxes]
+        corners = np.stack((centers[:, :2] - sizes[:, :2], centers[:, :2] + sizes[:, :2]))
+        indices = (corners - origin) / self.spacing
+        low, high = np.rint(indices).astype(int)
+        if np.any(low <= 0) or not np.allclose(indices, np.rint(indices), atol=1e-6, rtol=0):
+            raise ValueError("Course boxes must align with terrain_scan_grid inside the bordered terrain")
+        # Both endpoints of a top are high vertices in Isaac's raw height field.
+        # Take the higher top at shared edges and retain flat ground outside the course.
+        cols, rows = high.max(axis=0) + 3
+        self.samples = np.full((rows, cols), model.geom_pos[floors[0], 2], dtype=np.float32)
+        for (x0, y0), (x1, y1), top in zip(low, high, centers[:, 2] + sizes[:, 2]):
+            patch = self.samples[y0:y1 + 1, x0:x1 + 1]
+            np.maximum(patch, top, out=patch)
+        self.grid_only = True
+        self.base_z, self.scale_z = 0., 1.
 
     def scan(self, data, position, quat_wxyz):
         """Return x-fastest raw base-relative heights using Isaac's yaw-only quaternion and vertex minimum."""
@@ -57,13 +93,16 @@ class TerrainHeightScanner:
         # t = 2 * cross(q.xyz, point), rotated = point + w * t + cross(q.xyz, t).
         t = np.stack((-z * self.grid[:, 1], z * self.grid[:, 0]), axis=1) * 2
         xy = self.grid + w * t + np.stack((-z * t[:, 1], z * t[:, 0]), axis=1)
-        xy += np.asarray(position[:2], dtype=np.float32)
+        position_xy = np.asarray(position[:2])
+        if self.isaac_translation is not None:
+            position_xy = position_xy - self.isaac_translation
+        xy += position_xy.astype(np.float32)
         index = np.floor((xy - self.lower.astype(np.float32)) / self.spacing.astype(np.float32)).astype(int)
         if self.samples is not None:
             index = np.clip(index, 0, np.array(self.samples.shape[::-1]) - 2)
         # Each Isaac scan point uses the lower of (x,y), (x+1,y) and (x,y+1).
         vertices = index[:, None] + np.array([[0, 0], [1, 0], [0, 1]])
-        if self.sole_hfield:
+        if self.grid_only:
             ground = self.base_z + self.scale_z * self.samples[vertices[..., 1], vertices[..., 0]]
         else:
             # Sample the collision geometry, including stair treads and platform tops.

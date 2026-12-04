@@ -3,6 +3,11 @@
 
   <option timestep="0.005" gravity="0 0 -9.81"/>
 
+  <!-- Translated Isaac height-grid origin (x, y), grid spacing, and terrain border, in metres. -->
+  <custom>
+    <numeric name="terrain_scan_grid" data="-2.75 -22.7 0.02 2.0"/>
+  </custom>
+
   <default>
     <default class="terrain">
       <geom type="box" group="0" contype="2" conaffinity="1" friction="1.0 0.01 0.001"/>
@@ -34,33 +39,87 @@
     <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
     <geom name="floor" class="terrain" type="plane" size="0 0 0.05" material="groundplane"/>
 
-    <!-- Each spawn faces along +x from level ground. -->
-    <site class="lane_spawn" name="spawn_stairs_25cm" pos="0 -12 0"/>
+    <!-- Fixed Isaac evaluation patches in the same order as the keyboard lane selector.
+         Positions are relative to the forward spawn; adjacent lane centers are 11.8 m apart. -->
+    <site class="lane_spawn" name="spawn_stairs_25cm" pos="0 -15.8 0"/>
     <site class="lane_spawn" name="spawn_stairs_30cm" pos="0 -4 0"/>
-    <site class="lane_spawn" name="spawn_platform_90cm" pos="0 4 0"/>
-    <site class="lane_spawn" name="spawn_platform_100cm" pos="0 12 0"/>
+    <site class="lane_spawn" name="spawn_platform_90cm" pos="0 7.8 0"/>
+    <site class="lane_spawn" name="spawn_platform_100cm" pos="0 19.6 0"/>
 
-    <!-- Each staircase has eight square risers with 30 cm treads and a 3 x 3 m summit. -->
-    <geom class="terrain" name="stairs_25cm_step_1" pos="4.65 -12 0.125" size="3.60 3.60 0.125" material="stair_light"/>
-    <geom class="terrain" name="stairs_25cm_step_2" pos="4.65 -12 0.375" size="3.30 3.30 0.125" material="stair_dark"/>
-    <geom class="terrain" name="stairs_25cm_step_3" pos="4.65 -12 0.625" size="3.00 3.00 0.125" material="stair_light"/>
-    <geom class="terrain" name="stairs_25cm_step_4" pos="4.65 -12 0.875" size="2.70 2.70 0.125" material="stair_dark"/>
-    <geom class="terrain" name="stairs_25cm_step_5" pos="4.65 -12 1.125" size="2.40 2.40 0.125" material="stair_light"/>
-    <geom class="terrain" name="stairs_25cm_step_6" pos="4.65 -12 1.375" size="2.10 2.10 0.125" material="stair_dark"/>
-    <geom class="terrain" name="stairs_25cm_step_7" pos="4.65 -12 1.625" size="1.80 1.80 0.125" material="stair_light"/>
-    <geom class="terrain" name="stairs_25cm_step_8" pos="4.65 -12 1.875" size="1.50 1.50 0.125" material="stair_dark"/>
+    <!-- 25 cm convex stairs: adjacent solid treads expose independent vertical risers. -->
+    <geom class="terrain" name="stairs_25cm_step_1_east" pos="8.1 -15.8 0.125" size="0.15 3.6 0.125" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_1_west" pos="1.2 -15.8 0.125" size="0.15 3.6 0.125" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_1_north" pos="4.65 -12.35 0.125" size="3.3 0.15 0.125" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_1_south" pos="4.65 -19.25 0.125" size="3.3 0.15 0.125" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_2_east" pos="7.8 -15.8 0.25" size="0.15 3.3 0.25" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_2_west" pos="1.5 -15.8 0.25" size="0.15 3.3 0.25" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_2_north" pos="4.65 -12.65 0.25" size="3 0.15 0.25" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_2_south" pos="4.65 -18.95 0.25" size="3 0.15 0.25" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_3_east" pos="7.5 -15.8 0.375" size="0.15 3 0.375" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_3_west" pos="1.8 -15.8 0.375" size="0.15 3 0.375" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_3_north" pos="4.65 -12.95 0.375" size="2.7 0.15 0.375" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_3_south" pos="4.65 -18.65 0.375" size="2.7 0.15 0.375" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_4_east" pos="7.2 -15.8 0.5" size="0.15 2.7 0.5" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_4_west" pos="2.1 -15.8 0.5" size="0.15 2.7 0.5" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_4_north" pos="4.65 -13.25 0.5" size="2.4 0.15 0.5" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_4_south" pos="4.65 -18.35 0.5" size="2.4 0.15 0.5" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_5_east" pos="6.9 -15.8 0.625" size="0.15 2.4 0.625" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_5_west" pos="2.4 -15.8 0.625" size="0.15 2.4 0.625" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_5_north" pos="4.65 -13.55 0.625" size="2.1 0.15 0.625" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_5_south" pos="4.65 -18.05 0.625" size="2.1 0.15 0.625" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_6_east" pos="6.6 -15.8 0.75" size="0.15 2.1 0.75" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_6_west" pos="2.7 -15.8 0.75" size="0.15 2.1 0.75" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_6_north" pos="4.65 -13.85 0.75" size="1.8 0.15 0.75" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_6_south" pos="4.65 -17.75 0.75" size="1.8 0.15 0.75" material="stair_dark"/>
+    <geom class="terrain" name="stairs_25cm_step_7_east" pos="6.3 -15.8 0.875" size="0.15 1.8 0.875" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_7_west" pos="3 -15.8 0.875" size="0.15 1.8 0.875" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_7_north" pos="4.65 -14.15 0.875" size="1.5 0.15 0.875" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_7_south" pos="4.65 -17.45 0.875" size="1.5 0.15 0.875" material="stair_light"/>
+    <geom class="terrain" name="stairs_25cm_step_8" pos="4.65 -15.8 1" size="1.5 1.5 1" material="stair_dark"/>
 
-    <geom class="terrain" name="stairs_30cm_step_1" pos="4.65 -4 0.15" size="3.60 3.60 0.15" material="stair_light"/>
-    <geom class="terrain" name="stairs_30cm_step_2" pos="4.65 -4 0.45" size="3.30 3.30 0.15" material="stair_dark"/>
-    <geom class="terrain" name="stairs_30cm_step_3" pos="4.65 -4 0.75" size="3.00 3.00 0.15" material="stair_light"/>
-    <geom class="terrain" name="stairs_30cm_step_4" pos="4.65 -4 1.05" size="2.70 2.70 0.15" material="stair_dark"/>
-    <geom class="terrain" name="stairs_30cm_step_5" pos="4.65 -4 1.35" size="2.40 2.40 0.15" material="stair_light"/>
-    <geom class="terrain" name="stairs_30cm_step_6" pos="4.65 -4 1.65" size="2.10 2.10 0.15" material="stair_dark"/>
-    <geom class="terrain" name="stairs_30cm_step_7" pos="4.65 -4 1.95" size="1.80 1.80 0.15" material="stair_light"/>
-    <geom class="terrain" name="stairs_30cm_step_8" pos="4.65 -4 2.25" size="1.50 1.50 0.15" material="stair_dark"/>
+    <!-- 30 cm convex stairs: adjacent solid treads expose independent vertical risers. -->
+    <geom class="terrain" name="stairs_30cm_step_1_east" pos="8.1 -4 0.15" size="0.15 3.6 0.15" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_1_west" pos="1.2 -4 0.15" size="0.15 3.6 0.15" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_1_north" pos="4.65 -0.55 0.15" size="3.3 0.15 0.15" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_1_south" pos="4.65 -7.45 0.15" size="3.3 0.15 0.15" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_2_east" pos="7.8 -4 0.3" size="0.15 3.3 0.3" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_2_west" pos="1.5 -4 0.3" size="0.15 3.3 0.3" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_2_north" pos="4.65 -0.85 0.3" size="3 0.15 0.3" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_2_south" pos="4.65 -7.15 0.3" size="3 0.15 0.3" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_3_east" pos="7.5 -4 0.45" size="0.15 3 0.45" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_3_west" pos="1.8 -4 0.45" size="0.15 3 0.45" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_3_north" pos="4.65 -1.15 0.45" size="2.7 0.15 0.45" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_3_south" pos="4.65 -6.85 0.45" size="2.7 0.15 0.45" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_4_east" pos="7.2 -4 0.6" size="0.15 2.7 0.6" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_4_west" pos="2.1 -4 0.6" size="0.15 2.7 0.6" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_4_north" pos="4.65 -1.45 0.6" size="2.4 0.15 0.6" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_4_south" pos="4.65 -6.55 0.6" size="2.4 0.15 0.6" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_5_east" pos="6.9 -4 0.75" size="0.15 2.4 0.75" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_5_west" pos="2.4 -4 0.75" size="0.15 2.4 0.75" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_5_north" pos="4.65 -1.75 0.75" size="2.1 0.15 0.75" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_5_south" pos="4.65 -6.25 0.75" size="2.1 0.15 0.75" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_6_east" pos="6.6 -4 0.9" size="0.15 2.1 0.9" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_6_west" pos="2.7 -4 0.9" size="0.15 2.1 0.9" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_6_north" pos="4.65 -2.05 0.9" size="1.8 0.15 0.9" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_6_south" pos="4.65 -5.95 0.9" size="1.8 0.15 0.9" material="stair_dark"/>
+    <geom class="terrain" name="stairs_30cm_step_7_east" pos="6.3 -4 1.05" size="0.15 1.8 1.05" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_7_west" pos="3 -4 1.05" size="0.15 1.8 1.05" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_7_north" pos="4.65 -2.35 1.05" size="1.5 0.15 1.05" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_7_south" pos="4.65 -5.65 1.05" size="1.5 0.15 1.05" material="stair_light"/>
+    <geom class="terrain" name="stairs_30cm_step_8" pos="4.65 -4 1.2" size="1.5 1.5 1.2" material="stair_dark"/>
 
-    <!-- The two 5 x 5 m platforms extend from x=2.15 to x=7.15. -->
-    <geom class="terrain" name="platform_90cm" pos="4.65 4 .45" size="2.5 2.5 .45" material="platform_surface"/>
-    <geom class="terrain" name="platform_100cm" pos="4.65 12 .50" size="2.5 2.5 .50" material="platform_surface"/>
+    <!-- Each 5 m square platform has four 0.30 m edge strips and a flush 4.40 m square center.
+         All five boxes extend from the floor to the top, with the first face 2.15 m from the spawn. -->
+    <geom class="terrain" name="platform_90cm_east" pos="7 7.8 0.45" size="0.15 2.5 0.45" material="platform_surface"/>
+    <geom class="terrain" name="platform_90cm_west" pos="2.3 7.8 0.45" size="0.15 2.5 0.45" material="platform_surface"/>
+    <geom class="terrain" name="platform_90cm_north" pos="4.65 10.15 0.45" size="2.2 0.15 0.45" material="platform_surface"/>
+    <geom class="terrain" name="platform_90cm_south" pos="4.65 5.45 0.45" size="2.2 0.15 0.45" material="platform_surface"/>
+    <geom class="terrain" name="platform_90cm" pos="4.65 7.8 0.45" size="2.2 2.2 0.45" material="platform_surface"/>
+
+    <geom class="terrain" name="platform_100cm_east" pos="7 19.6 0.5" size="0.15 2.5 0.5" material="platform_surface"/>
+    <geom class="terrain" name="platform_100cm_west" pos="2.3 19.6 0.5" size="0.15 2.5 0.5" material="platform_surface"/>
+    <geom class="terrain" name="platform_100cm_north" pos="4.65 21.95 0.5" size="2.2 0.15 0.5" material="platform_surface"/>
+    <geom class="terrain" name="platform_100cm_south" pos="4.65 17.25 0.5" size="2.2 0.15 0.5" material="platform_surface"/>
+    <geom class="terrain" name="platform_100cm" pos="4.65 19.6 0.5" size="2.2 2.2 0.5" material="platform_surface"/>
   </worldbody>
 </mujoco>

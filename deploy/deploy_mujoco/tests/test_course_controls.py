@@ -51,9 +51,10 @@ class CourseControlsTest(unittest.TestCase):
         model = mujoco.MjModel.from_xml_path(str(scene))
         spawns = _terrain_spawns(model, 0.6)
         self.assertEqual(tuple(spawns), TERRAIN_NAMES)
-        np.testing.assert_allclose(list(spawns.values()), [
-            [0, -12, .6], [0, -4, .6], [0, 4, .6], [0, 12, .6],
-        ])
+        for lane, spawn in spawns.items():
+            marker = model.site("spawn_" + lane).pos
+            np.testing.assert_allclose(spawn, marker + [0., 0., .6])
+        np.testing.assert_allclose(spawns["stairs_30cm"], [0., -4., .6])
 
 
 if __name__ == "__main__":

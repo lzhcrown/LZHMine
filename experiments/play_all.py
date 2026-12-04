@@ -13,7 +13,8 @@ from legged_gym.scripts.export_nezha_moe_cts import resolve_checkpoint
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    groups = EXPERIMENT_KEYS + tuple(ARCHIVED_PLATFORM_EXPERIMENTS)
+    archived_only = tuple(key for key in ARCHIVED_PLATFORM_EXPERIMENTS if key not in EXPERIMENT_KEYS)
+    groups = EXPERIMENT_KEYS + archived_only
     parser.add_argument("--groups", nargs="+", choices=groups, default=groups,
                         help="Export only these experiments (default: all experiments with checkpoints).")
     args = parser.parse_args()
@@ -21,7 +22,7 @@ def main():
     failed = []
     for key in args.groups:
         scripts = REPO_ROOT / "experiments"
-        if key in ARCHIVED_PLATFORM_EXPERIMENTS:
+        if key in archived_only:
             experiment = archived_experiment_name(key)
             entry = [str(scripts / "play_archived.py"), "--group", key]
         else:

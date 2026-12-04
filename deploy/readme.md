@@ -16,12 +16,23 @@ policy_path: "nezha/policy/g12_v1.pt"
 
 修改策略后重新启动窗口。默认在第一条道静止待命。四条道都位于[同一个场景](deploy_mujoco/nezha/mjcf/scene.xml)。按数字键可移到相应的平地起点，同时清零速度指令和策略历史。
 
-| 数字键 | 地形 | 尺寸 |
-|---|---|---|
-| 1 | `stairs_25cm` | 单阶高 25 cm，踏面深 30 cm，上下各 8 级 |
-| 2 | `stairs_30cm` | 单阶高 30 cm，踏面深 30 cm，上下各 8 级 |
-| 3 | `platform_90cm` | 高 90 cm，台面 5 m × 5 m |
-| 4 | `platform_100cm` | 高 100 cm，台面 5 m × 5 m |
+| 数字键 | MuJoCo 地形 | Isaac Gym 固定评估地形 | 尺寸 |
+|---|---|---|---|
+| 1 | `stairs_25cm` | `stairs_convex_25cm` | 单阶高 25 cm，踏面深 30 cm，上下各 8 级 |
+| 2 | `stairs_30cm` | `stairs_convex_30cm` | 单阶高 30 cm，踏面深 30 cm，上下各 8 级 |
+| 3 | `platform_90cm` | `platform_90cm` | 高 90 cm，台面 5 m × 5 m |
+| 4 | `platform_100cm` | `platform_100cm` | 高 100 cm，台面 5 m × 5 m |
+
+以固定评估的无扰动出生点为基准，沿正前方到第一级立面的距离为 1.05 m，到高台立面的距离为 2.15 m。四条道的中心距为 11.8 m。
+
+楼梯从四面向 3 m × 3 m 的中央顶面升高，每级踏面由自地面竖起的相邻碰撞块组成。高台同样由并排的落地碰撞块组成，四周各有一条 30 cm 宽的边块，与中央 4.4 m × 4.4 m 的方块齐平。训练入口 `g7_v1/play.py --stair_direction up` 使用另一种从中央低处向外攀爬的地形。
+
+用 `g7_v1` 在 30 cm 楼梯上以 0.6 m/s 起步：
+
+```bash
+.venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py \
+  --policy nezha/policy/g7_v1.pt --terrain stairs_30cm --vx 0.6
+```
 
 点击窗口后，`W/S` 增减前向速度，`A/D` 调横向速度，`Q/E` 调转向速度。空格停车，`R` 回当前测试道起点。窗口持续运行，按 Esc 或关闭窗口退出。
 

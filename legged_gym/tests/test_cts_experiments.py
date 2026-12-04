@@ -212,14 +212,14 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert platform_env.terrain.curriculum_rule == "dreamwaq"
     v3_env, v3_train = cpu_task_registry.get_cfgs(posture_task)
     mixed_env, mixed_train = cpu_task_registry.get_cfgs(mixed_task)
-    expected = dict(platform_env.rewards.platform_scales, run_still=-.3, stand_still=-.8, hip_default=-.8)
-    assert v3_env.rewards.platform_scales == expected
-    assert v3_env.rewards.platform_base_height_target == .52
-    expected_v2 = config_dict(cpu_task_registry, v3_env)
-    expected_v2["rewards"]["platform_scales"] = dict(platform_env.rewards.platform_scales)
+    expected_v2_scales = dict(platform_env.rewards.platform_scales)
     for term in ("run_still", "stand_still", "hip_default"):
-        expected_v2["rewards"]["platform_scales"][term] *= 1.2
-    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
+        expected_v2_scales[term] *= 1.2
+    assert mixed_env.rewards.platform_scales == expected_v2_scales
+    expected_v3 = config_dict(cpu_task_registry, mixed_env)
+    expected_v3["rewards"]["platform_scales"]["run_still"] = -.10
+    assert config_dict(cpu_task_registry, v3_env) == expected_v3
+    assert v3_env.rewards.platform_base_height_target == .52
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -358,17 +358,49 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ) == expected[key]
 
 
-def test_archived_checkpoint_requires_matching_task_and_environment():
+@pytest.mark.parametrize(("key", "revision"), [
+    ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
+    ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"), ("g12_v4", None),
+])
+def test_archived_checkpoint_requires_matching_task_and_environment(key, revision):
     from experiments.registry import validate_archived_checkpoint
 
-    checkpoint = {"train_config": {"runner": {"experiment_key": "g12_v4", "experiment_name": "nezha_moe_cts/g12_v4"}},
-                  "environment_config": {"env": {}}}
-    validate_archived_checkpoint("g12_v4", checkpoint)
+    runner = {"experiment_key": key, "experiment_name": "nezha_moe_cts/" + key}
+    if revision is not None:
+        runner["experiment_revision"] = revision
+    checkpoint = {"train_config": {"runner": runner}, "environment_config": {"env": {}}}
+    validate_archived_checkpoint(key, checkpoint)
     with pytest.raises(ValueError, match="original g12_v5"):
         validate_archived_checkpoint("g12_v5", checkpoint)
+    if revision is not None:
+        runner.pop("experiment_revision")
+        with pytest.raises(ValueError, match="original " + key):
+            validate_archived_checkpoint(key, checkpoint)
+        runner["experiment_revision"] = revision
     checkpoint.pop("environment_config")
     with pytest.raises(ValueError, match="environment_config"):
-        validate_archived_checkpoint("g12_v4", checkpoint)
+        validate_archived_checkpoint(key, checkpoint)
+
+
+def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch):
+    from experiments import play_all
+    from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS
+
+    calls = []
+
+    def record(command):
+        calls.append(command[1:command.index("--checkpoint_path")])
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(sys, "argv", ["play_all.py"])
+    monkeypatch.setattr(play_all, "resolve_checkpoint", lambda experiment: experiment + "/model_10.pt")
+    monkeypatch.setattr(play_all.subprocess, "run", record)
+    assert play_all.main() == 0
+    scripts = play_all.REPO_ROOT / "experiments"
+    expected = [[str(scripts / key / "play.py")] for key in EXPERIMENT_KEYS]
+    expected.extend([str(scripts / "play_archived.py"), "--group", key]
+                    for key in ARCHIVED_PLATFORM_EXPERIMENTS if key not in EXPERIMENT_KEYS)
+    assert calls == expected
 
 
 def test_upload_competes_with_newest_training_run(tmp_path, monkeypatch):
