@@ -22,6 +22,13 @@ RUNNER = {
 }
 
 
+def set_target_height(cfg, height_m):
+    cfg.rewards.base_height_target = height_m
+    cfg.rewards.platform_base_height_target = height_m
+    cfg.commands.ranges.range_height = [height_m, height_m]
+    cfg.env.observation_config["height_command"]["default_m"] = height_m
+
+
 def configure_environment(cfg):
     from legged_gym.terrains.g12_mixed import add_platform_course, remove_ordinary_obstacles
     from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
@@ -35,11 +42,7 @@ def configure_environment(cfg):
     remove_ordinary_obstacles(cfg.terrain)
     cfg.terrain.max_init_terrain_level = 0
     cfg.terrain.platform_max_init_terrain_level = 0
-    target_height = 0.52
-    cfg.rewards.base_height_target = target_height
-    cfg.rewards.platform_base_height_target = target_height
-    cfg.commands.ranges.range_height = [target_height, target_height]
-    cfg.env.observation_config["height_command"]["default_m"] = target_height
+    set_target_height(cfg, 0.52)
     cfg.rewards.platform_reward_profile = "m20_posture"
     cfg.rewards.platform_soft_dof_pos_limit = 0.90
     cfg.rewards.platform_scales = platform_v1_reward_scales()

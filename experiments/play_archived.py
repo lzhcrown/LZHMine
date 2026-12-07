@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experiments.registry import (
-    ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, POLICY_DIR,
+    ARCHIVED_PLATFORM_EXPERIMENTS, PLATFORM_V1_EXPERIMENT, POLICY_DIR,
     archived_experiment_name, get_experiment,
 )
 from legged_gym.scripts._bootstrap import configure_runtime
@@ -20,6 +20,8 @@ if __name__ == "__main__":
         {"name": "--group", "type": str, "choices": tuple(ARCHIVED_PLATFORM_EXPERIMENTS), "required": True},
     ])
     args.experiment_name = archived_experiment_name(args.group)
-    base = args.group if args.group in EXPERIMENT_KEYS else PLATFORM_V1_EXPERIMENT
+    # Unversioned platform snapshots (including the original g12_v4) use the WF environment.
+    _, revisions = ARCHIVED_PLATFORM_EXPERIMENTS[args.group]
+    base = PLATFORM_V1_EXPERIMENT if revisions == (None,) else args.group
     play(args, task_name=get_experiment(base).TASK_NAME,
          export_path=POLICY_DIR / (args.group + ".pt"), archived_group=args.group)

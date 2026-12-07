@@ -7,8 +7,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, REPO_ROOT, archived_experiment_name, get_experiment
+from experiments.registry import (
+    ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, PLATFORM_V4_EXPERIMENT, REPO_ROOT,
+    archived_experiment_name, get_experiment,
+)
 from legged_gym.scripts.export_nezha_moe_cts import resolve_checkpoint
+from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint
 
 
 def main():
@@ -20,23 +24,25 @@ def main():
     args = parser.parse_args()
     exported = []
     failed = []
+    scripts = REPO_ROOT / "experiments"
     for key in args.groups:
-        scripts = REPO_ROOT / "experiments"
-        if key in archived_only:
-            experiment = archived_experiment_name(key)
-            entry = [str(scripts / "play_archived.py"), "--group", key]
-        else:
-            experiment = get_experiment(key).RUNNER["experiment_name"]
-            entry = [str(scripts / key / "play.py")]
+        archived = key in archived_only
+        experiment = archived_experiment_name(key) if archived else get_experiment(key).RUNNER["experiment_name"]
         try:
             checkpoint = resolve_checkpoint(experiment=experiment)
+            if key == PLATFORM_V4_EXPERIMENT:
+                # The unversioned WF model and the height-conditioned mixed course share a log directory.
+                runner = load_cts_checkpoint(checkpoint)["train_config"]["runner"]
+                archived = runner.get("experiment_revision") is None
         except FileNotFoundError:
             print("Skipping {} (no trained model)".format(key), flush=True)
             continue
-        except ValueError as exc:
+        except Exception as exc:
             print("{}: {}".format(key, exc), file=sys.stderr)
             failed.append(key)
             continue
+        entry = ([str(scripts / "play_archived.py"), "--group", key] if archived
+                 else [str(scripts / key / "play.py")])
         print("Playing {} from {}".format(key, checkpoint), flush=True)
         result = subprocess.run([
             sys.executable, *entry,

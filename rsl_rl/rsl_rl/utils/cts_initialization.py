@@ -23,10 +23,14 @@ def base_policy_config(config):
 
 
 def _inference_schema(schema):
-    """Training-time joint sensor noise does not change the deployed policy inputs."""
+    """Compare input encodings independently of sensor noise and the requested clearance."""
     terms = [dict(term, noise=0.) if term["name"] in ("joint_pos", "joint_vel") else term
              for term in schema["proprioceptive_terms"]]
-    return dict(schema, proprioceptive_terms=terms)
+    encoding = dict(schema, proprioceptive_terms=terms)
+    if "height_command" in schema:
+        encoding["height_command"] = schema["height_command"].copy()
+        encoding["height_command"].pop("default_m", None)
+    return encoding
 
 
 def transfer_skill_inputs(state, checkpoint, target_policy, target_schema):

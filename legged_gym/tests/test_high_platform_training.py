@@ -1,5 +1,6 @@
 """G7-to-platform initialization and mixed WF command integration without Isaac Gym."""
 
+import json
 import sys
 from argparse import Namespace
 
@@ -95,12 +96,14 @@ def assert_wf_warm_start_environment(restored, source_cfg):
     assert "high_platform" not in source_cfg.commands.wf_settings["terrain_max_command_ranges"]
 
 
-@pytest.mark.parametrize("key", ["g7_v2", PLATFORM_V1_EXPERIMENT, "g12_v3"])
+@pytest.mark.parametrize(("key", "source_key"), [
+    ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g7_all_moe"),
+    ("g12_v3", "g12_v2"), ("g12_v4", "g12_v3"),
+])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
-        tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key):
+        tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
     source_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    source_key = "g12_v2" if key == "g12_v3" else "g7_all_moe"
-    if key == "g12_v3":
+    if source_key != "g7_all_moe":
         get_experiment(source_key).configure_environment(source_cfg)
     source_cfg.rewards.scales.stand_still = -3.1  # distinguish the restored source settings
     source_settings = config_dict(cpu_task_registry, configure_experiment(
@@ -141,7 +144,16 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     if key == "g12_v3":
         assert source_cfg.rewards.platform_scales["run_still"] == -.06
         assert restored.rewards.platform_scales["run_still"] == -.10
-    if key in ("g7_v2", "g12_v3"):
+    if key == "g12_v4":
+        assert source_cfg.env.observation_config["height_command"]["default_m"] == .52
+        assert restored.rewards.base_height_target == restored.rewards.platform_base_height_target == .53
+        assert restored.commands.ranges.range_height == [.53, .53]
+        assert env.observation_config["height_command"] == {"range_m": [.40, .62], "default_m": .53}
+        with monkeypatch.context() as change:
+            change.setitem(env.observation_config["height_command"], "range_m", [.40, .65])
+            with pytest.raises(ValueError, match="Initialization observation schema"):
+                cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
+    if key in ("g7_v2", "g12_v3", "g12_v4"):
         for section in ("terrain", "commands", "rewards"):
             assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
                 cpu_task_registry, getattr(env_cfg, section))
@@ -167,7 +179,13 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     torch.testing.assert_close(resumed.alg.actor_critic.act_inference(probe), target.alg.actor_critic.act_inference(probe))
     output = tmp_path / "student.pt"
     export(Namespace(checkpoint=saved, output=output, run=None), expected_policy=group.POLICY, experiment_key=key)
-    torch.testing.assert_close(torch.jit.load(str(output))(probe), target.alg.actor_critic.act_inference(probe))
+    exported = torch.jit.load(str(output))
+    torch.testing.assert_close(exported(probe), target.alg.actor_critic.act_inference(probe))
+    if key == "g12_v4":
+        assert resumed_env.cfg.commands.ranges.range_height == [.53, .53]
+        assert json.loads(exported.get_observation_config_json())["height_command"] == {
+            "range_m": [.40, .62], "default_m": .53,
+        }
 
 
 @pytest.mark.parametrize("old_revision", [None, "task_heads", "m20_posture"])

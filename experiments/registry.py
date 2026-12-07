@@ -17,22 +17,26 @@ RECOVERY_EXPERIMENT_KEYS = (G7_V3_EXPERIMENT, G7_V4_EXPERIMENT)
 PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
 PLATFORM_V3_EXPERIMENT = "g12_v3"
+PLATFORM_V4_EXPERIMENT = "g12_v4"
+# Height-conditioned mixed-course policies, grouped by their saved revisions.
+G12_W1W2_REVISIONS = {
+    PLATFORM_V2_EXPERIMENT: ("w1w2_platform", "m20_posture_1p2"),
+    PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
+    PLATFORM_V4_EXPERIMENT: ("m20_posture_height_0p53", "m20_posture_height_0p53_run_still_0p07"),
+}
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                          PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)
+                          PLATFORM_V1_EXPERIMENT, *G12_W1W2_REVISIONS)
 EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
 ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
 DEFAULT_EXPERIMENT = "g1_student_moe"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
-# Mixed-course revisions supported for student inference.
-G12_W1W2_REVISIONS = {
-    PLATFORM_V2_EXPERIMENT: ("w1w2_platform", "m20_posture_1p2"),
-    PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
-}
 # Inference alias -> (training key, accepted revisions). Unversioned snapshots use None.
 ARCHIVED_PLATFORM_EXPERIMENTS = {
-    **{key: (key, revisions) for key, revisions in G12_W1W2_REVISIONS.items()},
-    "g12_v4": ("g12_v4", (None,)), "g12_v5": ("g12_v5", (None,)), "g12_v6": ("g12_v6", (None,)),
+    **{key: (key, G12_W1W2_REVISIONS[key]) for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)},
+    # The unversioned v4 used the older WF environment and observation schema.
+    PLATFORM_V4_EXPERIMENT: (PLATFORM_V4_EXPERIMENT, (None,)),
+    "g12_v5": ("g12_v5", (None,)), "g12_v6": ("g12_v6", (None,)),
 }
 
 
@@ -87,8 +91,7 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
             raise ValueError(f"Expected a {key} {revision} checkpoint. This checkpoint uses an earlier revision.")
     if key is None or key == source:
         return
-    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)
+    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *G12_W1W2_REVISIONS)
     if key in variants or source in variants:
         raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 

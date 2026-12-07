@@ -24,7 +24,9 @@ MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
 POSTURE_SCALES = {
     "g12_v2": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
     "g12_v3": dict(run_still=-.10, stand_still=-.60, hip_default=-.60),
+    "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
+TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53}
 
 
 @pytest.mark.parametrize("key", POSTURE_SCALES)
@@ -111,7 +113,8 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     platform_scales = platform.platform_scales.copy()
     platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
     assert env.cfg.rewards.platform_scales == platform_scales
-    assert env.cfg.rewards.platform_base_height_target == platform.platform_base_height_target
+    target = TARGET_HEIGHT[mixed.experiment_key]
+    assert env.cfg.rewards.platform_base_height_target == target
     assert not env.uses_shared_platform_rewards
     env.rew_buf = torch.zeros(3)
     # Probe overlapping base height, ordinary-only stair/terminal terms and
@@ -121,7 +124,7 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env.platform_scales = {key: platform_scales[key] * env.dt
                            for key in ("tracking_lin_vel", "ang_vel_xz", "base_height")}
     env.stair_course = SimpleNamespace(progress_reward=torch.full((3,), 50.))
-    env.commands[:, 4] = .52
+    env.commands[:, 4] = target
     env.base_height = torch.full((3,), .42)
     env.root_states[:, 2] = 1.18
     env.measured_heights = torch.full((3, 187), .6)
@@ -136,8 +139,11 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     torch.testing.assert_close(rates("supported_stair_progress"), torch.tensor([25., 0., 0.]))
     torch.testing.assert_close(rates("termination"), torch.tensor([-.5, 0., 0.]))
     torch.testing.assert_close(rates("ang_vel_xz"), torch.tensor([0., -.2, -.2]))
-    torch.testing.assert_close(rates("base_height"), torch.tensor([-.02, -.036, -.036]))
-    torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([27.48, 2.764, 2.764]))
+    ordinary_height_rate = -2. * (.42 - target)**2
+    platform_height_rate = -10. * (1.18 - .6 - target)**2
+    height_rates = torch.tensor([ordinary_height_rate, platform_height_rate, platform_height_rate])
+    torch.testing.assert_close(rates("base_height"), height_rates)
+    torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([27.5, 2.8, 2.8]) + height_rates)
 
 
 def test_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
@@ -290,17 +296,18 @@ def test_starts_and_commands_follow_assigned_terrain(mixed):
     speed = platform[:, 0]
     assert .05 < (speed == 0).float().mean() < .15
     assert torch.all((speed == 0) | ((speed >= .5) & (speed <= 1.)))
-    assert (platform[:, 1:3] == 0).all() and (platform[:, 4] == .52).all()
+    assert (platform[:, 1:3] == 0).all()
     assert (env.commands[is_stair, 1].abs() > .1).any()
+    target = TARGET_HEIGHT[mixed.experiment_key]
     for mask in (high, is_stair, ~(high | is_stair)):
         moving = env.commands[mask, :3].norm(dim=1) > 0.
         assert moving.any() and (~moving).any()
-        assert (env.commands[mask, 4] == .52).all()
-    assert env.cfg.rewards.base_height_target == env.cfg.rewards.platform_base_height_target == .52
+        assert (env.commands[mask, 4] == target).all()
+    assert env.cfg.rewards.base_height_target == env.cfg.rewards.platform_base_height_target == target
     schema = env.cfg.env.observation_config
-    assert schema["height_command"] == {"range_m": [.40, .62], "default_m": .52}
+    assert schema["height_command"] == {"range_m": [.40, .62], "default_m": target}
     torch.testing.assert_close(normalize_height_command(env.commands[:, 4], schema),
-                               torch.full((env.num_envs,), (.52 - .51) / .11))
+                               torch.full((env.num_envs,), (target - .51) / .11))
     env.platform_resampling_steps = round(env.cfg.commands.platform_resampling_time / env.dt)
     env.episode_length_buf = torch.full((env.num_envs,), env.platform_resampling_steps)
     torch.testing.assert_close(env._commands_due(), high)

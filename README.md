@@ -203,6 +203,19 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 .venv/bin/python experiments/g12_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --no_export
 ```
 
+### G12 v4 目标净高
+
+`g12_v4` 沿用 `g12_v3` 的混合地形，将高台的 `run_still` 权重从 −0.10 调为 −0.07。普通地形、凸台和凹台上的运动与静止指令均将机身目标净高从 0.52 m 调为 0.53 m。训练、回放和导出策略使用同一默认高度，观测仍按 0.40–0.62 m 归一化。[v4 配置](experiments/g12_v4/config.py)
+
+从已上传的 v3 模型初始化 v4 可运行以下命令。要从零训练，将 `--init_from logs/g12_v3/model_30000.pt` 换成 `--from_scratch`。
+
+```bash
+.venv/bin/python experiments/g12_v4/train.py \
+  --init_from logs/g12_v3/model_30000.pt --headless --num_envs 4096 --seed 10
+```
+
+新检查点保存到 `logs/nezha_moe_cts/g12_v4/` 下的本次训练目录，版本为 `m20_posture_height_0p53_run_still_0p07`。先前使用 −0.10 的 `m20_posture_height_0p53` 模型仍可通过 `experiments/g12_v4/play.py` 回放。旧版同名 WF 模型可通过 `experiments/play_archived.py --group g12_v4 --checkpoint_path <模型路径>` 回放。
+
 ### G0–G7 对照实验
 
 ```bash

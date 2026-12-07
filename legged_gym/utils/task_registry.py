@@ -41,8 +41,8 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
-                                  RECOVERY_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
-                                  PLATFORM_V3_EXPERIMENT, clone_config, get_experiment,
+                                  RECOVERY_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, G12_W1W2_REVISIONS,
+                                  clone_config, get_experiment,
                                   validate_experiment_revision)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
@@ -225,9 +225,9 @@ class TaskRegistry:
             # Native training tasks own their terrain, commands and observation schema.
             keep_target_environment = init_path and (
                 experiment_key in (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                                   PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)
+                                   *G12_W1W2_REVISIONS)
                 or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") in (
-                    G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)
+                    G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *G12_W1W2_REVISIONS)
                 or saved_environment.get("terrain", {}).get("generator_profile") in ("dreamwaq_highplatform", "w1w2_stair_course")
             )
             if not keep_target_environment:
