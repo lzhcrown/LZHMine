@@ -8,8 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experiments.registry import (
-    ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, PLATFORM_V4_EXPERIMENT, REPO_ROOT,
-    archived_experiment_name, get_experiment,
+    ARCHIVED_PLATFORM_EXPERIMENTS, EXPERIMENT_KEYS, REPO_ROOT, archived_experiment_name, get_experiment,
 )
 from legged_gym.scripts.export_nezha_moe_cts import resolve_checkpoint
 from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint
@@ -18,6 +17,10 @@ from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     archived_only = tuple(key for key in ARCHIVED_PLATFORM_EXPERIMENTS if key not in EXPERIMENT_KEYS)
+    mixed_with_wf_history = {
+        key for key, (_, revisions) in ARCHIVED_PLATFORM_EXPERIMENTS.items()
+        if key in EXPERIMENT_KEYS and None in revisions
+    }
     groups = EXPERIMENT_KEYS + archived_only
     parser.add_argument("--groups", nargs="+", choices=groups, default=groups,
                         help="Export only these experiments (default: all experiments with checkpoints).")
@@ -30,7 +33,7 @@ def main():
         experiment = archived_experiment_name(key) if archived else get_experiment(key).RUNNER["experiment_name"]
         try:
             checkpoint = resolve_checkpoint(experiment=experiment)
-            if key == PLATFORM_V4_EXPERIMENT:
+            if key in mixed_with_wf_history:
                 # The unversioned WF model and the height-conditioned mixed course share a log directory.
                 runner = load_cts_checkpoint(checkpoint)["train_config"]["runner"]
                 archived = runner.get("experiment_revision") is None

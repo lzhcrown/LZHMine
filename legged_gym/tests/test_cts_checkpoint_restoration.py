@@ -7,10 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from experiments.registry import get_experiment
+from experiments.registry import clone_config, get_experiment
+from legged_gym.scripts.export_nezha_moe_cts import export
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
+from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_cts_checkpoint
+from test_cts_experiments import actual_config_module
 from test_cts_initialization import all_moe_config
-from test_cts_runner import FakeVectorEnv, cpu_task_registry
+from test_cts_runner import FakeVectorEnv, cpu_task_registry, runner_config
 
 
 def train_namespace(config, checkpoint):
@@ -117,3 +120,25 @@ def test_original_g7_keeps_legacy_resume_label_compatibility(cpu_task_registry):
         train_namespace(target, "unused.pt"),
         {"policy_config": source["policy"], "train_config": source},
     )
+
+
+def test_v6_checkpoint_requires_task_observations_only_for_archived_revision(actual_config_module, tmp_path):
+    from test_high_platform_training import CpuPlatformEnv
+
+    experiment = get_experiment("g12_v6")
+    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    experiment.configure_environment(cfg)
+    settings = runner_config()
+    settings["policy"].update(experiment.POLICY)
+    settings["runner"].update(experiment.RUNNER)
+    runner = MoECTSOnPolicyRunner(CpuPlatformEnv(cfg), settings)
+    path = tmp_path / "model_0.pt"
+    runner.save(path)
+    checkpoint = load_cts_checkpoint(path)
+    assert checkpoint["observation_config"]["height_command"]["default_m"] == .53
+    export(SimpleNamespace(checkpoint=path, run=None, output=tmp_path / "policy.pt"),
+           expected_policy=experiment.POLICY, experiment_key=experiment.KEY)
+
+    del checkpoint["train_config"]["runner"]["experiment_revision"]
+    with pytest.raises(ValueError, match="trailing binary skill_id"):
+        validate_cts_checkpoint(checkpoint)

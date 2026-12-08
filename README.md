@@ -216,6 +216,28 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 
 新检查点保存到 `logs/nezha_moe_cts/g12_v4/` 下的本次训练目录，版本为 `m20_posture_height_0p53_run_still_0p07`。先前使用 −0.10 的 `m20_posture_height_0p53` 模型仍可通过 `experiments/g12_v4/play.py` 回放。旧版同名 WF 模型可通过 `experiments/play_archived.py --group g12_v4 --checkpoint_path <模型路径>` 回放。
 
+### G12 v5 高台运动姿态权重
+
+`g12_v5` 以 v4 为基线，仅将凸台和凹台的 `run_still` 权重从 −0.07 调为 −0.06。常规地形和高台的目标净高均为 0.53 m。[v5 配置](experiments/g12_v5/config.py)
+
+从 v4 的检查点初始化 v5 可运行以下命令。新模型保存到 `logs/nezha_moe_cts/g12_v5/` 的本次训练目录。
+
+```bash
+.venv/bin/python experiments/g12_v5/train.py \
+  --init_from logs/g12_v4/model_30000.pt --headless --num_envs 4096 --seed 10
+```
+
+### G12 v6 高台运动姿态权重
+
+`g12_v6` 沿用 v5 的环境与策略结构，将凸台和凹台的 `run_still` 权重从 −0.06 调为 −0.08。常规地形与高台的目标净高均为 0.53 m。[v6 配置](experiments/g12_v6/config.py)
+
+从零训练 v6 可运行以下命令。模型保存在 `logs/nezha_moe_cts/g12_v6/` 下的本次训练目录。
+
+```bash
+.venv/bin/python experiments/g12_v6/train.py \
+  --from_scratch --headless --num_envs 4096 --seed 10
+```
+
 ### G0–G7 对照实验
 
 ```bash

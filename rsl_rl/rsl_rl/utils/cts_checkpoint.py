@@ -118,7 +118,7 @@ def validate_checkpoint_policy(checkpoint, expected_policy, *, inference=False):
         privileged_width = sum(term["dim"] for term in spec.get("privileged_terms", ()))
         if expected["num_critic_obs"] != privileged_width:
             raise ValueError("Checkpoint privileged observation width does not match the selected experiment")
-        # G12 v6 explicitly requests the WF privileged frame plus one task ID.
+        # The archived G12 v6 requests the WF privileged frame plus one task ID.
         # Other raw-input task critics may still use the original WF schema.
         if (expected["critic_type"] == "task_mlp" and not expected["student_frozen_terrain"]
                 and not expected["teacher_map_attention"] and not expected["teacher_frozen_terrain"]
@@ -223,7 +223,9 @@ def validate_cts_checkpoint(checkpoint):
             raise ValueError("Checkpoint residual action scales disagree with metadata")
     spec = checkpoint["observation_config"]
     validate_observation_config(spec)
-    if task_actor or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") == "g12_v6":
+    runner = checkpoint.get("train_config", {}).get("runner", {})
+    legacy_v6 = runner.get("experiment_key") == "g12_v6" and runner.get("experiment_revision") is None
+    if task_actor or legacy_v6:
         validate_teacher_task_scan(spec)
     for key in DIMENSION_KEYS:
         if key not in policy:

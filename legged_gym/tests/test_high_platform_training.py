@@ -98,7 +98,7 @@ def assert_wf_warm_start_environment(restored, source_cfg):
 
 @pytest.mark.parametrize(("key", "source_key"), [
     ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g7_all_moe"),
-    ("g12_v3", "g12_v2"), ("g12_v4", "g12_v3"),
+    ("g12_v3", "g12_v2"), ("g12_v4", "g12_v3"), ("g12_v5", "g12_v4"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -153,7 +153,10 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             change.setitem(env.observation_config["height_command"], "range_m", [.40, .65])
             with pytest.raises(ValueError, match="Initialization observation schema"):
                 cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    if key in ("g7_v2", "g12_v3", "g12_v4"):
+    if key == "g12_v5":
+        assert source_cfg.rewards.platform_scales["run_still"] == -.07
+        assert restored.rewards.platform_scales["run_still"] == -.06
+    if key in ("g7_v2", "g12_v3", "g12_v4", "g12_v5"):
         for section in ("terrain", "commands", "rewards"):
             assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
                 cpu_task_registry, getattr(env_cfg, section))
@@ -181,7 +184,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     export(Namespace(checkpoint=saved, output=output, run=None), expected_policy=group.POLICY, experiment_key=key)
     exported = torch.jit.load(str(output))
     torch.testing.assert_close(exported(probe), target.alg.actor_critic.act_inference(probe))
-    if key == "g12_v4":
+    if key in ("g12_v4", "g12_v5"):
         assert resumed_env.cfg.commands.ranges.range_height == [.53, .53]
         assert json.loads(exported.get_observation_config_json())["height_command"] == {
             "range_m": [.40, .62], "default_m": .53,

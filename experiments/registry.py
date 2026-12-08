@@ -18,11 +18,15 @@ PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
 PLATFORM_V3_EXPERIMENT = "g12_v3"
 PLATFORM_V4_EXPERIMENT = "g12_v4"
+PLATFORM_V5_EXPERIMENT = "g12_v5"
+PLATFORM_V6_EXPERIMENT = "g12_v6"
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: ("w1w2_platform", "m20_posture_1p2"),
     PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
     PLATFORM_V4_EXPERIMENT: ("m20_posture_height_0p53", "m20_posture_height_0p53_run_still_0p07"),
+    PLATFORM_V5_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p06",),
+    PLATFORM_V6_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p08",),
 }
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
                           PLATFORM_V1_EXPERIMENT, *G12_W1W2_REVISIONS)
@@ -34,9 +38,10 @@ POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
 # Inference alias -> (training key, accepted revisions). Unversioned snapshots use None.
 ARCHIVED_PLATFORM_EXPERIMENTS = {
     **{key: (key, G12_W1W2_REVISIONS[key]) for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)},
-    # The unversioned v4 used the older WF environment and observation schema.
+    # Unversioned checkpoints used the older WF environment and observation schema.
     PLATFORM_V4_EXPERIMENT: (PLATFORM_V4_EXPERIMENT, (None,)),
-    "g12_v5": ("g12_v5", (None,)), "g12_v6": ("g12_v6", (None,)),
+    PLATFORM_V5_EXPERIMENT: (PLATFORM_V5_EXPERIMENT, (None,)),
+    PLATFORM_V6_EXPERIMENT: (PLATFORM_V6_EXPERIMENT, (None,)),
 }
 
 

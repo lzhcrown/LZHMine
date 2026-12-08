@@ -25,8 +25,10 @@ POSTURE_SCALES = {
     "g12_v2": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
     "g12_v3": dict(run_still=-.10, stand_still=-.60, hip_default=-.60),
     "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    "g12_v5": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
+    "g12_v6": dict(run_still=-.08, stand_still=-.60, hip_default=-.60),
 }
-TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53}
+TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53, "g12_v5": .53, "g12_v6": .53}
 
 
 @pytest.mark.parametrize("key", POSTURE_SCALES)

@@ -53,7 +53,7 @@ policy_path: "nezha/policy/g12_v1.pt"
   --num_threads 1 --play_num_envs 1 --play_steps 1
 ```
 
-批量命令会按检查点版本选择新版 0.53 m 的 `g12_v4` 或原先的 WF 模型，也可导出已归档的 `g12_v5` 和 `g12_v6`。
+批量命令会按检查点版本为 `g12_v4`、`g12_v5` 和 `g12_v6` 选择混合地形或旧版 WF 回放入口。
 
 只重新导出指定策略时，可给批量命令传入组名。
 

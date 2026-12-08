@@ -174,7 +174,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
-        "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4",
+        "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -182,14 +182,18 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     mixed_task = get_experiment("g12_v2").TASK_NAME
     posture_task = get_experiment("g12_v3").TASK_NAME
     height_task = get_experiment("g12_v4").TASK_NAME
+    v5_task = get_experiment("g12_v5").TASK_NAME
+    v6_task = get_experiment("g12_v6").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert cpu_task_registry.get_task_class(posture_task) is MixedEnv
     assert cpu_task_registry.get_task_class(height_task) is MixedEnv
-    assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv
-               for task in tasks - {native_task, recovery_task, method1_task, mixed_task, posture_task, height_task})
+    assert cpu_task_registry.get_task_class(v5_task) is MixedEnv
+    assert cpu_task_registry.get_task_class(v6_task) is MixedEnv
+    specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, posture_task, height_task, v5_task, v6_task}
+    assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks)
     general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
     platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
@@ -235,6 +239,18 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert config_dict(cpu_task_registry, v4_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert v4_train.runner.experiment_key == "g12_v4"
     assert v4_train.runner.experiment_revision == "m20_posture_height_0p53_run_still_0p07"
+    v5_env, v5_train = cpu_task_registry.get_cfgs(v5_task)
+    v6_env, v6_train = cpu_task_registry.get_cfgs(v6_task)
+    for previous_env, env, train, run_still, revision in (
+        (v4_env, v5_env, v5_train, -.06, "m20_posture_height_0p53_run_still_0p06"),
+        (v5_env, v6_env, v6_train, -.08, "m20_posture_height_0p53_run_still_0p08"),
+    ):
+        expected_env = config_dict(cpu_task_registry, previous_env)
+        expected_env["rewards"]["platform_scales"]["run_still"] = run_still
+        assert config_dict(cpu_task_registry, env) == expected_env
+        assert config_dict(cpu_task_registry, train.policy) == config_dict(cpu_task_registry, v4_train.policy)
+        assert config_dict(cpu_task_registry, train.algorithm) == config_dict(cpu_task_registry, v4_train.algorithm)
+        assert train.runner.experiment_revision == revision
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -244,7 +260,8 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         for cfg in (v2_env, platform_env):
             assert cfg.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.20, .70]
     for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train),
-                     ("g12_v2", mixed_train), ("g12_v3", v3_train)):
+                     ("g12_v2", mixed_train), ("g12_v3", v3_train), ("g12_v4", v4_train),
+                     ("g12_v5", v5_train), ("g12_v6", v6_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
@@ -375,7 +392,8 @@ def test_latest_resolution_stays_inside_selected_experiment(
 
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
-    ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"), ("g12_v4", None),
+    ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
+    ("g12_v4", None), ("g12_v5", None), ("g12_v6", None),
 ])
 def test_archived_checkpoint_requires_matching_task_and_environment(key, revision):
     from experiments.registry import validate_archived_checkpoint
@@ -385,8 +403,9 @@ def test_archived_checkpoint_requires_matching_task_and_environment(key, revisio
         runner["experiment_revision"] = revision
     checkpoint = {"train_config": {"runner": runner}, "environment_config": {"env": {}}}
     validate_archived_checkpoint(key, checkpoint)
-    with pytest.raises(ValueError, match="original g12_v5"):
-        validate_archived_checkpoint("g12_v5", checkpoint)
+    other_key = "g12_v5" if key == "g12_v6" else "g12_v6"
+    with pytest.raises(ValueError, match="original " + other_key):
+        validate_archived_checkpoint(other_key, checkpoint)
     if revision is not None:
         runner.pop("experiment_revision")
         with pytest.raises(ValueError, match="original " + key):
@@ -397,26 +416,33 @@ def test_archived_checkpoint_requires_matching_task_and_environment(key, revisio
         validate_archived_checkpoint(key, checkpoint)
 
 
-def test_v4_mixed_and_archived_entry_points_require_their_own_revision():
+@pytest.mark.parametrize("key", ["g12_v4", "g12_v5", "g12_v6"])
+def test_mixed_and_archived_entry_points_require_their_own_revision(key):
     from experiments.registry import validate_archived_checkpoint, validate_experiment_revision
 
-    runner = {"experiment_key": "g12_v4", "experiment_name": "nezha_moe_cts/g12_v4"}
+    runner = {"experiment_key": key, "experiment_name": "nezha_moe_cts/" + key}
     checkpoint = {"train_config": {"runner": runner}, "environment_config": {"env": {}}}
-    validate_archived_checkpoint("g12_v4", checkpoint)
+    validate_archived_checkpoint(key, checkpoint)
     with pytest.raises(ValueError, match="earlier revision"):
-        validate_experiment_revision("g12_v4", checkpoint, allow_archived=True)
-    runner["experiment_revision"] = "m20_posture_height_0p53"
+        validate_experiment_revision(key, checkpoint, allow_archived=True)
+    runner["experiment_revision"] = get_experiment(key).RUNNER["experiment_revision"]
+    validate_experiment_revision(key, checkpoint)
+    with pytest.raises(ValueError, match="original " + key):
+        validate_archived_checkpoint(key, checkpoint)
+
+
+def test_earlier_height_conditioned_v4_can_be_used_for_inference():
+    from experiments.registry import validate_experiment_revision
+
+    runner = {"experiment_key": "g12_v4", "experiment_revision": "m20_posture_height_0p53"}
+    checkpoint = {"train_config": {"runner": runner}}
     validate_experiment_revision("g12_v4", checkpoint, allow_archived=True)
     with pytest.raises(ValueError, match="earlier revision"):
         validate_experiment_revision("g12_v4", checkpoint)
-    runner["experiment_revision"] = get_experiment("g12_v4").RUNNER["experiment_revision"]
-    validate_experiment_revision("g12_v4", checkpoint)
-    with pytest.raises(ValueError, match="original g12_v4"):
-        validate_archived_checkpoint("g12_v4", checkpoint)
 
 
-@pytest.mark.parametrize("legacy_v4", [False, True])
-def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, legacy_v4):
+@pytest.mark.parametrize("legacy_group", ["g12_v4", "g12_v5", "g12_v6"])
+def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, legacy_group):
     from experiments import play_all
     from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS
 
@@ -426,34 +452,35 @@ def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, leg
         calls.append(command[1:command.index("--checkpoint_path")])
         return SimpleNamespace(returncode=0)
 
-    def load_v4(path):
-        assert path == "nezha_moe_cts/g12_v4/model_10.pt"
-        runner = {"experiment_key": "g12_v4"} if legacy_v4 else get_experiment("g12_v4").RUNNER
+    def load_checkpoint(path):
+        key = Path(path).parent.name
+        assert key in ("g12_v4", "g12_v5", "g12_v6")
+        runner = {"experiment_key": key} if key == legacy_group else get_experiment(key).RUNNER
         return {"train_config": {"runner": runner}}
 
     monkeypatch.setattr(sys, "argv", ["play_all.py"])
     monkeypatch.setattr(play_all, "resolve_checkpoint", lambda experiment: experiment + "/model_10.pt")
-    monkeypatch.setattr(play_all, "load_cts_checkpoint", load_v4)
+    monkeypatch.setattr(play_all, "load_cts_checkpoint", load_checkpoint)
     monkeypatch.setattr(play_all.subprocess, "run", record)
     assert play_all.main() == 0
     scripts = play_all.REPO_ROOT / "experiments"
     expected = [[str(scripts / key / "play.py")] for key in EXPERIMENT_KEYS]
-    if legacy_v4:
-        expected[EXPERIMENT_KEYS.index("g12_v4")] = [str(scripts / "play_archived.py"), "--group", "g12_v4"]
+    expected[EXPERIMENT_KEYS.index(legacy_group)] = [str(scripts / "play_archived.py"), "--group", legacy_group]
     expected.extend([str(scripts / "play_archived.py"), "--group", key]
                     for key in ARCHIVED_PLATFORM_EXPERIMENTS if key not in EXPERIMENT_KEYS)
     assert calls == expected
 
 
-def test_batch_play_reports_a_corrupt_g12_v4_checkpoint(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("key", ["g12_v4", "g12_v5", "g12_v6"])
+def test_batch_play_reports_a_corrupt_mixed_checkpoint(tmp_path, monkeypatch, capsys, key):
     from experiments import play_all
 
     checkpoint = tmp_path / "model_10.pt"
     checkpoint.write_bytes(b"invalid")
-    monkeypatch.setattr(sys, "argv", ["play_all.py", "--groups", "g12_v4"])
+    monkeypatch.setattr(sys, "argv", ["play_all.py", "--groups", key])
     monkeypatch.setattr(play_all, "resolve_checkpoint", lambda experiment: str(checkpoint))
     assert play_all.main() == 1
-    assert "Failed experiments: g12_v4" in capsys.readouterr().err
+    assert "Failed experiments: " + key in capsys.readouterr().err
 
 
 def test_upload_competes_with_newest_training_run(tmp_path, monkeypatch):
