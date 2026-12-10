@@ -27,7 +27,9 @@ G12_W1W2_REVISIONS = {
     PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
     PLATFORM_V4_EXPERIMENT: ("m20_posture_height_0p53", "m20_posture_height_0p53_run_still_0p07"),
     PLATFORM_V4_SINGLE_VALUE_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p07_single_value",),
-    PLATFORM_V5_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p06", "v4_stairs12_gravel8_rubble8"),
+    PLATFORM_V5_EXPERIMENT: (
+        "m20_posture_height_0p53_run_still_0p06", "v4_stairs12_gravel8_rubble8", "v4_hip_action_smoothness",
+    ),
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,

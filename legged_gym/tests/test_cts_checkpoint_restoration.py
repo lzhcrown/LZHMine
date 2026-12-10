@@ -143,17 +143,27 @@ def test_v6_checkpoint_requires_task_observations_only_for_archived_revision(act
         validate_cts_checkpoint(checkpoint)
 
 
-def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(actual_config_module, cpu_task_registry):
+@pytest.mark.parametrize(("caps", "counts", "run_still"), [
+    (None, [16, 16, 11, 11], -.06),
+    ({"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}, [13, 13, 9, 9], -.07),
+])
+def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
+        actual_config_module, cpu_task_registry, caps, counts, run_still):
     old = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment("g12_v4").configure_environment(old)
     saved = config_dict(cpu_task_registry, old)
-    saved["rewards"]["platform_scales"]["run_still"] = -.06
-    saved["terrain"].pop("terrain_max_levels", None)
+    saved["rewards"]["platform_scales"]["run_still"] = run_still
+    if caps is None:
+        saved["terrain"].pop("terrain_max_levels", None)
+    else:
+        saved["terrain"]["terrain_max_levels"] = caps
 
     target = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment("g12_v5").configure_environment(target)
     kinds = ("stairs_up", "stairs_down", "gravel", "rubble")
-    assert [terrain_level_count(target.terrain, kind) for kind in kinds] == [13, 13, 9, 9]
-    cpu_task_registry.restore_environment_config(target, saved)
     assert [terrain_level_count(target.terrain, kind) for kind in kinds] == [16, 16, 11, 11]
-    assert target.rewards.platform_scales["run_still"] == -.06
+    assert target.rewards.scales.hip_action_smoothness == -.02
+    cpu_task_registry.restore_environment_config(target, saved)
+    assert [terrain_level_count(target.terrain, kind) for kind in kinds] == counts
+    assert getattr(target.rewards.scales, "hip_action_smoothness", 0.) == 0.
+    assert target.rewards.platform_scales["run_still"] == run_still

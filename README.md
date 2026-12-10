@@ -233,22 +233,22 @@ A 组 [`g12_v4_single_value`](experiments/g12_v4_single_value/config.py) 直接�
 tensorboard --logdir_spec A:logs/nezha_moe_cts/g12_v4_single_value,B:logs/nezha_moe_cts/g12_v4
 ```
 
-### G12 v5 楼梯、碎石坑与乱石坑课程上限
+### G12 v5 横移和原地转向时的髋关节平滑奖励
 
-`g12_v5` 以 `g12_v4` 为基线。上下楼梯的单阶高度从 5 cm 起，每升一级增加 2.5 cm，第 12 级达到 35 cm。碎石坑和乱石坑练至第 8 级，两者在每个保留等级都使用 v4 同级的难度。奖励、速度指令、0.53 m 目标净高和双价值 Critic 均沿用 v4，高台 `run_still` 权重为 −0.07。[v5 配置](experiments/g12_v5/config.py)
+`g12_v5` 在 `g12_v4` 的常规地形奖励中增加 `hip_action_smoothness`。取同一回合内连续三帧限幅后的策略动作，对四个髋外展关节分别计算 `a[t] − 2a[t−1] + a[t−2]`，平方求和，权重为 −0.02。匀速改变髋目标角时该项为零，来回快速反向时扣分。复位后从第三个有效动作开始计罚。[v5 配置](experiments/g12_v5/config.py)
 
-| 训练地形 | G12 v4 等级 | G12 v5 等级 |
-|---|---|---|
-| 上、下楼梯 | 0–15（最高 42.5 cm） | 0–12（最高 35 cm） |
-| 碎石坑、乱石坑 | 0–10 | 0–8 |
-| 光滑坡、粗糙坡 | 0–10 | 0–10 |
-| 凹台、凸台 | 0–19 | 0–19 |
+按机身坐标系下的速度指令判定是否计罚，满足任一条件即可。
 
-从仓库根目录启动新课程。模型保存在 `logs/nezha_moe_cts/g12_v5/` 下的本次训练目录。
+- 横移时，侧向指令绝对值至少为 0.2 m/s，且不小于前向指令绝对值。
+- 原地转向时，平面指令速度模长至多为 0.15 m/s，且偏航角速度指令绝对值至少为 0.25 rad/s。
+
+课程、指令采样、高台奖励和训练超参数均沿用 v4。楼梯最高 15 级（42.5 cm），碎石坑与乱石坑最高 10 级，凹台与凸台最高 19 级。新版检查点标记为 `v4_hip_action_smoothness`。
+
+用已训练好的 v4 检查点初始化 v5。将下方示例路径换为选定的 v4 训练检查点；这里的 2,000 轮为追加训练轮数。模型保存到 `logs/nezha_moe_cts/g12_v5/` 下的新训练目录。
 
 ```bash
 .venv/bin/python experiments/g12_v5/train.py \
-  --from_scratch --headless --num_envs 4096 --seed 10
+  --init_from /path/to/g12_v4/model_20000.pt --headless --num_envs 4096 --max_iterations 2000 --seed 10
 ```
 
 ### G0–G6 与 G12 v4 的网络结构对照

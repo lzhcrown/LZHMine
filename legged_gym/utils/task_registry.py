@@ -148,6 +148,11 @@ class TaskRegistry:
     def restore_environment_config(env_cfg, saved, warm_start=False):
         """Load the saved WF map for replay or use the new map on a legacy warm start."""
         saved_rewards = saved.get("rewards", {})
+        if not warm_start and "scales" in saved_rewards and "hip_action_smoothness" not in saved_rewards["scales"]:
+            # Previous G12 v5 snapshots used the same task name without this term.
+            scales = getattr(getattr(env_cfg, "rewards", None), "scales", None)
+            if hasattr(scales, "hip_action_smoothness"):
+                del scales.hip_action_smoothness
         if ("platform_scales" in saved_rewards and "platform_reward_profile" not in saved_rewards
                 and getattr(getattr(env_cfg, "rewards", None), "platform_reward_profile", None)):
             # A pre-highplatform G12_v1 checkpoint carries the original M20

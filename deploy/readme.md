@@ -53,7 +53,7 @@ policy_path: "nezha/policy/g12_v1.pt"
   --num_threads 1 --play_num_envs 1 --play_steps 1
 ```
 
-批量命令会按 `g12_v4` 的检查点版本选择混合地形或旧版 WF 回放入口。要导出新楼梯课程训练的 `g12_v5`，可用 `experiments/g12_v5/play.py --checkpoint_path <本次训练的模型路径>` 指定模型。
+批量命令会按 `g12_v4` 的检查点版本选择混合地形或旧版 WF 回放入口。要导出加入髋关节平滑奖励后微调的 `g12_v5`，可用 `experiments/g12_v5/play.py --checkpoint_path <本次训练的模型路径>` 指定模型。
 
 只重新导出指定策略时，可给批量命令传入组名。
 

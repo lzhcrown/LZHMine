@@ -32,13 +32,11 @@ TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53, "g12_v4_single_val
                  "g12_v5": .53}
 
 
-def expected_cap(key, kind):
+def expected_cap(kind):
     if kind in ("stairs_up", "stairs_down"):
-        return 12 if key == "g12_v5" else 15
+        return 15
     if kind in PLATFORM_TYPES:
         return 19
-    if key == "g12_v5" and kind in ("gravel", "rubble"):
-        return 8
     return 10
 
 
@@ -55,9 +53,11 @@ def mixed_map_builder(actual_config_module, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    def build(key):
+    def build(key, *, terrain_max_levels=None):
         cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
         get_experiment(key).configure_environment(cfg)
+        if terrain_max_levels is not None:
+            cfg.terrain.terrain_max_levels = terrain_max_levels
         cfg.terrain.mesh_type = "heightfield"
         cfg.terrain.seed = 10
         state = np.random.get_state()
@@ -80,7 +80,7 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(mixed_map
     assert cfg.terrain.required_stair_steps == [3, 4, 6, 7, 8] + [9] * 11
     ordinary_cols = len(names) - 4
     for column, kind in enumerate(names[:ordinary_cols]):
-        levels = np.minimum(np.arange(20), expected_cap(key, kind))
+        levels = np.minimum(np.arange(20), expected_cap(kind))
         np.testing.assert_allclose(terrain.env_origins[:, column, 0], (levels + .5) * 8.)
         if kind.startswith("stairs_"):
             np.testing.assert_allclose(terrain.stair_heights[:, column], .05 + .025 * levels)
@@ -88,7 +88,7 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(mixed_map
             np.testing.assert_allclose(terrain.difficulties[:, column], levels / 10.)
     sdk.discrete_obstacles_terrain.assert_not_called()
     actual_risers = [c.kwargs["step_height"] for c in sdk.pyramid_stairs_terrain.call_args_list]
-    max_riser = .05 + .025 * expected_cap(key, "stairs_up")
+    max_riser = .05 + .025 * expected_cap("stairs_up")
     assert min(actual_risers) == pytest.approx(-max_riser)
     assert max(actual_risers) == pytest.approx(max_riser)
     centers = terrain.tile_centers_xy
@@ -111,15 +111,16 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(mixed_map
         np.testing.assert_allclose(offset, 0. if pit else 3.05, atol=1e-5)
 
 
-def test_v5_preserves_reachable_pit_textures_and_platforms_for_same_seed(mixed_map_builder):
+def test_per_terrain_caps_preserve_reachable_pit_textures_and_platforms_for_same_seed(mixed_map_builder):
+    caps = {"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}
     _, original, _ = mixed_map_builder("g12_v4")
-    cfg, capped, _ = mixed_map_builder("g12_v5")
+    cfg, capped, _ = mixed_map_builder("g12_v4", terrain_max_levels=caps)
     hs = cfg.terrain.horizontal_scale
     for column, kind in enumerate(MIXED_COLUMNS):
         if kind not in ("gravel", "rubble", *PLATFORM_TYPES):
             continue
         size = cfg.terrain.platform_terrain_length if kind in PLATFORM_TYPES else cfg.terrain.terrain_length
-        for level in range(expected_cap("g12_v5", kind) + 1):
+        for level in range(caps.get(kind, expected_cap(kind)) + 1):
             center = capped.tile_centers_xy[level, column]
             np.testing.assert_allclose(center, original.tile_centers_xy[level, column])
             x, y = np.rint((center + cfg.terrain.border_size - size / 2) / hs).astype(int)
@@ -152,7 +153,10 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
         sources.append(cfg.rewards)
     ordinary, platform = sources
     env = mixed
-    assert vars(env.cfg.rewards.scales) == vars(ordinary.scales)
+    expected_ordinary_scales = vars(ordinary.scales).copy()
+    if mixed.experiment_key == "g12_v5":
+        expected_ordinary_scales["hip_action_smoothness"] = -.02
+    assert vars(env.cfg.rewards.scales) == expected_ordinary_scales
     platform_scales = platform.platform_scales.copy()
     platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
     assert env.cfg.rewards.platform_scales == platform_scales
@@ -233,7 +237,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     env.terrain.env_length = 8.
     env.terrain_levels = torch.tensor([10, 18, 18])
     env.terrain_types = torch.arange(3)
-    stair_cap = expected_cap(env.experiment_key, "stairs_up")
+    stair_cap = expected_cap("stairs_up")
     env.terrain_level_counts = torch.tensor([stair_cap + 1, 20, 20])
     env.terrain_origins = torch.zeros(20, 3, 3)
     env.env_origins = torch.zeros(3, 3)
@@ -266,7 +270,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     monkeypatch.setattr(torch, "randint_like", lambda values, high: torch.zeros_like(values))
     monkeypatch.setattr(torch, "rand_like", lambda values, **kwargs: torch.zeros_like(values, **kwargs))
     for kind in ("smooth_slope", "gravel", "rubble"):
-        cap = expected_cap(env.experiment_key, kind)
+        cap = expected_cap(kind)
         env.terrain_level_counts[0] = cap + 1
         env.terrain_levels[0] = cap - 1
         env._update_terrain_curriculum(torch.tensor([0]))
@@ -327,7 +331,7 @@ def test_starts_and_commands_follow_assigned_terrain(mixed):
         is_stair = is_stair_col[env.terrain_types]
         assert env.terrain_types.unique().numel() == len(names)
         assert env.terrain_levels.unique().tolist() == [0]
-        counts = torch.tensor([expected_cap(env.experiment_key, kind) + 1 for kind in names])
+        counts = torch.tensor([expected_cap(kind) + 1 for kind in names])
         torch.testing.assert_close(env.terrain_level_counts, counts[env.terrain_types])
         env.high_platform_mask = high
         env.stair_course = SimpleNamespace(is_stair=is_stair)
@@ -409,7 +413,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
         origins = np.arange(20 * len(names) * 3).reshape(20, len(names), 3)
         play.terrain = SimpleNamespace(column_types=names, env_origins=origins,
                                        tile_centers_xy=origins[:, :, :2])
-        cap = expected_cap(mixed.experiment_key, "stairs_up")
+        cap = expected_cap("stairs_up")
         terrain_cfg.play_stair_level = cap
         play._get_env_origins()
         assert play.terrain_levels.tolist() == [cap]
@@ -426,3 +430,51 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
         np.testing.assert_allclose(terrain.env_origins[0, 0], [1.45 if block else 4.5, 4.5, 0 if block else -height])
         cells = set(np.unique(terrain.height_field_raw))
         assert cells == {0, 151 if block else -151}
+
+
+@pytest.mark.parametrize("mixed", ["g12_v5"], indirect=True)
+def test_v5_hip_penalty_uses_the_executed_command_action_history_and_terrain(mixed):
+    env = mixed
+    # (vx, vy, yaw), episode control step, platform flag, expected active penalty.
+    cases = [
+        ((0.20, -0.20, 0.), 3, False, True),
+        ((0., 0.30, 0.), 3, False, True),
+        ((0.15, 0., -0.25), 3, False, True),
+        ((0., 0., 0.25), 3, False, True),
+        ((0., 0.19, 0.), 3, False, False),
+        ((0.31, 0.30, 0.), 3, False, False),
+        ((0.16, 0., 0.5), 3, False, False),
+        ((0., 0., 0.24), 3, False, False),
+        ((0., 0., 0.), 3, False, False),
+        ((0., 0.30, 0.), 1, False, False),
+        ((0., 0.30, 0.), 2, False, False),
+        ((0., 0.30, 0.), 3, True, False),
+    ]
+    env.num_envs = len(cases)
+    env.commands = torch.tensor([cmd for cmd, _, _, _ in cases])
+    env.envs_steps_buf = torch.tensor([step for _, step, _, _ in cases]) * env.cfg.control.decimation
+    env.high_platform_mask = torch.tensor([platform for _, _, platform, _ in cases])
+    env.actions = torch.zeros(env.num_envs, 16)
+    env.last_last_actions = torch.zeros_like(env.actions)
+    env.last_actions = torch.zeros_like(env.actions)
+    env.last_actions[:, ::4] = -0.5
+    env.cfg.normalization.clip_actions = 1.
+    env.rew_buf = torch.zeros(env.num_envs)
+    name = "hip_action_smoothness"
+    env.reward_scales = {name: getattr(env.cfg.rewards.scales, name)}
+    env.platform_scales = {"tracking_lin_vel": env.cfg.rewards.platform_scales["tracking_lin_vel"] * env.dt}
+    env.base_lin_vel = torch.zeros(env.num_envs, 3)
+    env._prepare_reward_function()
+
+    actions = torch.ones_like(env.actions) * 2.  # clipped to 1 by the real action setter
+    env._store_actions(actions)
+    env.commands.zero_()  # next command sampled before reward calculation
+    env.compute_reward()
+    active = torch.tensor([active for _, _, _, active in cases])
+    # Each of four hips has a second difference of 1 - 2*(-0.5) + 0 = 2.
+    torch.testing.assert_close(env.episode_sums[name], active.float() * 16 * (-0.02 * env.dt))
+
+    env.commands[:, 1] = 0.30
+    actions[:, ::4] = -1.  # constant hip velocity, despite changes in non-hip actions
+    env._store_actions(actions)
+    torch.testing.assert_close(env._reward_hip_action_smoothness(), torch.zeros_like(env.rew_buf))

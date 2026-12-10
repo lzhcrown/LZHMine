@@ -71,6 +71,15 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             due &= ~self.stair_course.is_stair
         return due
 
+    def _store_actions(self, actions):
+        super()._store_actions(actions)
+        if "hip_action_smoothness" in self.reward_scales:
+            # Reward the command the policy saw, even if the callback resamples it this step.
+            vx, vy, yaw_rate = self.commands[:, :3].abs().unbind(dim=1)
+            lateral = (vy >= 0.20) & (vy >= vx)
+            turning_in_place = (self.commands[:, :2].norm(dim=1) <= 0.15) & (yaw_rate >= 0.25)
+            self.hip_smoothing_command = lateral | turning_in_place
+
     def _post_physics_step_callback(self):
         self._resample_commands(self._commands_due().nonzero(as_tuple=False).flatten())
         self.measured_heights = self._get_heights()

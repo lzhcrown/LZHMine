@@ -56,7 +56,7 @@ done
 
 组名可用 `g0_mlp`、`g1_student_moe`、`g2_actor_moe`、`g3_student_actor_moe`、`g4_critic_moe`、`g5_student_critic_moe`、`g6_actor_critic_moe`、`g7_all_moe`，或 `all`。楼梯课程、高台专训与 G12 混合训练分别使用 `--group g7_v1`、`--group g7_v2` 和 `--group g12_v1`。只看一个高台时指定单个名称，例如 `--terrain-types platform_110cm`。
 
-评测 G12 v5 的 35 cm 楼梯课程时，用 `--group g12_v5 --checkpoint-path <本次训练的模型路径>` 选择新模型。使用 `--terrain-types stairs_convex_35cm,stairs_concave_35cm` 可测试两种固定楼梯。
+评测 G12 v5 髋关节平滑奖励对楼梯通过能力的影响时，用 `--group g12_v5 --checkpoint-path <本次训练的模型路径>` 选择微调模型，并与初始化它的 v4 模型使用相同的地形、指令和种子。使用 `--terrain-types stairs_convex_35cm,stairs_concave_35cm` 可比较两种固定楼梯。
 
 G7 楼梯课程策略使用 `--group g7_v1`。独立评测使用固定速度和检查点保存的默认目标净高，新训练的模型使用 0.52 m。下例选择单阶高 25 cm 的凸形楼梯，对应 11 级训练课程的第 8 级，第 10 级为 30 cm。要回放 25 cm 的训练地形，请使用该课程训练的检查点，运行 `.venv/bin/python experiments/g7_v1/play.py --stair_level 8 --stair_direction up --command_x 0.6 --no_export`。旧课程检查点按自身保存的等级范围回放，其训练上限为 20 cm，25 cm 固定地形可用于评测这些模型在更高台阶上的表现。
 
