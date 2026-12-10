@@ -267,12 +267,13 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert single_cfg == dual_cfg
     v5_env, v5_train = cpu_task_registry.get_cfgs(v5_task)
     expected_v5 = copy.deepcopy(expected_v4)
-    expected_v5["rewards"]["scales"]["hip_action_smoothness"] = -.02
+    expected_v5["rewards"]["scales"].update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
+    expected_v5["rewards"]["platform_scales"]["smoothness"] = -.01
     assert config_dict(cpu_task_registry, v5_env) == expected_v5
     for section in ("policy", "algorithm"):
         assert config_dict(cpu_task_registry, getattr(v5_train, section)) == config_dict(
             cpu_task_registry, getattr(v4_train, section))
-    assert v5_train.runner.experiment_revision == "v4_hip_action_smoothness"
+    assert v5_train.runner.experiment_revision == "v4_platform_smoothness_hip_0p01"
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -459,6 +460,8 @@ def test_mixed_and_archived_entry_points_require_their_own_revision(key):
     ("g12_v4", "m20_posture_height_0p53"),
     ("g12_v5", "m20_posture_height_0p53_run_still_0p06"),
     ("g12_v5", "v4_stairs12_gravel8_rubble8"),
+    ("g12_v5", "v4_hip_action_smoothness"),
+    ("g12_v5", "v4_hip_action_smoothness_rates_0p01"),
 ])
 def test_earlier_height_conditioned_revisions_can_be_used_for_inference(key, revision):
     from experiments.registry import validate_experiment_revision

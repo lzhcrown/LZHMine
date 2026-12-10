@@ -154,10 +154,11 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     ordinary, platform = sources
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
-    if mixed.experiment_key == "g12_v5":
-        expected_ordinary_scales["hip_action_smoothness"] = -.02
-    assert vars(env.cfg.rewards.scales) == expected_ordinary_scales
     platform_scales = platform.platform_scales.copy()
+    if mixed.experiment_key == "g12_v5":
+        expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
+        platform_scales["smoothness"] = -.01
+    assert vars(env.cfg.rewards.scales) == expected_ordinary_scales
     platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
     assert env.cfg.rewards.platform_scales == platform_scales
     target = TARGET_HEIGHT[mixed.experiment_key]
@@ -433,7 +434,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 
 
 @pytest.mark.parametrize("mixed", ["g12_v5"], indirect=True)
-def test_v5_hip_penalty_uses_the_executed_command_action_history_and_terrain(mixed):
+def test_v5_action_penalties_use_the_executed_command_action_history_and_terrain(mixed):
     env = mixed
     # (vx, vy, yaw), episode control step, platform flag, expected active penalty.
     cases = [
@@ -458,12 +459,16 @@ def test_v5_hip_penalty_uses_the_executed_command_action_history_and_terrain(mix
     env.last_last_actions = torch.zeros_like(env.actions)
     env.last_actions = torch.zeros_like(env.actions)
     env.last_actions[:, ::4] = -0.5
+    env.last_last_actions[:, 1::4] = 0.5
+    # Joint angles and targets stay fixed while the action history changes.
+    env.dof_pos = torch.zeros_like(env.actions)
+    env.joint_pos_target = env.last_joint_pos_target = env.last_last_joint_pos_target = env.dof_pos
     env.cfg.normalization.clip_actions = 1.
     env.rew_buf = torch.zeros(env.num_envs)
-    name = "hip_action_smoothness"
-    env.reward_scales = {name: getattr(env.cfg.rewards.scales, name)}
-    env.platform_scales = {"tracking_lin_vel": env.cfg.rewards.platform_scales["tracking_lin_vel"] * env.dt}
-    env.base_lin_vel = torch.zeros(env.num_envs, 3)
+    names = ("hip_action_smoothness", "smoothness", "action_rate")
+    env.reward_scales = {name: getattr(env.cfg.rewards.scales, name) for name in names}
+    env.platform_scales = {name: scale * env.dt for name, scale in env.cfg.rewards.platform_scales.items()
+                           if name in names}
     env._prepare_reward_function()
 
     actions = torch.ones_like(env.actions) * 2.  # clipped to 1 by the real action setter
@@ -472,7 +477,12 @@ def test_v5_hip_penalty_uses_the_executed_command_action_history_and_terrain(mix
     env.compute_reward()
     active = torch.tensor([active for _, _, _, active in cases])
     # Each of four hips has a second difference of 1 - 2*(-0.5) + 0 = 2.
-    torch.testing.assert_close(env.episode_sums[name], active.float() * 16 * (-0.02 * env.dt))
+    torch.testing.assert_close(env.episode_sums["hip_action_smoothness"] / env.dt, active.float() * 16 * -.01)
+    # First differences are 1.5 for the hips and 1 for all other actions.
+    action_rate = torch.where(env.high_platform_mask, -.011, -.01)
+    torch.testing.assert_close(env.episode_sums["action_rate"] / env.dt, 21 * action_rate)
+    # Second differences for each leg are [2, 1.5, 1, 1] on both terrains.
+    torch.testing.assert_close(env.episode_sums["smoothness"] / env.dt, torch.full_like(env.rew_buf, 33 * -.01))
 
     env.commands[:, 1] = 0.30
     actions[:, ::4] = -1.  # constant hip velocity, despite changes in non-hip actions

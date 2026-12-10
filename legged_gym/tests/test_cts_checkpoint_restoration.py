@@ -143,16 +143,19 @@ def test_v6_checkpoint_requires_task_observations_only_for_archived_revision(act
         validate_cts_checkpoint(checkpoint)
 
 
-@pytest.mark.parametrize(("caps", "counts", "run_still"), [
-    (None, [16, 16, 11, 11], -.06),
-    ({"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}, [13, 13, 9, 9], -.07),
+@pytest.mark.parametrize(("caps", "counts", "run_still", "hip_scale"), [
+    (None, [16, 16, 11, 11], -.06, None),
+    ({"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}, [13, 13, 9, 9], -.07, None),
+    (None, [16, 16, 11, 11], -.07, -.02),
 ])
 def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
-        actual_config_module, cpu_task_registry, caps, counts, run_still):
+        actual_config_module, cpu_task_registry, caps, counts, run_still, hip_scale):
     old = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment("g12_v4").configure_environment(old)
     saved = config_dict(cpu_task_registry, old)
     saved["rewards"]["platform_scales"]["run_still"] = run_still
+    if hip_scale is not None:
+        saved["rewards"]["scales"].update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=hip_scale)
     if caps is None:
         saved["terrain"].pop("terrain_max_levels", None)
     else:
@@ -162,8 +165,9 @@ def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
     get_experiment("g12_v5").configure_environment(target)
     kinds = ("stairs_up", "stairs_down", "gravel", "rubble")
     assert [terrain_level_count(target.terrain, kind) for kind in kinds] == [16, 16, 11, 11]
-    assert target.rewards.scales.hip_action_smoothness == -.02
+    assert target.rewards.scales.hip_action_smoothness == -.01
+    assert target.rewards.platform_scales["smoothness"] == -.01
     cpu_task_registry.restore_environment_config(target, saved)
     assert [terrain_level_count(target.terrain, kind) for kind in kinds] == counts
-    assert getattr(target.rewards.scales, "hip_action_smoothness", 0.) == 0.
-    assert target.rewards.platform_scales["run_still"] == run_still
+    assert getattr(target.rewards.scales, "hip_action_smoothness", None) == hip_scale
+    assert target.rewards.platform_scales == saved["rewards"]["platform_scales"]
