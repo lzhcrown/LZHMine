@@ -96,11 +96,16 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         down = (short | failed) & ~up
         levels = self.terrain_levels[ids] + up.long() - down.long()
         # This distance rule grades non-stairs; stair levels below use supported landings.
-        ordinary_cap = getattr(self.cfg.terrain, "ordinary_max_level", None)
-        if ordinary_cap is None:
-            ordinary_cap = len(self.cfg.terrain.required_stair_steps) - 1
-        count = min(self.max_terrain_level, ordinary_cap + 1)
-        levels = torch.where(levels >= count, torch.randint_like(levels, count), levels.clamp_min(0))
+        if getattr(self.cfg.terrain, "terrain_max_levels", None):
+            count = self.terrain_level_counts[ids]
+            random_levels = (torch.rand_like(levels, dtype=torch.float32) * count).long()
+        else:
+            ordinary_cap = getattr(self.cfg.terrain, "ordinary_max_level", None)
+            if ordinary_cap is None:
+                ordinary_cap = len(self.cfg.terrain.required_stair_steps) - 1
+            count = min(self.max_terrain_level, ordinary_cap + 1)
+            random_levels = torch.randint_like(levels, count)
+        levels = torch.where(levels >= count, random_levels, levels.clamp_min(0))
         course = self.stair_course
         if course is not None:
             unstable = -self.projected_gravity[ids, 2] < .85

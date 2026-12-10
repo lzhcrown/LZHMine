@@ -1,19 +1,19 @@
 # g2_actor_moe：仅 Actor MoE
 
-本组属于学生编码器（S）、Actor（A）、Critic（C）的八组完整组合消融，开关为 **(S, A, C) = (0, 1, 0)**。教师编码器始终使用 MLP；所有组均保持 CTS 教师—学生联合训练。
+本组在 G12 v4 混合地形上对照学生编码器（S）、Actor（A）和 Critic（C）的结构，开关为 **(S, A, C) = (0, 1, 0)**。教师编码器采用 MLP，教师与学生并行训练。
 
 | 模块 | 本组结构 | 输入／输出 |
 |---|---|---|
-| 教师编码器 | MLP | 295 → 32 |
-| 学生编码器 | MLP | 228 → 32 |
-| Actor | 8 专家 MoE | 89 → 16 |
-| Critic | MLP | 327 → 1 |
+| 教师编码器 | MLP | 296 → 32 |
+| 学生编码器 | MLP | 232 → 32 |
+| Actor | 8 专家 MoE | 90 → 16 |
+| Critic | MLP | 328 → 2 |
 
 学生编码器使用普通 MLP，仍通过同一状态的教师 latent MSE 蒸馏学习，并进行 L2 归一化；没有学生专家或门控，专家使用均衡项不适用。
 
 所有 MoE 都使用共享专家特征主干、独立输出头和本模块自己的门控，采用全部专家的稠密软加权。不同模块不共享门控，专家编号没有预设对应关系。Actor 和 Critic 的 MoE 不额外添加均衡或门控熵辅助损失。Critic 只在训练时使用，不进入部署策略。
 
-本组 [config.py](config.py) 只覆盖六个结构开关及日志元数据。观测、网络隐藏层宽度配置、奖励、地形课程、机器人动力学、PPO 和蒸馏超参数共用 [公共配置](../../legged_gym/envs/nezha/nezha_moe_cts_config.py)。基准组为 [g1_student_moe](../g1_student_moe/README.md)，本组不会改变公共超参数。不同结构的参数量可能不同，该组合实验不等同于参数量匹配实验。
+地形、课程升降级、常规与高台奖励、指令、控制器及训练预算均沿用 [G12 v4 配置](../g12_v4/config.py)。学生读取包含目标净高指令的四帧历史（58 × 4）。Critic 输出常规和高台两项价值，训练时按样本的任务编号选取。各组网络类型与专家数见上表，隐藏层宽度沿用原配置。
 
 ## 训练与续训
 
@@ -21,7 +21,7 @@
 
 ```bash
 .venv/bin/python experiments/g2_actor_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10
+  --from_scratch --headless --max_iterations 20000 --num_envs 4096 --seed 10
 ```
 
 日志保存到 `logs/nezha_moe_cts/g2_actor_moe/<实际运行目录>/`，每 1000 轮保存 checkpoint，正常结束时另存最后一轮。公平对照应使用相同的训练步数、并行环境数和配对种子，并从零开始。
@@ -41,7 +41,7 @@
   --checkpoint 20000
 ```
 
-本组入口在续训、play 和导出时检查学生、Actor、Critic 类型及各自专家数量。默认最新模型查找仅搜索本组日志；结构不同的 checkpoint 会被拒绝。
+续训时选择本组使用当前 G12 v4 课程训练的检查点。旧 WF 检查点使用 228 维学生历史和单个价值输出，训练曲线应单独比较。
 
 ## 学生评估、导出与 MuJoCo
 
@@ -58,7 +58,7 @@ play 默认导出学生编码器及共享 Actor；使用 `--no_export` 可跳过
   --checkpoint /home/bit/LZHMine/logs/nezha_moe_cts/g2_actor_moe/实际运行目录/model_20000.pt
 ```
 
-输出默认位于 `deploy/deploy_mujoco/nezha/policy/g2_actor_moe.pt`，输入为 `[N, 228]`、输出为 `[N, 16]`。教师与 Critic 不进入导出模型。
+输出默认位于 `deploy/deploy_mujoco/nezha/policy/g2_actor_moe.pt`，输入为 `[N, 232]`、输出为 `[N, 16]`。教师与 Critic 不进入导出模型。
 
 在 [MuJoCo 配置文件](../../deploy/deploy_mujoco/configs/nezha_moe_cts.yaml) 中将 `policy_path` 设为 `nezha/policy/g2_actor_moe.pt`，然后从仓库根目录启动。
 

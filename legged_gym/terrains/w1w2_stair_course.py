@@ -112,10 +112,13 @@ class StairCourse:
         up = practiced & completed & mature & ~failed
         down = practiced & (failed | ((self.best[ids] < 1) & ~completed)) & ~up
         last_level = min(e.max_terrain_level, len(self.required_steps)) - 1
+        level_counts = getattr(e, "terrain_level_counts", None)
+        if level_counts is not None:
+            last_level = (level_counts[ids] - 1).clamp_max(last_level)
         self.last_promoted[ids] = up & (levels < last_level)
         self.last_demoted[ids] = down & (levels > 0)
         self.last_failed[ids] = failed
-        return (levels + up.long() - down.long()).clamp(0, last_level)
+        return (levels + up.long() - down.long()).clamp_min(0).clamp_max(last_level)
 
     def stall_penalty(self):
         e = self.env

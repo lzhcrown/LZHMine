@@ -12,8 +12,11 @@ import pytest
 import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
-from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, configure_experiment, export_path, get_experiment
-from experiments.common import export_main
+from experiments.registry import (
+    EXPERIMENT_KEYS, G12_V4_ABLATION_KEYS, LEGACY_EXPERIMENT_KEYS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+    configure_experiment, export_path, get_experiment,
+)
+from experiments.common import export_main, inference_experiment_config
 from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
 from legged_gym.scripts import export_nezha_moe_cts as export_script
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
@@ -33,6 +36,7 @@ GROUPS = {
     "g6_actor_critic_moe": ("mlp", "moe", "moe"),
     "g7_all_moe": ("moe", "moe", "moe"),
 }
+VALUE_CONTROL_GROUPS = ("g12_v4", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT)
 STRUCTURE_FIELDS = (
     "student_encoder_type", "expert_num", "actor_type", "actor_expert_num",
     "critic_type", "critic_expert_num",
@@ -40,7 +44,7 @@ STRUCTURE_FIELDS = (
 
 
 def expected_policy(key):
-    student, actor, critic = GROUPS[key]
+    student, actor, critic = ("moe", "moe", "moe") if key in VALUE_CONTROL_GROUPS else GROUPS[key]
     return {
         "student_encoder_type": student, "expert_num": 8 if student == "moe" else 0,
         "actor_type": actor, "actor_expert_num": 8 if actor == "moe" else 0,
@@ -56,8 +60,7 @@ def small_cpu_thread_pool():
     torch.set_num_threads(previous)
 
 
-@pytest.fixture
-def actual_config_module(monkeypatch):
+def load_config_module(monkeypatch):
     """Load actual configuration files without importing simulator classes."""
     env_dir = Path(__file__).resolve().parents[1] / "envs"
     for suffix, directory in (("", env_dir), (".base", env_dir / "base"),
@@ -79,6 +82,11 @@ def actual_config_module(monkeypatch):
     return module
 
 
+@pytest.fixture
+def actual_config_module(monkeypatch):
+    return load_config_module(monkeypatch)
+
+
 def config_dict(cpu_task_registry, value):
     helpers_name = type(cpu_task_registry).__module__.rsplit(".", 1)[0] + ".helpers"
     return copy.deepcopy(sys.modules[helpers_name].class_to_dict(value))
@@ -88,13 +96,17 @@ def test_complete_factorial_only_changes_structure_and_run_metadata(actual_confi
     assert tuple(LEGACY_EXPERIMENT_KEYS) == tuple(GROUPS)
     base = actual_config_module.NezhaMoECTSCfgPPO()
     initial = config_dict(cpu_task_registry, base)
+    assert tuple(G12_V4_ABLATION_KEYS) == tuple(GROUPS)[:-1]
     common = []
-    for key in GROUPS:
+    for key in (*G12_V4_ABLATION_KEYS, "g12_v4"):
         experiment = get_experiment(key)
         assert experiment.TASK_NAME == "nezha_cts_" + key
-        assert experiment.POLICY == expected_policy(key)
+        structure = expected_policy("g7_all_moe" if key == "g12_v4" else key)
+        assert {f: experiment.POLICY[f] for f in STRUCTURE_FIELDS} == structure
         value = config_dict(cpu_task_registry, configure_experiment(base, key))
-        assert {field: value["policy"][field] for field in STRUCTURE_FIELDS} == expected_policy(key)
+        assert {field: value["policy"][field] for field in STRUCTURE_FIELDS} == structure
+        assert value["policy"]["critic_task_count"] == 2
+        assert value["runner"]["experiment_revision"] == get_experiment("g12_v4").RUNNER["experiment_revision"]
         assert value["runner"]["experiment_key"] == key
         assert value["runner"]["experiment_name"] == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
@@ -174,7 +186,8 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
-        "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
+        "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5",
+        PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -182,18 +195,20 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     mixed_task = get_experiment("g12_v2").TASK_NAME
     posture_task = get_experiment("g12_v3").TASK_NAME
     height_task = get_experiment("g12_v4").TASK_NAME
+    single_task = get_experiment(PLATFORM_V4_SINGLE_VALUE_EXPERIMENT).TASK_NAME
     v5_task = get_experiment("g12_v5").TASK_NAME
-    v6_task = get_experiment("g12_v6").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert cpu_task_registry.get_task_class(posture_task) is MixedEnv
     assert cpu_task_registry.get_task_class(height_task) is MixedEnv
+    assert cpu_task_registry.get_task_class(single_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v5_task) is MixedEnv
-    assert cpu_task_registry.get_task_class(v6_task) is MixedEnv
-    specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, posture_task, height_task, v5_task, v6_task}
-    assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks)
+    specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, posture_task, height_task, single_task, v5_task}
+    ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
+    assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
+    assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
     general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
     platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
@@ -239,18 +254,25 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert config_dict(cpu_task_registry, v4_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert v4_train.runner.experiment_key == "g12_v4"
     assert v4_train.runner.experiment_revision == "m20_posture_height_0p53_run_still_0p07"
+    single_env, single_train = cpu_task_registry.get_cfgs(single_task)
+    assert config_dict(cpu_task_registry, single_env) == expected_v4
+    single_cfg = config_dict(cpu_task_registry, single_train)
+    dual_cfg = config_dict(cpu_task_registry, v4_train)
+    assert dual_cfg["policy"]["critic_task_count"] == 2
+    dual_cfg["policy"]["critic_task_count"] = 1
+    for field in ("experiment_key", "experiment_name", "experiment_revision", "run_name",
+                  "wandb_group", "wandb_tags", "wandb_notes"):
+        single_cfg["runner"].pop(field)
+        dual_cfg["runner"].pop(field)
+    assert single_cfg == dual_cfg
     v5_env, v5_train = cpu_task_registry.get_cfgs(v5_task)
-    v6_env, v6_train = cpu_task_registry.get_cfgs(v6_task)
-    for previous_env, env, train, run_still, revision in (
-        (v4_env, v5_env, v5_train, -.06, "m20_posture_height_0p53_run_still_0p06"),
-        (v5_env, v6_env, v6_train, -.08, "m20_posture_height_0p53_run_still_0p08"),
-    ):
-        expected_env = config_dict(cpu_task_registry, previous_env)
-        expected_env["rewards"]["platform_scales"]["run_still"] = run_still
-        assert config_dict(cpu_task_registry, env) == expected_env
-        assert config_dict(cpu_task_registry, train.policy) == config_dict(cpu_task_registry, v4_train.policy)
-        assert config_dict(cpu_task_registry, train.algorithm) == config_dict(cpu_task_registry, v4_train.algorithm)
-        assert train.runner.experiment_revision == revision
+    expected_v5 = copy.deepcopy(expected_v4)
+    expected_v5["terrain"]["terrain_max_levels"] = {"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}
+    assert config_dict(cpu_task_registry, v5_env) == expected_v5
+    for section in ("policy", "algorithm"):
+        assert config_dict(cpu_task_registry, getattr(v5_train, section)) == config_dict(
+            cpu_task_registry, getattr(v4_train, section))
+    assert v5_train.runner.experiment_revision == "v4_stairs12_gravel8_rubble8"
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -261,24 +283,26 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
             assert cfg.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.20, .70]
     for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train),
                      ("g12_v2", mixed_train), ("g12_v3", v3_train), ("g12_v4", v4_train),
-                     ("g12_v5", v5_train), ("g12_v6", v6_train)):
+                     ("g12_v5", v5_train),
+                     (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
     assert not getattr(general_env.rewards, "platform_scales", None)
-    unchanged = []
-    for key in GROUPS:
+    for key in G12_V4_ABLATION_KEYS:
         env, train = cpu_task_registry.get_cfgs(get_experiment(key).TASK_NAME)
-        unchanged.append(config_dict(cpu_task_registry, env))
+        assert config_dict(cpu_task_registry, env) == expected_v4
         assert {field: getattr(train.policy, field) for field in STRUCTURE_FIELDS} == expected_policy(key)
-    assert all(env == unchanged[0] for env in unchanged)
+        assert train.policy.critic_task_count == 2
+    assert general_env.env.num_one_step_observations == 57
+    assert getattr(general_train.policy, "critic_task_count", 1) == 1
     env, train = cpu_task_registry.get_cfgs(get_experiment("g0_mlp").TASK_NAME)
     env.commands.ranges.lin_vel_x[0] = -99.0
     env.terrain.wf_sub_terrains.clear()
     train.policy.student_encoder_hidden_dims.append(17)
-    for key in GROUPS:
+    for key in (*G12_V4_ABLATION_KEYS, "g12_v4"):
         fresh_env, fresh_train = cpu_task_registry.get_cfgs(get_experiment(key).TASK_NAME)
-        assert config_dict(cpu_task_registry, fresh_env) == unchanged[0]
+        assert config_dict(cpu_task_registry, fresh_env) == expected_v4
         assert fresh_train.policy.student_encoder_hidden_dims == [512, 256, 256]
 
 
@@ -393,7 +417,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
-    ("g12_v4", None), ("g12_v5", None), ("g12_v6", None),
+    ("g12_v4", None), ("g12_v5", None),
 ])
 def test_archived_checkpoint_requires_matching_task_and_environment(key, revision):
     from experiments.registry import validate_archived_checkpoint
@@ -403,7 +427,7 @@ def test_archived_checkpoint_requires_matching_task_and_environment(key, revisio
         runner["experiment_revision"] = revision
     checkpoint = {"train_config": {"runner": runner}, "environment_config": {"env": {}}}
     validate_archived_checkpoint(key, checkpoint)
-    other_key = "g12_v5" if key == "g12_v6" else "g12_v6"
+    other_key = "g12_v4" if key == "g12_v5" else "g12_v5"
     with pytest.raises(ValueError, match="original " + other_key):
         validate_archived_checkpoint(other_key, checkpoint)
     if revision is not None:
@@ -416,7 +440,7 @@ def test_archived_checkpoint_requires_matching_task_and_environment(key, revisio
         validate_archived_checkpoint(key, checkpoint)
 
 
-@pytest.mark.parametrize("key", ["g12_v4", "g12_v5", "g12_v6"])
+@pytest.mark.parametrize("key", ["g12_v4", "g12_v5"])
 def test_mixed_and_archived_entry_points_require_their_own_revision(key):
     from experiments.registry import validate_archived_checkpoint, validate_experiment_revision
 
@@ -431,17 +455,21 @@ def test_mixed_and_archived_entry_points_require_their_own_revision(key):
         validate_archived_checkpoint(key, checkpoint)
 
 
-def test_earlier_height_conditioned_v4_can_be_used_for_inference():
+@pytest.mark.parametrize(("key", "revision"), [
+    ("g12_v4", "m20_posture_height_0p53"),
+    ("g12_v5", "m20_posture_height_0p53_run_still_0p06"),
+])
+def test_earlier_height_conditioned_revisions_can_be_used_for_inference(key, revision):
     from experiments.registry import validate_experiment_revision
 
-    runner = {"experiment_key": "g12_v4", "experiment_revision": "m20_posture_height_0p53"}
+    runner = {"experiment_key": key, "experiment_revision": revision}
     checkpoint = {"train_config": {"runner": runner}}
-    validate_experiment_revision("g12_v4", checkpoint, allow_archived=True)
+    validate_experiment_revision(key, checkpoint, allow_archived=True)
     with pytest.raises(ValueError, match="earlier revision"):
-        validate_experiment_revision("g12_v4", checkpoint)
+        validate_experiment_revision(key, checkpoint)
 
 
-@pytest.mark.parametrize("legacy_group", ["g12_v4", "g12_v5", "g12_v6"])
+@pytest.mark.parametrize("legacy_group", ["g12_v4", "g12_v5"])
 def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, legacy_group):
     from experiments import play_all
     from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS
@@ -454,7 +482,7 @@ def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, leg
 
     def load_checkpoint(path):
         key = Path(path).parent.name
-        assert key in ("g12_v4", "g12_v5", "g12_v6")
+        assert key in ("g12_v4", "g12_v5")
         runner = {"experiment_key": key} if key == legacy_group else get_experiment(key).RUNNER
         return {"train_config": {"runner": runner}}
 
@@ -471,7 +499,7 @@ def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, leg
     assert calls == expected
 
 
-@pytest.mark.parametrize("key", ["g12_v4", "g12_v5", "g12_v6"])
+@pytest.mark.parametrize("key", ["g12_v4", "g12_v5"])
 def test_batch_play_reports_a_corrupt_mixed_checkpoint(tmp_path, monkeypatch, capsys, key):
     from experiments import play_all
 
@@ -503,45 +531,66 @@ def test_upload_competes_with_newest_training_run(tmp_path, monkeypatch):
 def experiment_checkpoints(tmp_path_factory):
     """Run real PPO and distillation before exercising persistence boundaries."""
     root = tmp_path_factory.mktemp("cts_experiment_checkpoints")
+    with pytest.MonkeyPatch.context() as patch:
+        mixed_cfg = load_config_module(patch).NezhaMoECTSCfg()
+        get_experiment("g12_v4").configure_environment(mixed_cfg)
+
+    class MixedVectorEnv(FakeVectorEnv):
+        num_one_step_obs = mixed_cfg.env.num_one_step_observations
+        num_obs = mixed_cfg.env.num_observations
+        num_privileged_obs = mixed_cfg.env.num_privileged_obs
+
+        def __init__(self):
+            super().__init__()
+            self.observation_config = mixed_cfg.env.observation_config
+            self.high_platform_mask = torch.arange(self.num_envs) % 2 == 0
+
     result = {}
-    specifications = {key: expected_policy(key) for key in GROUPS}
+    trained_groups = (*GROUPS, *VALUE_CONTROL_GROUPS)
+    specifications = {key: get_experiment(key).POLICY for key in trained_groups}
     for field in ("expert_num", "actor_expert_num", "critic_expert_num"):
         specifications[field + "_4"] = {**expected_policy("g7_all_moe"), field: 4}
+    for key in ("g1_student_moe", "g3_student_actor_moe"):
+        specifications["legacy_" + key] = expected_policy(key)
     for i, (label, policy_config) in enumerate(specifications.items()):
         torch.manual_seed(100 + i)
         settings = runner_config()
         settings["policy"].update(policy_config)
+        if label in trained_groups:
+            settings["runner"].update(get_experiment(label).RUNNER)
+        elif label == "legacy_g3_student_actor_moe":
+            settings["runner"]["experiment_key"] = "g3_student_actor_moe"
         settings["runner"].update(
             run_name="original_" + label,
             wandb_tags=["saved-checkpoint", label], wandb_notes="Prior run metadata",
         )
-        runner = MoECTSOnPolicyRunner(FakeVectorEnv(), settings)
+        env = MixedVectorEnv() if label in (*G12_V4_ABLATION_KEYS, *VALUE_CONTROL_GROUPS) else FakeVectorEnv()
+        runner = MoECTSOnPolicyRunner(env, settings)
         runner.learn(1)
         path = root / (label + ".pt")
         runner.save(path)
+        if label.startswith("legacy_"):
+            checkpoint = cts_checkpoint.load_cts_checkpoint(path)
+            for section in (checkpoint["policy_config"], checkpoint["train_config"]["policy"]):
+                for field in ("student_encoder_type", "critic_type", "critic_expert_num"):
+                    section.pop(field, None)
+                if label == "legacy_g1_student_moe":
+                    section.pop("actor_type", None)
+                    section.pop("actor_expert_num", None)
+            torch.save(checkpoint, path)
         result[label] = (path, runner)
-    for key in ("g1_student_moe", "g3_student_actor_moe"):
-        source, runner = result[key]
-        checkpoint = cts_checkpoint.load_cts_checkpoint(source)
-        for section in (checkpoint["policy_config"], checkpoint["train_config"]["policy"]):
-            for field in ("student_encoder_type", "critic_type", "critic_expert_num"):
-                section.pop(field, None)
-            if key == "g1_student_moe":
-                section.pop("actor_type", None)
-                section.pop("actor_expert_num", None)
-        path = root / ("legacy_" + key + ".pt")
-        torch.save(checkpoint, path)
-        result["legacy_" + key] = (path, runner)
     return result
 
 
 MISMATCHES = (
-    ("g0_mlp", "g1_student_moe", "student_encoder_type"),
-    ("g1_student_moe", "g0_mlp", "student_encoder_type"),
-    ("g0_mlp", "g2_actor_moe", "actor_type"),
-    ("g2_actor_moe", "g0_mlp", "actor_type"),
-    ("g0_mlp", "g4_critic_moe", "critic_type"),
-    ("g4_critic_moe", "g0_mlp", "critic_type"),
+    ("g12_v4", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, "experiment_key|checkpoint from"),
+    (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, "g12_v4", "experiment_key|checkpoint from"),
+    ("g0_mlp", "g1_student_moe", "checkpoint from g0_mlp"),
+    ("g1_student_moe", "g0_mlp", "checkpoint from g1_student_moe"),
+    ("g0_mlp", "g2_actor_moe", "checkpoint from g0_mlp"),
+    ("g2_actor_moe", "g0_mlp", "checkpoint from g2_actor_moe"),
+    ("g0_mlp", "g4_critic_moe", "checkpoint from g0_mlp"),
+    ("g4_critic_moe", "g0_mlp", "checkpoint from g4_critic_moe"),
     ("g7_all_moe", "expert_num_4", "expert_num"),
     ("g7_all_moe", "actor_expert_num_4", "actor_expert_num"),
     ("g7_all_moe", "critic_expert_num_4", "critic_expert_num"),
@@ -570,19 +619,22 @@ def test_explicit_resume_rejects_mismatched_structure_before_allocating_or_resto
     assert not hasattr(args, "cts_resume_path")
 
 
-@pytest.mark.parametrize("key", GROUPS)
+@pytest.mark.parametrize("key", (*GROUPS, *VALUE_CONTROL_GROUPS))
 def test_each_group_trains_resumes_both_optimizers_and_exports(
         tmp_path, monkeypatch, cpu_task_registry, experiment_checkpoints, key):
     path, original = experiment_checkpoints[key]
     checkpoint = cts_checkpoint.load_cts_checkpoint(path)
     expected = expected_policy(key)
     assert {field: checkpoint["policy_config"][field] for field in STRUCTURE_FIELDS} == expected
-    cts_checkpoint.validate_checkpoint_policy(checkpoint, expected)
+    assert checkpoint["policy_config"]["critic_task_count"] == (2 if key in (*G12_V4_ABLATION_KEYS, "g12_v4") else 1)
+    task, policy_cfg = inference_experiment_config(key, checkpoint)
+    assert task == get_experiment(key).TASK_NAME
+    cts_checkpoint.validate_checkpoint_policy(checkpoint, policy_cfg)
     config = training_config(key, str(path))
     config.policy.actor_hidden_dims = [64]  # Saved widths are authoritative on resume.
     cpu_task_registry.register("test", FakeVectorEnv, SimpleNamespace(), config)
     restored, restored_config = cpu_task_registry.make_alg_runner(
-        FakeVectorEnv(), "test", args=training_args(), log_root=str(tmp_path / "resume"),
+        type(original.env)(), "test", args=training_args(), log_root=str(tmp_path / "resume"),
     )
     assert restored_config.runner.experiment_key == key
     assert restored_config.runner.experiment_name == get_experiment(key).RUNNER["experiment_name"]
@@ -600,6 +652,9 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
     events = EventAccumulator(restored.log_dir).Reload()
     tags = events.Tags()["scalars"]
     assert "Loss/mean_latent_loss" in tags
+    if key in VALUE_CONTROL_GROUPS:
+        for task in ("ordinary", "high_platform"):
+            assert events.Scalars(f"Value/{task}/samples")[-1].value > 0
     for prefix, count in (
         ("Experts/", expected["expert_num"]),
         ("ActorExperts/", expected["actor_expert_num"]),
@@ -619,8 +674,8 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
     monkeypatch.setattr(sys, "argv", ["export.py", "--checkpoint", str(saved), "--output", str(output)])
     assert export_main(key) == str(output)
     deployed = torch.jit.load(str(output))
-    history = torch.randn(3, FakeVectorEnv.num_obs)
-    privileged = torch.randn(3, FakeVectorEnv.num_privileged_obs)
+    history = torch.randn(3, restored.env.num_obs)
+    privileged = torch.randn(3, restored.env.num_privileged_obs)
     policy = restored.alg.actor_critic
     assert deployed.get_student_encoder_type() == expected["student_encoder_type"]
     assert deployed.get_num_experts() == expected["expert_num"]
@@ -633,7 +688,8 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
         assert torch.isfinite(actions).all()
         assert torch.allclose(deployed(history), actions, atol=1e-6, rtol=1e-5)
         for teacher in (True, False):
-            values = policy.evaluate(history, privileged, is_teacher=teacher)
+            values = policy.evaluate(history, privileged, is_teacher=teacher,
+                                     platform_mask=torch.tensor([True, False, True]))
             assert values.shape == (3, 1)
             assert torch.isfinite(values).all()
         for actual, reference, count in (
@@ -648,7 +704,7 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
         "default_dof_pos": [0.0] * 16, "p_gains": [10.0] * 16,
         "d_gains": [2.0] * 16, "torque_limits": [100.0] * 16,
     }
-    runtime = NezhaCTSPolicyRuntime(str(output), expected_policy=expected, **runtime_kwargs)
+    runtime = NezhaCTSPolicyRuntime(str(output), expected_policy=get_experiment(key).POLICY, **runtime_kwargs)
     assert {field: runtime.policy_config[field] for field in STRUCTURE_FIELDS} == expected
     for step in range(3):
         if step == 2:
@@ -677,21 +733,41 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
 
 
 @pytest.mark.parametrize("key", ["g1_student_moe", "g3_student_actor_moe"])
-def test_legacy_student_moe_mlp_critic_checkpoint_keeps_weights_and_optimizers(
-        tmp_path, cpu_task_registry, experiment_checkpoints, key):
+def test_legacy_student_moe_mlp_critic_checkpoint_exports_and_refuses_mixed_course_resume(
+        tmp_path, cpu_task_registry, experiment_checkpoints, monkeypatch, key):
     path, original = experiment_checkpoints["legacy_" + key]
     checkpoint = cts_checkpoint.load_cts_checkpoint(path)
     assert {field: checkpoint["policy_config"][field] for field in STRUCTURE_FIELDS} == expected_policy(key)
+    assert checkpoint["policy_config"]["critic_task_count"] == 1
     config = training_config(key, str(path))
     cpu_task_registry.register("test", FakeVectorEnv, SimpleNamespace(), config)
-    restored, _ = cpu_task_registry.make_alg_runner(
-        FakeVectorEnv(), "test", args=training_args(), log_root=str(tmp_path),
-    )
-    assert_nested_equal(original.alg.actor_critic.state_dict(), restored.alg.actor_critic.state_dict())
-    assert_nested_equal(original.alg.optimizer.state_dict(), restored.alg.optimizer.state_dict())
-    assert_nested_equal(original.alg.optimizer_stu_enc.state_dict(), restored.alg.optimizer_stu_enc.state_dict())
-    restored.learn(1)
-    assert restored.current_learning_iteration == 2
+    task, policy_cfg = inference_experiment_config(key, checkpoint)
+    assert task == get_experiment("g7_all_moe").TASK_NAME
+    cts_checkpoint.validate_checkpoint_policy(checkpoint, policy_cfg)
+    with pytest.raises(ValueError, match="checkpoint from " + key + "|revision"):
+        cpu_task_registry.make_alg_runner(
+            FakeVectorEnv(), "test", args=training_args(), log_root=None,
+        )
+    output = tmp_path / "legacy.pt"
+    monkeypatch.setattr(sys, "argv", ["export.py", "--checkpoint", str(path), "--output", str(output)])
+    export_main(key)
+    deployed = torch.jit.load(str(output))
+    history = torch.randn(3, FakeVectorEnv.num_obs)
+    with torch.inference_mode():
+        torch.testing.assert_close(deployed(history), original.get_inference_policy()(history))
+
+
+def test_dual_value_ablation_without_revision_cannot_be_replayed_as_wf(experiment_checkpoints):
+    key = "g0_mlp"
+    path, _ = experiment_checkpoints[key]
+    checkpoint = cts_checkpoint.load_cts_checkpoint(path)
+    runner = checkpoint["train_config"]["runner"]
+    runner.pop("experiment_revision")
+    with pytest.raises(ValueError, match="revision"):
+        inference_experiment_config(key, checkpoint)
+    runner.pop("experiment_key")
+    with pytest.raises(ValueError, match="checkpoint from " + key):
+        inference_experiment_config(key, checkpoint)
 
 
 @pytest.mark.parametrize("key,checkpoint_name,error", MISMATCHES)

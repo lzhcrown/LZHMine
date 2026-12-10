@@ -42,6 +42,8 @@ from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
                                   RECOVERY_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, G12_W1W2_REVISIONS,
+                                  MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V4_EXPERIMENT,
+                                  PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
                                   clone_config, get_experiment,
                                   validate_experiment_revision)
 from .helpers import (
@@ -154,6 +156,10 @@ class TaskRegistry:
                                              platform_heading_target=None))
         saved_terrain = saved.get("terrain", {})
         target = getattr(env_cfg, "terrain", None)
+        if (not warm_start and "num_rows" in saved_terrain and "terrain_max_levels" not in saved_terrain
+                and hasattr(target, "terrain_max_levels")):
+            # Older mixed-course checkpoints predate per-terrain curriculum caps.
+            vars(target).pop("terrain_max_levels", None)
         if (not warm_start and saved_terrain.get("generator_profile") == "legbot_wf"
                 and "num_rows" in saved_terrain and "ordinary_max_level" not in saved_terrain
                 and getattr(target, "ordinary_max_level", None) is not None):
@@ -225,10 +231,11 @@ class TaskRegistry:
             # Native training tasks own their terrain, commands and observation schema.
             keep_target_environment = init_path and (
                 experiment_key in (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                                   *G12_W1W2_REVISIONS)
+                                   *MIXED_COURSE_EXPERIMENT_KEYS)
                 or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") in (
                     G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *G12_W1W2_REVISIONS)
-                or saved_environment.get("terrain", {}).get("generator_profile") in ("dreamwaq_highplatform", "w1w2_stair_course")
+                or saved_environment.get("terrain", {}).get("generator_profile") in (
+                    "dreamwaq_highplatform", "w1w2_stair_course", "w1w2_with_platforms")
             )
             if not keep_target_environment:
                 if saved_environment:
@@ -310,6 +317,8 @@ class TaskRegistry:
         runner = MoECTSOnPolicyRunner(
             env, class_to_dict(train_cfg), log_dir, device=args.rl_device,
             map_encoder_checkpoint=getattr(args, "map_encoder_checkpoint", None), resume_path=resume_path,
+            log_task_value_diagnostics=getattr(train_cfg.runner, "experiment_key", None) in (
+                PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

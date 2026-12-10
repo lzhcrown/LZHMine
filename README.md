@@ -134,9 +134,9 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 Nezha 的 WF 训练地图有 20 行难度、20 列地形。原随机障碍占用的第 14–17 列依次改为两列凹台、两列凸台，合计占全图的 20%。每个 9 m × 9 m 的格子中央有一个 3.2 m × 3.2 m 方台，四周留出平地。凹台的出生点在坑底中央，凸台的出生点在台前低处，初始朝向正对台面。
 
-训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在G0–G7 基础配置中均为 `0.05 + 0.225d` m，在 G12 中为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
+训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在原 WF 课程（如 `g7_all_moe`）中均为 `0.05 + 0.225d` m，在 `g12_v1` 中为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
 
-G12 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.5–1.0 m/s 的前进命令。平地、楼梯及其余地形使用 G7 的奖励与命令采样。
+G12 v1 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.5–1.0 m/s 的前进命令。平地、楼梯及其余地形使用 G7 的奖励与命令采样。
 
 高台奖励配置在 [platform_rewards.py](legged_gym/terrains/platform_rewards.py)。平面线速度跟踪权重为 3，核分母为 0.25。高台奖励还包含权重 1.5 的偏航角速度跟踪项。机身系垂向速度平方、滚转与偏航角速度平方受到惩罚。平地、楼梯等常规地形的目标净高为 0.50 m，凸台和凹台为 0.52 m。关节姿态、力矩平方、关节速度和加速度、碰撞、动作差分、软位置限位及失败终止使用 Dreamwaq M20 的权重。高台按 M20 先将普通项加总并截负为零，再加终止项。训练时按所分配的地形选择奖励和 Critic 价值输出，导出学生策略使用与 G7 相同的本体观测。
 
@@ -216,65 +216,64 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 
 新检查点保存到 `logs/nezha_moe_cts/g12_v4/` 下的本次训练目录，版本为 `m20_posture_height_0p53_run_still_0p07`。先前使用 −0.10 的 `m20_posture_height_0p53` 模型仍可通过 `experiments/g12_v4/play.py` 回放。旧版同名 WF 模型可通过 `experiments/play_archived.py --group g12_v4 --checkpoint_path <模型路径>` 回放。
 
-### G12 v5 高台运动姿态权重
+### G12 v4 单价值与双价值对照
 
-`g12_v5` 以 v4 为基线，仅将凸台和凹台的 `run_still` 权重从 −0.07 调为 −0.06。常规地形和高台的目标净高均为 0.53 m。[v5 配置](experiments/g12_v5/config.py)
+A 组 [`g12_v4_single_value`](experiments/g12_v4_single_value/config.py) 直接使用 `g12_v4` 的训练环境。楼梯和平地使用常规奖励，凸台和凹台使用高台奖励。A 的 8 专家 MoE Critic 对每个状态输出一个价值，两类样本各用自己的回报目标更新同一个输出。B 组直接使用 `g12_v4`，其 Critic 输出两个价值，每条样本按地形选取常规或高台价值。两组使用相同的学生、Actor、0.53 m 净高指令和地形课程。
 
-从 v4 的检查点初始化 v5 可运行以下命令。新模型保存到 `logs/nezha_moe_cts/g12_v5/` 的本次训练目录。
+从仓库根目录启动 A 组。与从零训练的 B 组对照时，两组使用相同的种子、并行环境数和迭代数。
+
+```bash
+.venv/bin/python experiments/g12_v4_single_value/train.py \
+  --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+使用相同的楼梯级高、凸台高度和评测种子比较两个学生策略的完整通过率。新训练日志支持按地形查看 PPO 更新前的价值解释方差和归一化均方根误差，如 `Value/high_platform/explained_variance` 和 `Value/ordinary/normalized_rmse`。归一化分母为该类地形本轮 GAE 回报目标的标准差。
+
+```bash
+tensorboard --logdir_spec A:logs/nezha_moe_cts/g12_v4_single_value,B:logs/nezha_moe_cts/g12_v4
+```
+
+### G12 v5 楼梯、碎石坑与乱石坑课程上限
+
+`g12_v5` 以 `g12_v4` 为基线。上下楼梯的单阶高度从 5 cm 起，每升一级增加 2.5 cm，第 12 级达到 35 cm。碎石坑和乱石坑练至第 8 级，两者在每个保留等级都使用 v4 同级的难度。奖励、速度指令、0.53 m 目标净高和双价值 Critic 均沿用 v4，高台 `run_still` 权重为 −0.07。[v5 配置](experiments/g12_v5/config.py)
+
+| 训练地形 | G12 v4 等级 | G12 v5 等级 |
+|---|---|---|
+| 上、下楼梯 | 0–15（最高 42.5 cm） | 0–12（最高 35 cm） |
+| 碎石坑、乱石坑 | 0–10 | 0–8 |
+| 光滑坡、粗糙坡 | 0–10 | 0–10 |
+| 凹台、凸台 | 0–19 | 0–19 |
+
+从仓库根目录启动新课程。模型保存在 `logs/nezha_moe_cts/g12_v5/` 下的本次训练目录。
 
 ```bash
 .venv/bin/python experiments/g12_v5/train.py \
-  --init_from logs/g12_v4/model_30000.pt --headless --num_envs 4096 --seed 10
-```
-
-### G12 v6 高台运动姿态权重
-
-`g12_v6` 沿用 v5 的环境与策略结构，将凸台和凹台的 `run_still` 权重从 −0.06 调为 −0.08。常规地形与高台的目标净高均为 0.53 m。[v6 配置](experiments/g12_v6/config.py)
-
-从零训练 v6 可运行以下命令。模型保存在 `logs/nezha_moe_cts/g12_v6/` 下的本次训练目录。
-
-```bash
-.venv/bin/python experiments/g12_v6/train.py \
   --from_scratch --headless --num_envs 4096 --seed 10
 ```
 
-### G0–G7 对照实验
+### G0–G6 与 G12 v4 的网络结构对照
+
+G0–G6 使用 G12 v4 的混合地图、课程升级条件、常规与高台奖励、速度和净高指令、控制器以及 PPO 与蒸馏配置。默认目标净高为 0.53 m，高台运动腿姿项 `run_still` 权重为 −0.07。每组保留原来的隐藏层宽度，每个 MoE 模块有 8 个专家。教师均为 MLP，Critic 均输出常规和高台两项价值，按样本所属任务选择。部署时，学生将 232 维本体与指令历史（58 维 × 4 帧）编码成 32 维潜变量。Actor 接收潜变量和当前 58 维观测，输出 16 个动作。[G12 v4 配置](experiments/g12_v4/config.py)
+
+| 训练入口所在目录 | 学生编码器 | Actor | Critic |
+|---|---|---|---|
+| `g0_mlp` | MLP | MLP | MLP |
+| `g1_student_moe` | MoE | MLP | MLP |
+| `g2_actor_moe` | MLP | MoE | MLP |
+| `g3_student_actor_moe` | MoE | MoE | MLP |
+| `g4_critic_moe` | MLP | MLP | MoE |
+| `g5_student_critic_moe` | MoE | MLP | MoE |
+| `g6_actor_critic_moe` | MLP | MoE | MoE |
+| `g12_v4` | MoE | MoE | MoE |
+
+在仓库根目录运行以下命令。将路径中的组名替换为表中对应目录，即可使用相同预算和种子训练各组。
 
 ```bash
-cd /home/crown/LZHMine
-
-# G0
-.venv/bin/python experiments/g0_mlp/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G1
 .venv/bin/python experiments/g1_student_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G2
-.venv/bin/python experiments/g2_actor_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G3
-.venv/bin/python experiments/g3_student_actor_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G4
-.venv/bin/python experiments/g4_critic_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G5
-.venv/bin/python experiments/g5_student_critic_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G6
-.venv/bin/python experiments/g6_actor_critic_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
-
-# G7
-.venv/bin/python experiments/g7_all_moe/train.py \
-  --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
+  --from_scratch --headless --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
 ```
+
+`g7_all_moe` 及早期 G0–G6 的 WF 检查点使用 228 维学生历史和单价值输出。回放已有 WF 模型时，可在对应组的 `play.py` 中用 `--checkpoint_path` 指定旧文件。新版结构消融请从零训练，使用本表的 `g12_v4` 作为同课程全 MoE 对照。
 
 ## Play
 
@@ -393,7 +392,7 @@ cd /home/crown/LZHMine
 
 ## Isaac Gym 观看与指标原始数据采集
 
-八组学生策略支持十种默认固定测试地形，包括单阶高 35、25、30 cm 的凹形和凸形楼梯，5×5 m、高 45 cm 的高台，以及平地、粗糙地面和 20° 斜坡。单组使用 `--viewer --no-record` 时，各机器人每轮最长运行 30 仿真秒并自动重试。楼梯和高台以机器人走过中央阶面或台面并在另一侧平地持续稳定支撑为成功。模型默认读取 `logs/<组名>/model_20000.pt`。
+评测器提供十种默认固定测试地形，包括单阶高 35、25、30 cm 的凹形和凸形楼梯，5×5 m、高 45 cm 的高台，以及平地、粗糙地面和 20° 斜坡。单组使用 `--viewer --no-record` 时，各机器人每轮最长运行 30 仿真秒并自动重试。楼梯和高台以机器人走过中央阶面或台面并在另一侧平地持续稳定支撑为成功。模型默认读取 `logs/<组名>/model_20000.pt`。下列 `--group all` 命令使用原 G0–G7 组名集合。评测新版 G0–G6 与 G12 v4 的对照时，请用 `--group <组名> --checkpoint-path <本次训练的模型路径>` 逐组指定检查点。
 
 ```bash
 # 只看八组通过 30 cm 凸形楼梯，不写采集文件

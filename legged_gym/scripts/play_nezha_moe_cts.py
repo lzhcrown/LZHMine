@@ -131,7 +131,8 @@ def _configure_traversal_play(env_cfg, args):
 
 def play(args, task_name=TASK_NAME, export_path=None,
          expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, archived_group=None):
-    from experiments.registry import get_experiment, validate_archived_checkpoint, validate_experiment_revision
+    from experiments.common import inference_experiment_config
+    from experiments.registry import validate_archived_checkpoint
 
     if args.play_num_envs < 1 or (args.play_steps is not None and args.play_steps < 1):
         raise ValueError("play_num_envs and play_steps must be positive")
@@ -159,9 +160,10 @@ def play(args, task_name=TASK_NAME, export_path=None,
         path = os.path.join(os.path.dirname(path), filename)
     checkpoint = load_cts_checkpoint(path, map_location="cpu")
     if archived_group is None:
-        validate_experiment_revision(train_cfg.runner.experiment_key, checkpoint, allow_archived=True)
-        if expected_policy is None:
-            expected_policy = get_experiment(train_cfg.runner.experiment_key).POLICY
+        env_task_name, expected_policy = inference_experiment_config(
+            train_cfg.runner.experiment_key, checkpoint, expected_policy)
+        if env_task_name != task_name:
+            env_cfg, _ = task_registry.get_cfgs(env_task_name)
     else:
         validate_archived_checkpoint(archived_group, checkpoint)
         expected_policy = checkpoint["policy_config"]

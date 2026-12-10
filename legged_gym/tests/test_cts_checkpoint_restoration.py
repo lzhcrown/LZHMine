@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 from experiments.registry import clone_config, get_experiment
-from legged_gym.scripts.export_nezha_moe_cts import export
+from legged_gym.terrains.wf import terrain_level_count
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_cts_checkpoint
-from test_cts_experiments import actual_config_module
+from test_cts_experiments import actual_config_module, config_dict
 from test_cts_initialization import all_moe_config
 from test_cts_runner import FakeVectorEnv, cpu_task_registry, runner_config
 
@@ -125,20 +125,35 @@ def test_original_g7_keeps_legacy_resume_label_compatibility(cpu_task_registry):
 def test_v6_checkpoint_requires_task_observations_only_for_archived_revision(actual_config_module, tmp_path):
     from test_high_platform_training import CpuPlatformEnv
 
-    experiment = get_experiment("g12_v6")
+    # The retired mixed-course v6 used the same observation and policy layouts as v4.
+    experiment = get_experiment("g12_v4")
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     experiment.configure_environment(cfg)
     settings = runner_config()
     settings["policy"].update(experiment.POLICY)
     settings["runner"].update(experiment.RUNNER)
+    settings["runner"].update(experiment_key="g12_v6", experiment_revision="m20_posture_height_0p53_run_still_0p08")
     runner = MoECTSOnPolicyRunner(CpuPlatformEnv(cfg), settings)
     path = tmp_path / "model_0.pt"
     runner.save(path)
     checkpoint = load_cts_checkpoint(path)
     assert checkpoint["observation_config"]["height_command"]["default_m"] == .53
-    export(SimpleNamespace(checkpoint=path, run=None, output=tmp_path / "policy.pt"),
-           expected_policy=experiment.POLICY, experiment_key=experiment.KEY)
-
     del checkpoint["train_config"]["runner"]["experiment_revision"]
     with pytest.raises(ValueError, match="trailing binary skill_id"):
         validate_cts_checkpoint(checkpoint)
+
+
+def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(actual_config_module, cpu_task_registry):
+    old = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v4").configure_environment(old)
+    saved = config_dict(cpu_task_registry, old)
+    saved["rewards"]["platform_scales"]["run_still"] = -.06
+    saved["terrain"].pop("terrain_max_levels", None)
+
+    target = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v5").configure_environment(target)
+    kinds = ("stairs_up", "stairs_down", "gravel", "rubble")
+    assert [terrain_level_count(target.terrain, kind) for kind in kinds] == [13, 13, 9, 9]
+    cpu_task_registry.restore_environment_config(target, saved)
+    assert [terrain_level_count(target.terrain, kind) for kind in kinds] == [16, 16, 11, 11]
+    assert target.rewards.platform_scales["run_still"] == -.06

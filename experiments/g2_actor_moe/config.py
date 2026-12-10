@@ -1,8 +1,11 @@
-"""Architecture-only overrides; all other CTS settings are shared."""
+"""Student, actor and critic architecture ablation on the G12 v4 course."""
+
+from experiments.g12_v4.config import POLICY as V4_POLICY, RUNNER as V4_RUNNER, configure_environment
 
 KEY = "g2_actor_moe"
 TASK_NAME = "nezha_cts_g2_actor_moe"
 POLICY = {
+    **V4_POLICY,
     "student_encoder_type": "mlp",
     "expert_num": 0,
     "actor_type": "moe",
@@ -11,11 +14,12 @@ POLICY = {
     "critic_expert_num": 0,
 }
 RUNNER = {
+    **V4_RUNNER,
     "experiment_key": KEY,
     "experiment_name": "nezha_moe_cts/g2_actor_moe",
     "run_name": KEY,
     "wandb_group": KEY,
-    "wandb_tags": ["nezha", "cts", "g2_actor_moe", "isaac-gym"],
+    "wandb_tags": ["nezha", "cts", KEY, "w1w2", V4_RUNNER["experiment_revision"]],
     "wandb_notes": "CTS ablation g2_actor_moe: student=mlp, actor=moe, critic=mlp",
 }
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/g2_actor_moe.pt"

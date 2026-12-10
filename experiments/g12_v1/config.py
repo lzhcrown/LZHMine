@@ -27,6 +27,7 @@ def configure_environment(cfg):
                  "platform_reward_profile", "platform_heading_target"):
         vars(cfg.rewards).pop(name, None)
     vars(cfg.terrain).pop("ordinary_max_level", None)
+    vars(cfg.terrain).pop("terrain_max_levels", None)
     cfg.terrain.curriculum_rule = "dreamwaq"
     cfg.terrain.wf_sub_terrains = high_platform_wf_sub_terrains()
     cfg.terrain.terrain_proportions = [

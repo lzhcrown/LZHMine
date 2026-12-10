@@ -5,7 +5,7 @@ from copy import copy
 import numpy as np
 
 from legged_gym.terrains import w1w2
-from legged_gym.terrains.wf import PLATFORM_TYPES, terrain_level_count
+from legged_gym.terrains.wf import PLATFORM_TYPES, terrain_level_count, terrain_reference_level_count
 
 
 PROFILE = "w1w2_with_platforms"
@@ -64,7 +64,8 @@ class MixedTerrain:
         ordinary_cfg = copy(cfg)
         ordinary_cfg.generator_profile = w1w2.PROFILE
         ordinary_cfg.num_cols = cfg.ordinary_num_cols
-        ordinary_cfg.num_rows = terrain_level_count(cfg, "stairs_up")
+        # Keep the physical grid and seeded texture draws of the original course.
+        ordinary_cfg.num_rows = terrain_reference_level_count(cfg, "stairs_up")
         ordinary_cfg.terrain_proportions = cfg.ordinary_terrain_proportions
         ordinary = terrain_factory(ordinary_cfg, num_robots)
 

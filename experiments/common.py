@@ -1,7 +1,22 @@
 """Shared CTS experiment setup and entry points with lazy runtime imports."""
 
-from experiments.registry import export_path, get_experiment
+from experiments.registry import G12_V4_ABLATION_KEYS, export_path, get_experiment, validate_experiment_revision
 from legged_gym.scripts._bootstrap import configure_runtime
+
+
+def inference_experiment_config(key, checkpoint, expected_policy=None):
+    """Select the original environment and architecture for a saved CTS student."""
+    validate_experiment_revision(key, checkpoint, allow_archived=True)
+    if key is None:
+        return None, expected_policy
+    experiment = get_experiment(key)
+    if expected_policy is None:
+        expected_policy = experiment.POLICY
+    revision = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_revision")
+    if key in G12_V4_ABLATION_KEYS and revision is None:
+        # G0–G6 originally shared the unmodified G7 WF environment and had one value output.
+        return get_experiment("g7_all_moe").TASK_NAME, dict(expected_policy, critic_task_count=1)
+    return experiment.TASK_NAME, expected_policy
 
 
 def train_main(key):

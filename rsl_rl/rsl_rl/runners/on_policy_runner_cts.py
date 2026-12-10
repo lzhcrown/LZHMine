@@ -36,12 +36,13 @@ def _config_dict(value):
 
 class MoECTSOnPolicyRunner:
     def __init__(self, env, train_cfg, log_dir=None, device="cpu", *,
-                 map_encoder_checkpoint=None, resume_path=None):
+                 map_encoder_checkpoint=None, resume_path=None, log_task_value_diagnostics=False):
         self.env = env
         self.device = device
         self.train_cfg = copy.deepcopy(train_cfg)
         self.cfg = self.train_cfg["runner"]
         self.log_dir = log_dir
+        self.log_task_value_diagnostics = log_task_value_diagnostics
         self.observation_config = copy.deepcopy(env.observation_config)
         self.policy_config = normalize_policy_config(self.train_cfg["policy"])
         map_encoder_checkpoint = resolve_map_encoder_checkpoint(
@@ -183,8 +184,14 @@ class MoECTSOnPolicyRunner:
         role_groups = (("teacher", is_teacher), ("student", ~is_teacher))
         group_names = ["teacher", "student"]
         task_values = self.policy_config["critic_task_count"] == 2
+        value_masks = None
         if self._platform_mask() is not None:
             group_names.extend(("ordinary", "high_platform"))
+            if self.log_task_value_diagnostics and self.log_dir is not None:
+                value_masks = self.alg.storage.platform_mask
+                if value_masks is None:
+                    # Single-value PPO does not consume task labels. Keep them only for these metrics.
+                    value_masks = torch.empty_like(self.alg.storage.values[..., 0], dtype=torch.bool)
             # Training can start with a randomized episode clock or mid-episode.
             # Include task totals only when we observed that episode from reset.
             full_episode = (self.env.episode_length_buf == 0).to(self.device)
@@ -197,8 +204,10 @@ class MoECTSOnPolicyRunner:
             platform_outcomes = []
             recovery_outcomes = []
             with torch.inference_mode():
-                for _ in range(self.num_steps_per_env):
+                for step in range(self.num_steps_per_env):
                     platform = self._platform_mask()
+                    if value_masks is not None and not task_values:
+                        value_masks[step].copy_(platform[self.alg.env_order])
                     done_groups = role_groups
                     if platform is not None:
                         # Snapshot labels before step() can assign a new terrain.
@@ -243,6 +252,7 @@ class MoECTSOnPolicyRunner:
                     if "episode" in infos:
                         episodes.append(infos["episode"])
                 self.alg.compute_returns(obs, critic_obs, self._platform_mask() if task_values else None)
+                value_metrics = (self._task_value_metrics(value_masks) if value_masks is not None else {})
             collected = time.perf_counter() - start
             start = time.perf_counter()
             losses = self.alg.update()
@@ -250,14 +260,41 @@ class MoECTSOnPolicyRunner:
             self.current_learning_iteration = iteration + 1
             self.tot_timesteps += self.env.num_envs * self.num_steps_per_env
             self.tot_time += collected + learned
-            self._log(iteration, losses, collected, learned, buffers, episodes, platform_outcomes, recovery_outcomes)
+            self._log(iteration, losses, collected, learned, buffers, episodes, platform_outcomes,
+                      recovery_outcomes, value_metrics)
             if self.log_dir is not None and self.current_learning_iteration % self.save_interval == 0:
                 self.save(os.path.join(self.log_dir, "model_{}.pt".format(self.current_learning_iteration)))
         if self.log_dir is not None:
             self.save(os.path.join(self.log_dir, "model_{}.pt".format(self.current_learning_iteration)))
 
-    def _log(self, iteration, losses, collected, learned, buffers, episodes, platform_outcomes, recovery_outcomes=()):
+    def _task_value_metrics(self, platform_mask):
+        """Compare pre-update rollout values with unnormalized GAE targets, by reward task."""
+        storage = self.alg.storage
         metrics = {}
+        for name, mask in (("ordinary", ~platform_mask), ("high_platform", platform_mask)):
+            prefix = "Value/" + name + "/"
+            targets = storage.returns[..., 0][mask]
+            metrics[prefix + "samples"] = targets.numel()
+            if not targets.numel():
+                continue
+            raw_advantages = targets - storage.values[..., 0][mask]
+            target_std, target_mean = torch.std_mean(targets, unbiased=False)
+            adv_std, adv_mean = torch.std_mean(raw_advantages, unbiased=False)
+            rmse = raw_advantages.square().mean().sqrt()
+            target_std, target_mean, adv_std, adv_mean, rmse = torch.stack(
+                (target_std, target_mean, adv_std, adv_mean, rmse)).tolist()
+            metrics[prefix + "return_mean"] = target_mean
+            metrics[prefix + "return_std"] = target_std
+            metrics[prefix + "raw_advantage_mean"] = adv_mean
+            metrics[prefix + "raw_advantage_std"] = adv_std
+            if target_std > 1e-8:
+                metrics[prefix + "explained_variance"] = 1.0 - (adv_std / target_std) ** 2
+                metrics[prefix + "normalized_rmse"] = rmse / target_std
+        return metrics
+
+    def _log(self, iteration, losses, collected, learned, buffers, episodes, platform_outcomes,
+             recovery_outcomes=(), value_metrics=None):
+        metrics = dict(value_metrics or {})
         for key, value in losses.items():
             if key.startswith("actor_"):
                 metrics["ActorExperts/" + key[len("actor_"):]] = float(value)

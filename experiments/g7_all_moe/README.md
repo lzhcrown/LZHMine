@@ -1,6 +1,6 @@
 # g7_all_moe：学生、Actor 与 Critic MoE
 
-本组属于学生编码器（S）、Actor（A）、Critic（C）的八组完整组合消融，开关为 **(S, A, C) = (1, 1, 1)**。教师编码器始终使用 MLP；所有组均保持 CTS 教师—学生联合训练。
+本组在原 WF 课程上训练，学生编码器、Actor 和 Critic 均使用 MoE，教师编码器使用 MLP。新版 G0–G6 的同课程全 MoE 对照使用 [G12 v4](../g12_v4/config.py)。
 
 | 模块 | 本组结构 | 输入／输出 |
 |---|---|---|
@@ -13,7 +13,7 @@
 
 所有 MoE 都使用共享专家特征主干、独立输出头和本模块自己的门控，采用全部专家的稠密软加权。不同模块不共享门控，专家编号没有预设对应关系。Actor 和 Critic 的 MoE 不额外添加均衡或门控熵辅助损失。Critic 只在训练时使用，不进入部署策略。
 
-本组 [config.py](config.py) 只覆盖六个结构开关及日志元数据。观测、网络隐藏层宽度配置、奖励、地形课程、机器人动力学、PPO 和蒸馏超参数共用 [公共配置](../../legged_gym/envs/nezha/nezha_moe_cts_config.py)。基准组为 [g1_student_moe](../g1_student_moe/README.md)，本组不会改变公共超参数。不同结构的参数量可能不同，该组合实验不等同于参数量匹配实验。
+本组的结构开关与日志目录见 [config.py](config.py)，WF 课程使用的观测、奖励、动力学和 PPO 参数见[公共配置](../../legged_gym/envs/nezha/nezha_moe_cts_config.py)。
 
 ## 训练与续训
 

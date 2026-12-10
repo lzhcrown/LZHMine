@@ -19,8 +19,8 @@ else:
     from _bootstrap import configure_runtime
 configure_runtime(isaac_gym=True)
 
-from experiments.registry import (G7_V1_EXPERIMENT, G12_W1W2_REVISIONS,
-                                  REPO_ROOT, get_experiment, validate_experiment_revision)
+from experiments.common import inference_experiment_config
+from experiments.registry import REPO_ROOT
 from legged_gym.evaluation.config import (parse_args, resolve_checkpoint, protocol_dict,
                                          configure_evaluation, selected_groups)
 
@@ -54,22 +54,23 @@ def evaluate_one(args, group, path, output):
     from legged_gym.envs import task_registry
     from legged_gym.utils.helpers import class_to_dict, set_seed, parse_sim_params
     from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_checkpoint_policy, policy_from_checkpoint
-    if group == G7_V1_EXPERIMENT or group in G12_W1W2_REVISIONS:
-        from legged_gym.evaluation.w1w2_env import W1W2PatchEvaluationEnv as env_class
-    else:
-        from legged_gym.evaluation.patch_env import PatchEvaluationEnv as env_class
+    from legged_gym.terrains.g12_mixed import PROFILE as MIXED_TERRAIN
+    from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
     from legged_gym.evaluation.selective_writer import SelectiveCsvEvaluationWriter
     from legged_gym.evaluation.experts import (apply_residual_scale, record_expert_step,
                                               record_residual_step)
 
-    experiment = get_experiment(group)
     checkpoint = load_cts_checkpoint(str(path), map_location='cpu')
-    validate_experiment_revision(group, checkpoint, allow_archived=True)
-    validate_checkpoint_policy(checkpoint, experiment.POLICY, inference=True)
+    task_name, expected_policy = inference_experiment_config(group, checkpoint)
+    validate_checkpoint_policy(checkpoint, expected_policy, inference=True)
     if not checkpoint.get('environment_config'):
         raise ValueError('Evaluation requires a checkpoint containing environment_config')
-    cfg, _ = task_registry.get_cfgs(experiment.TASK_NAME)
+    cfg, _ = task_registry.get_cfgs(task_name)
     task_registry.restore_environment_config(cfg, checkpoint['environment_config'])
+    if cfg.terrain.generator_profile in (W1W2_TERRAIN, MIXED_TERRAIN):
+        from legged_gym.evaluation.w1w2_env import W1W2PatchEvaluationEnv as env_class
+    else:
+        from legged_gym.evaluation.patch_env import PatchEvaluationEnv as env_class
     cfg.env.observation_config = checkpoint['observation_config']
     # Snapshots from another computer may contain its absolute repository path.
     saved_asset = cfg.asset.file

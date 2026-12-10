@@ -154,8 +154,8 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             with pytest.raises(ValueError, match="Initialization observation schema"):
                 cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
     if key == "g12_v5":
-        assert source_cfg.rewards.platform_scales["run_still"] == -.07
-        assert restored.rewards.platform_scales["run_still"] == -.06
+        assert restored.rewards.platform_scales == source_cfg.rewards.platform_scales
+        assert restored.terrain.terrain_max_levels == {"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}
     if key in ("g7_v2", "g12_v3", "g12_v4", "g12_v5"):
         for section in ("terrain", "commands", "rewards"):
             assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(

@@ -53,7 +53,7 @@ policy_path: "nezha/policy/g12_v1.pt"
   --num_threads 1 --play_num_envs 1 --play_steps 1
 ```
 
-批量命令会按检查点版本为 `g12_v4`、`g12_v5` 和 `g12_v6` 选择混合地形或旧版 WF 回放入口。
+批量命令会按 `g12_v4` 的检查点版本选择混合地形或旧版 WF 回放入口。要导出新楼梯课程训练的 `g12_v5`，可用 `experiments/g12_v5/play.py --checkpoint_path <本次训练的模型路径>` 指定模型。
 
 只重新导出指定策略时，可给批量命令传入组名。
 
@@ -63,7 +63,7 @@ policy_path: "nezha/policy/g12_v1.pt"
 
 ## 策略输入与控制
 
-学生使用 57 维本体与指令的 4 帧历史，共 228 维，输出 16 个动作。观测维数、尺度、裁剪、轮关节位置掩码和 term-major 历史顺序读取模型元数据。runtime 保留真实轮速。reset 清除旧历史，下一次传感器帧填满历史。
+原 WF 的学生输入为 57 维 × 4 帧，共 228 维。当前 G0–G6、G12 v4 和 G12 v5 还包含目标净高指令，学生输入为 58 维 × 4 帧，共 232 维。两者均输出 16 个动作。观测维数、尺度、裁剪、轮关节位置掩码和 term-major 历史顺序读取模型元数据。runtime 保留真实轮速。reset 清除旧历史，下一次传感器帧填满历史。
 
 MuJoCo 日志中的 `expert_i` 权重表示学生编码器的门控概率。Actor 权重可通过导出模型的 `get_actor_expert_probabilities` 查询，参数与策略推理相同。
 

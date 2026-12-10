@@ -1,4 +1,4 @@
-"""G12 v4 with the platform run_still weight set to -0.06."""
+"""G12 v4 with lower curriculum ceilings for stairs, gravel and rubble."""
 
 from experiments.g12_v4.config import POLICY, configure_environment as configure_v4
 from experiments.registry import PLATFORM_V5_EXPERIMENT
@@ -9,15 +9,15 @@ TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 RUNNER = {
     "experiment_key": KEY,
-    "experiment_revision": "m20_posture_height_0p53_run_still_0p06",
+    "experiment_revision": "v4_stairs12_gravel8_rubble8",
     "experiment_name": "nezha_moe_cts/" + KEY,
     "run_name": KEY,
     "wandb_group": KEY,
-    "wandb_tags": ["nezha", "cts", KEY, "w1w2", "m20_posture_height_0p53_run_still_0p06"],
-    "wandb_notes": "G12 v4 course and rewards with platform run_still set to -0.06.",
+    "wandb_tags": ["nezha", "cts", KEY, "w1w2", "v4_stairs12_gravel8_rubble8"],
+    "wandb_notes": "G12 v4 with stairs capped at level 12 and gravel and rubble capped at level 8.",
 }
 
 
 def configure_environment(cfg):
     configure_v4(cfg)
-    cfg.rewards.platform_scales["run_still"] = -0.06
+    cfg.terrain.terrain_max_levels = {"stairs_up": 12, "stairs_down": 12, "gravel": 8, "rubble": 8}

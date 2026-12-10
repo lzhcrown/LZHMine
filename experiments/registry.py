@@ -5,10 +5,11 @@ import importlib
 from pathlib import Path
 
 
-LEGACY_EXPERIMENT_KEYS = (
+G12_V4_ABLATION_KEYS = (
     "g0_mlp", "g1_student_moe", "g2_actor_moe", "g3_student_actor_moe",
-    "g4_critic_moe", "g5_student_critic_moe", "g6_actor_critic_moe", "g7_all_moe",
+    "g4_critic_moe", "g5_student_critic_moe", "g6_actor_critic_moe",
 )
+LEGACY_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, "g7_all_moe")
 G7_V1_EXPERIMENT = "g7_v1"
 G7_V2_EXPERIMENT = "g7_v2"
 G7_V3_EXPERIMENT = "g7_v3"
@@ -18,16 +19,17 @@ PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
 PLATFORM_V3_EXPERIMENT = "g12_v3"
 PLATFORM_V4_EXPERIMENT = "g12_v4"
+PLATFORM_V4_SINGLE_VALUE_EXPERIMENT = "g12_v4_single_value"
 PLATFORM_V5_EXPERIMENT = "g12_v5"
-PLATFORM_V6_EXPERIMENT = "g12_v6"
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: ("w1w2_platform", "m20_posture_1p2"),
     PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
     PLATFORM_V4_EXPERIMENT: ("m20_posture_height_0p53", "m20_posture_height_0p53_run_still_0p07"),
-    PLATFORM_V5_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p06",),
-    PLATFORM_V6_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p08",),
+    PLATFORM_V4_SINGLE_VALUE_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p07_single_value",),
+    PLATFORM_V5_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p06", "v4_stairs12_gravel8_rubble8"),
 }
+MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
                           PLATFORM_V1_EXPERIMENT, *G12_W1W2_REVISIONS)
 EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
@@ -41,7 +43,6 @@ ARCHIVED_PLATFORM_EXPERIMENTS = {
     # Unversioned checkpoints used the older WF environment and observation schema.
     PLATFORM_V4_EXPERIMENT: (PLATFORM_V4_EXPERIMENT, (None,)),
     PLATFORM_V5_EXPERIMENT: (PLATFORM_V5_EXPERIMENT, (None,)),
-    PLATFORM_V6_EXPERIMENT: (PLATFORM_V6_EXPERIMENT, (None,)),
 }
 
 
@@ -89,6 +90,13 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
     """Keep task-specific checkpoints paired with their training configuration."""
     runner = checkpoint.get("train_config", {}).get("runner", {})
     source = runner.get("experiment_key")
+    if key in G12_V4_ABLATION_KEYS:
+        saved_revision = runner.get("experiment_revision")
+        if allow_archived and source in (key, None) and saved_revision is None:
+            if checkpoint.get("policy_config", {}).get("critic_task_count", 1) == 1:
+                return
+        if source == key and saved_revision != get_experiment(key).RUNNER["experiment_revision"]:
+            raise ValueError(f"Expected the G12 v4 course revision for {key}, got {saved_revision!r}.")
     if source == key and key in G12_W1W2_REVISIONS:
         revision = get_experiment(key).RUNNER["experiment_revision"]
         saved_revision = runner.get("experiment_revision")
@@ -96,7 +104,7 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
             raise ValueError(f"Expected a {key} {revision} checkpoint. This checkpoint uses an earlier revision.")
     if key is None or key == source:
         return
-    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *G12_W1W2_REVISIONS)
+    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *MIXED_COURSE_EXPERIMENT_KEYS)
     if key in variants or source in variants:
         raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 

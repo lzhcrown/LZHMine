@@ -50,8 +50,8 @@ def high_platform_wf_sub_terrains():
     return default_wf_sub_terrains(platform_height_range=(0.20, 0.70), round_platform_height=True)
 
 
-def terrain_level_count(cfg, kind):
-    """Number of accessible difficulty levels for a WF terrain type."""
+def terrain_reference_level_count(cfg, kind):
+    """Size of the original level schedule used to generate this terrain."""
     limit = getattr(cfg, "ordinary_max_level", None)
     if limit is None or kind in PLATFORM_TYPES or kind == "high_platform":
         return cfg.num_rows
@@ -60,6 +60,18 @@ def terrain_level_count(cfg, kind):
     if kind in ("stairs_up", "stairs_down") and hasattr(cfg, "required_stair_steps"):
         return min(cfg.num_rows, len(cfg.required_stair_steps))
     return min(cfg.num_rows, limit + 1)
+
+
+def terrain_level_count(cfg, kind):
+    """Number of accessible levels, including level zero."""
+    count = terrain_reference_level_count(cfg, kind)
+    caps = getattr(cfg, "terrain_max_levels", {})
+    if kind not in caps:
+        return count
+    cap = caps[kind]
+    if type(cap) is not int or cap < 0:
+        raise ValueError(f"terrain_max_levels[{kind!r}] must be a nonnegative integer")
+    return min(count, cap + 1)
 
 
 def column_types(cfg):

@@ -11,6 +11,7 @@ LANDING_WIDTH = 3.0
 
 
 def configure_terrain(cfg):
+    vars(cfg).pop("terrain_max_levels", None)
     cfg.generator_profile = cfg.curriculum_rule = PROFILE
     cfg.curriculum = cfg.measure_heights = True
     cfg.mesh_type = "trimesh"
@@ -59,7 +60,7 @@ def _pit_surface(tile, rubble):
 
 
 def populate_terrain(terrain, sdk):
-    from legged_gym.terrains.wf import terrain_level_count
+    from legged_gym.terrains.wf import terrain_level_count, terrain_reference_level_count
 
     cfg = terrain.cfg
     rows, cols = cfg.num_rows, cfg.num_cols
@@ -74,12 +75,16 @@ def populate_terrain(terrain, sdk):
     for row, col in tiles:
         choice = column_choice[col] if cfg.curriculum else np.random.uniform(0., 1.)
         kind = TERRAIN_TYPES[bounds.searchsorted(choice, side="right")]
-        levels = terrain_level_count(cfg, kind)
+        reference_levels = terrain_reference_level_count(cfg, kind)
+        max_level = terrain_level_count(cfg, kind) - 1
+        reference_max = max(1, reference_levels - 1)
         if cfg.curriculum:
-            ratio = min(row, levels - 1) / max(1, levels - 1)
+            ratio = min(row, max_level) / reference_max
         else:
             difficulty = np.random.choice([.5, .75, .9])
-            ratio = min(1., difficulty / max((levels - 1) / levels, 1e-6))
+            ratio = min(1., difficulty / max((reference_levels - 1) / reference_levels, 1e-6))
+            if max_level < reference_levels - 1:
+                ratio = min(ratio, max_level / reference_max)
         tile = sdk.SubTerrain("terrain", width=terrain.length_per_env_pixels, length=terrain.width_per_env_pixels,
                               vertical_scale=cfg.vertical_scale, horizontal_scale=cfg.horizontal_scale)
         height = cfg.min_step_height + ratio * (cfg.max_step_height - cfg.min_step_height)

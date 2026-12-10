@@ -8,13 +8,13 @@ from legged_gym.envs.nezha.recovery_env import NezhaRecoveryEnv
 from legged_gym.envs.nezha.recovery_v4_env import NezhaRecoveryV4Env
 from legged_gym.utils.task_registry import task_registry
 from experiments.registry import (EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V3_EXPERIMENT, G7_V4_EXPERIMENT,
-                                  G12_W1W2_REVISIONS,
+                                  MIXED_COURSE_EXPERIMENT_KEYS,
                                   clone_config, configure_experiment, get_experiment)
 
 
 _env_classes = {G7_V1_EXPERIMENT: W1W2NezhaEnv, G7_V3_EXPERIMENT: NezhaRecoveryEnv,
                 G7_V4_EXPERIMENT: NezhaRecoveryV4Env,
-                **dict.fromkeys(G12_W1W2_REVISIONS, MixedCourseNezhaEnv)}
+                **dict.fromkeys(MIXED_COURSE_EXPERIMENT_KEYS, MixedCourseNezhaEnv)}
 for _key in EXPERIMENT_KEYS:
     _experiment = get_experiment(_key)
     _env_cfg = NezhaMoECTSCfg()

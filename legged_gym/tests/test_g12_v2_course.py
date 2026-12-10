@@ -25,14 +25,25 @@ POSTURE_SCALES = {
     "g12_v2": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
     "g12_v3": dict(run_still=-.10, stand_still=-.60, hip_default=-.60),
     "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
-    "g12_v5": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
-    "g12_v6": dict(run_still=-.08, stand_still=-.60, hip_default=-.60),
+    "g12_v4_single_value": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    "g12_v5": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
-TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53, "g12_v5": .53, "g12_v6": .53}
+TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53, "g12_v4_single_value": .53,
+                 "g12_v5": .53}
 
 
-@pytest.mark.parametrize("key", POSTURE_SCALES)
-def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_config_module, monkeypatch, key):
+def expected_cap(key, kind):
+    if kind in ("stairs_up", "stairs_down"):
+        return 12 if key == "g12_v5" else 15
+    if kind in PLATFORM_TYPES:
+        return 19
+    if key == "g12_v5" and kind in ("gravel", "rubble"):
+        return 8
+    return 10
+
+
+@pytest.fixture
+def mixed_map_builder(actual_config_module, monkeypatch):
     # Stub only the native geometry primitives; the G12 mixed assembler, ordinary
     # Gym primitive arguments, and G12 platform collision rasters are exercised.
     sdk = Mock()
@@ -44,30 +55,43 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_co
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(key).configure_environment(cfg)
-    cfg.terrain.mesh_type = "heightfield"
-    cfg.terrain.seed = 10
-    terrain = module.Terrain(cfg.terrain, 48)
+    def build(key):
+        cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+        get_experiment(key).configure_environment(cfg)
+        cfg.terrain.mesh_type = "heightfield"
+        cfg.terrain.seed = 10
+        state = np.random.get_state()
+        try:
+            np.random.seed(cfg.terrain.seed)
+            terrain = module.Terrain(cfg.terrain, 48)
+        finally:
+            np.random.set_state(state)
+        return cfg, terrain, sdk
+
+    return build
+
+
+@pytest.mark.parametrize("key", POSTURE_SCALES)
+def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(mixed_map_builder, key):
+    cfg, terrain, sdk = mixed_map_builder(key)
     names = MIXED_COLUMNS
     assert list(terrain.column_types) == names
     np.testing.assert_array_equal(terrain.tile_types, np.tile(names, (20, 1)))
-    for kind in ("stairs_up", "stairs_down"):
-        column = names.index(kind)
-        np.testing.assert_allclose(terrain.stair_heights[:16, column], np.linspace(.05, .425, 16))
-        np.testing.assert_allclose(terrain.stair_heights[16:, column], .425)
     assert cfg.terrain.required_stair_steps == [3, 4, 6, 7, 8] + [9] * 11
     ordinary_cols = len(names) - 4
     for column, kind in enumerate(names[:ordinary_cols]):
-        if not kind.startswith("stairs_"):
-            np.testing.assert_allclose(terrain.difficulties[:11, column], np.linspace(0, 1, 11))
-            np.testing.assert_allclose(terrain.difficulties[11:, column], 1.)
+        levels = np.minimum(np.arange(20), expected_cap(key, kind))
+        np.testing.assert_allclose(terrain.env_origins[:, column, 0], (levels + .5) * 8.)
+        if kind.startswith("stairs_"):
+            np.testing.assert_allclose(terrain.stair_heights[:, column], .05 + .025 * levels)
+        else:
+            np.testing.assert_allclose(terrain.difficulties[:, column], levels / 10.)
     sdk.discrete_obstacles_terrain.assert_not_called()
     actual_risers = [c.kwargs["step_height"] for c in sdk.pyramid_stairs_terrain.call_args_list]
-    assert min(actual_risers) == pytest.approx(-.425)
-    assert max(actual_risers) == pytest.approx(.425)
+    max_riser = .05 + .025 * expected_cap(key, "stairs_up")
+    assert min(actual_risers) == pytest.approx(-max_riser)
+    assert max(actual_risers) == pytest.approx(max_riser)
     centers = terrain.tile_centers_xy
-    np.testing.assert_allclose(np.diff(centers[:16, 2, 0]), 8.)
     np.testing.assert_allclose(np.diff(centers[:, -1, 0]), 9.)
 
     def sample(xy):
@@ -85,6 +109,23 @@ def test_map_keeps_source_tile_sizes_spawn_points_and_height_schedules(actual_co
         np.testing.assert_allclose(origins[:, 2], sample(origins[:, :2]) * cfg.terrain.vertical_scale)
         offset = centers[:, column, 0] - origins[:, 0]
         np.testing.assert_allclose(offset, 0. if pit else 3.05, atol=1e-5)
+
+
+def test_v5_preserves_reachable_pit_textures_and_platforms_for_same_seed(mixed_map_builder):
+    _, original, _ = mixed_map_builder("g12_v4")
+    cfg, capped, _ = mixed_map_builder("g12_v5")
+    hs = cfg.terrain.horizontal_scale
+    for column, kind in enumerate(MIXED_COLUMNS):
+        if kind not in ("gravel", "rubble", *PLATFORM_TYPES):
+            continue
+        size = cfg.terrain.platform_terrain_length if kind in PLATFORM_TYPES else cfg.terrain.terrain_length
+        for level in range(expected_cap("g12_v5", kind) + 1):
+            center = capped.tile_centers_xy[level, column]
+            np.testing.assert_allclose(center, original.tile_centers_xy[level, column])
+            x, y = np.rint((center + cfg.terrain.border_size - size / 2) / hs).astype(int)
+            pixels = round(size / hs)
+            tile = np.s_[x:x + pixels, y:y + pixels]
+            np.testing.assert_array_equal(capped.height_field_raw[tile], original.height_field_raw[tile])
 
 
 @pytest.fixture(params=POSTURE_SCALES)
@@ -192,7 +233,8 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     env.terrain.env_length = 8.
     env.terrain_levels = torch.tensor([10, 18, 18])
     env.terrain_types = torch.arange(3)
-    env.terrain_level_counts = torch.tensor([16, 20, 20])
+    stair_cap = expected_cap(env.experiment_key, "stairs_up")
+    env.terrain_level_counts = torch.tensor([stair_cap + 1, 20, 20])
     env.terrain_origins = torch.zeros(20, 3, 3)
     env.env_origins = torch.zeros(3, 3)
     env.episode_length_buf = torch.full((3,), 1000)
@@ -215,15 +257,22 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     # For platforms exactly half a tile does not promote, while 4.51 m does.
     assert env.terrain_levels.tolist() == [9, 17, 19]
     course.best[0] = 9
-    for next_level in (10, 11, 12, 13, 14, 15, 15):
+    for next_level in (*range(10, stair_cap + 1), stair_cap):
         env._update_terrain_curriculum(torch.tensor([0]))
         assert env.terrain_levels[0].item() == next_level
-    # On a slope, completing level 10 redraws an ordinary level rather than entering the stair extension.
+    assert not course.last_promoted[0]
     course.is_stair[0] = False
-    env.terrain_levels[0] = 10
-    monkeypatch.setattr(torch, "randint_like", lambda values, high: torch.full_like(values, high - 1))
-    env._update_terrain_curriculum(torch.tensor([0]))
-    assert env.terrain_levels[0].item() == 10
+    # A completed non-stair tile redraws from the levels of its own terrain.
+    monkeypatch.setattr(torch, "randint_like", lambda values, high: torch.zeros_like(values))
+    monkeypatch.setattr(torch, "rand_like", lambda values, **kwargs: torch.zeros_like(values, **kwargs))
+    for kind in ("smooth_slope", "gravel", "rubble"):
+        cap = expected_cap(env.experiment_key, kind)
+        env.terrain_level_counts[0] = cap + 1
+        env.terrain_levels[0] = cap - 1
+        env._update_terrain_curriculum(torch.tensor([0]))
+        assert env.terrain_levels[0].item() == cap
+        env._update_terrain_curriculum(torch.tensor([0]))
+        assert env.terrain_levels[0].item() == 0
 
 
 @pytest.mark.parametrize("old_revision", [None, "w1w2_platform"])
@@ -278,9 +327,8 @@ def test_starts_and_commands_follow_assigned_terrain(mixed):
         is_stair = is_stair_col[env.terrain_types]
         assert env.terrain_types.unique().numel() == len(names)
         assert env.terrain_levels.unique().tolist() == [0]
-        assert env.terrain_level_counts[is_stair].unique().tolist() == [16]
-        assert env.terrain_level_counts[~(high | is_stair)].unique().tolist() == [11]
-        assert env.terrain_level_counts[high].unique().tolist() == [20]
+        counts = torch.tensor([expected_cap(env.experiment_key, kind) + 1 for kind in names])
+        torch.testing.assert_close(env.terrain_level_counts, counts[env.terrain_types])
         env.high_platform_mask = high
         env.stair_course = SimpleNamespace(is_stair=is_stair)
         env.commands = torch.zeros(env.num_envs, 5)
@@ -361,12 +409,13 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
         origins = np.arange(20 * len(names) * 3).reshape(20, len(names), 3)
         play.terrain = SimpleNamespace(column_types=names, env_origins=origins,
                                        tile_centers_xy=origins[:, :, :2])
-        terrain_cfg.play_stair_level = 15
+        cap = expected_cap(mixed.experiment_key, "stairs_up")
+        terrain_cfg.play_stair_level = cap
         play._get_env_origins()
-        assert play.terrain_levels.tolist() == [15]
-        assert play.env_origins[0].tolist() == origins[15, names.index("stairs_up")].tolist()
-        terrain_cfg.play_stair_level = 16
-        with pytest.raises(ValueError, match=r"\[0, 15\]"):
+        assert play.terrain_levels.tolist() == [cap]
+        assert play.env_origins[0].tolist() == origins[cap, names.index("stairs_up")].tolist()
+        terrain_cfg.play_stair_level = cap + 1
+        with pytest.raises(ValueError, match=rf"\[0, {cap}\]"):
             play._get_env_origins()
     else:
         assert height == pytest.approx(.755)

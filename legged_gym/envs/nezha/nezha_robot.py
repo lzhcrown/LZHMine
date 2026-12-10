@@ -54,7 +54,7 @@ class NezhaRobot(LeggedRobot):
             counts = torch.tensor([terrain_level_count(terrain_cfg, kind) for kind in columns],
                                   device=self.device, dtype=torch.long)
             self.terrain_level_counts = counts[self.terrain_types]
-            if terrain_cfg.max_init_terrain_level > terrain_cfg.ordinary_max_level:
+            if terrain_cfg.max_init_terrain_level > 0:
                 # Redraw only out-of-range starts so the allowed levels remain equiprobable.
                 outside = self.terrain_levels >= self.terrain_level_counts
                 count = self.terrain_level_counts[outside]
