@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from experiments.registry import clone_config, get_experiment
+from experiments.g12_v4.config import set_target_height
 from legged_gym.terrains.wf import terrain_level_count
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_cts_checkpoint
@@ -173,11 +174,35 @@ def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
     assert target.rewards.platform_scales == saved["rewards"]["platform_scales"]
 
 
+def configure_archived_v2(cfg):
+    get_experiment("g12_v4").configure_environment(cfg)
+    set_target_height(cfg, .52)
+    cfg.rewards.platform_scales["run_still"] = -.06
+
+
+@pytest.mark.parametrize("revision", ["m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision"])
+def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, cpu_task_registry, revision):
+    old = clone_config(actual_config_module.NezhaMoECTSCfg())
+    if revision == "m20_posture_1p2":
+        configure_archived_v2(old)
+    else:
+        get_experiment("g12_v2").configure_environment(old)
+        old.rewards.scales.wheel_vel_penalty = -.01
+    saved = config_dict(cpu_task_registry, old)
+    target = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v2").configure_environment(target)
+    assert target.rewards.scales.thigh_calf_action_smoothness == -.006
+    assert target.rewards.scales.wheel_vel_penalty == -.02
+    assert target.rewards.platform_scales["collision"] == -1.5
+    cpu_task_registry.restore_environment_config(target, saved)
+    assert config_dict(cpu_task_registry, target) == saved
+
+
 @pytest.mark.parametrize("revision", ["posture", "threshold", "all_speeds", "body_collision"])
 def test_prior_v3_snapshot_replays_its_original_rewards(actual_config_module, cpu_task_registry, revision):
     old = clone_config(actual_config_module.NezhaMoECTSCfg())
     if revision == "posture":
-        get_experiment("g12_v2").configure_environment(old)
+        configure_archived_v2(old)
         old.rewards.platform_scales["run_still"] = -.10
     else:
         get_experiment("g12_v3").configure_environment(old)

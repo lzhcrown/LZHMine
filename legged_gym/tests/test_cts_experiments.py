@@ -233,17 +233,16 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert platform_env.terrain.curriculum_rule == "dreamwaq"
     v3_env, v3_train = cpu_task_registry.get_cfgs(stop_task)
     mixed_env, mixed_train = cpu_task_registry.get_cfgs(mixed_task)
-    expected_v2_scales = dict(platform_env.rewards.platform_scales)
-    for term in ("run_still", "stand_still", "hip_default"):
-        expected_v2_scales[term] *= 1.2
-    assert mixed_env.rewards.platform_scales == expected_v2_scales
     v4_env, v4_train = cpu_task_registry.get_cfgs(height_task)
-    expected_v4 = config_dict(cpu_task_registry, mixed_env)
-    expected_v4["rewards"]["platform_scales"]["run_still"] = -.07
-    expected_v4["rewards"].update(base_height_target=.53, platform_base_height_target=.53)
-    expected_v4["commands"]["ranges"]["range_height"] = [.53, .53]
-    expected_v4["env"]["observation_config"]["height_command"]["default_m"] = .53
-    assert config_dict(cpu_task_registry, v4_env) == expected_v4
+    expected_v4 = config_dict(cpu_task_registry, v4_env)
+    assert v4_env.rewards.platform_scales == dict(
+        platform_env.rewards.platform_scales, run_still=-.07, stand_still=-.6, hip_default=-.6)
+    assert v4_env.rewards.base_height_target == v4_env.rewards.platform_base_height_target == .53
+    assert "thigh_calf_action_smoothness" not in expected_v4["rewards"]["scales"]
+    expected_v2 = copy.deepcopy(expected_v4)
+    expected_v2["rewards"]["scales"].update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
+    expected_v2["rewards"]["platform_scales"]["collision"] = -1.5
+    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
     assert config_dict(cpu_task_registry, v4_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, v4_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert v4_train.runner.experiment_key == "g12_v4"
@@ -419,6 +418,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
 
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
+    ("g12_v2", "v4_thigh_calf_smoothness_platform_collision"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
     ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
     ("g12_v3", "v5_stop_platform_body_collision"),

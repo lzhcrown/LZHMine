@@ -42,7 +42,7 @@ from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
                                   RECOVERY_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, G12_W1W2_REVISIONS,
-                                  MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V4_EXPERIMENT,
+                                  MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT,
                                   PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
                                   clone_config, get_experiment,
                                   validate_experiment_revision)
@@ -155,8 +155,9 @@ class TaskRegistry:
                 if field not in saved_rewards and hasattr(rewards, field):
                     delattr(rewards, field)
             scales = getattr(rewards, "scales", None)
-            if "hip_action_smoothness" not in saved_rewards["scales"] and hasattr(scales, "hip_action_smoothness"):
-                del scales.hip_action_smoothness
+            for field in ("hip_action_smoothness", "thigh_calf_action_smoothness"):
+                if field not in saved_rewards["scales"] and hasattr(scales, field):
+                    delattr(scales, field)
         if ("platform_scales" in saved_rewards and "platform_reward_profile" not in saved_rewards
                 and getattr(getattr(env_cfg, "rewards", None), "platform_reward_profile", None)):
             # A pre-highplatform G12_v1 checkpoint carries the original M20
@@ -327,7 +328,7 @@ class TaskRegistry:
             env, class_to_dict(train_cfg), log_dir, device=args.rl_device,
             map_encoder_checkpoint=getattr(args, "map_encoder_checkpoint", None), resume_path=resume_path,
             log_task_value_diagnostics=getattr(train_cfg.runner, "experiment_key", None) in (
-                PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT),
+                PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

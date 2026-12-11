@@ -78,12 +78,12 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
                 or getattr(rewards, "wheel_stop_speed_threshold", None) is not None):
             # Resampling can change the command between this action and its reward.
             self.wheel_command_norm = self.commands[:, :3].norm(dim=1)
-        if "hip_action_smoothness" in self.reward_scales:
+        if "hip_action_smoothness" in self.reward_scales or "thigh_calf_action_smoothness" in self.reward_scales:
             # Reward the command the policy saw, even if the callback resamples it this step.
             vx, vy, yaw_rate = self.commands[:, :3].abs().unbind(dim=1)
             lateral = (vy >= 0.20) & (vy >= vx)
             turning_in_place = (self.commands[:, :2].norm(dim=1) <= 0.15) & (yaw_rate >= 0.25)
-            self.hip_smoothing_command = lateral | turning_in_place
+            self.maneuver_smoothing_command = lateral | turning_in_place
 
     def _post_physics_step_callback(self):
         self._resample_commands(self._commands_due().nonzero(as_tuple=False).flatten())

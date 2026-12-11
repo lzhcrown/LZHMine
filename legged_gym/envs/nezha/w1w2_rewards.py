@@ -93,15 +93,24 @@ class W1W2Rewards:
     def _reward_wheel_dof_acc(self):
         return self._joint_acceleration_cost(self.wheel_indices)
 
-    def _reward_smoothness(self):
-        return (self.actions - 2.0 * self.last_actions + self.last_last_actions).square().sum(dim=1)
+    def _action_second_difference(self):
+        return self.actions - 2.0 * self.last_actions + self.last_last_actions
 
-    def _reward_hip_action_smoothness(self):
+    def _reward_smoothness(self):
+        return self._action_second_difference().square().sum(dim=1)
+
+    def _maneuver_action_smoothness(self, joint_channels):
         # Nezha's four actions per leg are hip abduction, thigh, calf and wheel.
-        hip_delta = self.actions[:, ::4] - 2 * self.last_actions[:, ::4] + self.last_last_actions[:, ::4]
+        delta = self._action_second_difference().reshape(-1, 4, 4)[:, :, joint_channels]
         # envs_steps_buf counts physics steps since the actual reset, including this action.
         has_history = self.envs_steps_buf >= 3 * self.cfg.control.decimation
-        return hip_delta.square().sum(dim=1) * (self.hip_smoothing_command & has_history)
+        return delta.square().sum(dim=(1, 2)) * (self.maneuver_smoothing_command & has_history)
+
+    def _reward_hip_action_smoothness(self):
+        return self._maneuver_action_smoothness(slice(0, 1))
+
+    def _reward_thigh_calf_action_smoothness(self):
+        return self._maneuver_action_smoothness(slice(1, 3))
 
     def _reward_base_height(self):
         # The environment samples the 63-point under-body grid once per control step.
