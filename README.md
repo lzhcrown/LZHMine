@@ -424,6 +424,10 @@ cd /home/crown/LZHMine
 
 观看时相机跟随机器人，N/B 切换目标，空格暂停，Esc 结束。正式采集的每组 5000 次尝试全部写入结果及索引；仅每种地形前 10 次成功保留详细指标，分别写入 `power.csv`、`cot.csv`、`tracking.csv`、`stability.csv`。`success_rate.csv` 统计全部尝试的成功率。各表以唯一 `trial_id` 关联，失败和超额成功不保存详细轨迹。地形名、八组名称、观看和采集完整命令见 [使用说明](legged_gym/evaluation/README.md)。
 
+## ROS 2 Humble / Gazebo 仿真
+
+LZHMine 的 `lzhmine_gazebo` 包使用仓库内的 Nezha3 训练 URDF 和已导出的 TorchScript 策略，在 Gazebo Classic 11 中加载四条楼梯和五座高台。[启动与键盘控制](deploy/deploy_gazebo/README.md)
+
 ## MuJoCo 仿真
 
 在仓库根目录执行批量回放导出，策略会集中写入 `deploy/deploy_mujoco/nezha/policy/`。
