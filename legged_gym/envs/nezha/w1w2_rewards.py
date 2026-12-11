@@ -56,8 +56,23 @@ class W1W2Rewards:
     def _reward_wheel_vel_penalty(self):
         speeds = self.dof_vel[:, self.wheel_indices].abs()
         contact = self.contact_forces[:, self.wheel_body_indices, 2] > 1.0
-        moving = self._moving_mask(self.cfg.rewards.wheel_vel_velocity_threshold)
-        return torch.where(moving, (speeds * ~contact).sum(dim=1), speeds.sum(dim=1))
+        airborne_speed = (speeds * ~contact).sum(dim=1)
+        total_speed = speeds.sum(dim=1)
+        cfg = self.cfg.rewards
+        command_norm = getattr(self, "wheel_command_norm", None)
+        if command_norm is None:
+            command_norm = self.commands[:, :3].norm(dim=1)
+        body_speed = self.base_lin_vel[:, :2].norm(dim=1)
+        moving = ((command_norm > cfg.reward_command_threshold)
+                  | (body_speed > cfg.wheel_vel_velocity_threshold))
+        rolling_cost = torch.where(moving, airborne_speed, total_speed)
+        if getattr(cfg, "wheel_stop_penalty_all_speeds", False):
+            return torch.where(command_norm == 0, total_speed, rolling_cost)
+        # Replay the earlier v3 stop rule only when the checkpoint supplies its threshold.
+        stop_threshold = getattr(cfg, "wheel_stop_speed_threshold", None)
+        if stop_threshold is not None:
+            return torch.where(command_norm == 0, total_speed * (body_speed > stop_threshold), rolling_cost)
+        return rolling_cost
 
     def _reward_wheel_contact_loss(self):
         contact = self.contact_forces[:, self.wheel_body_indices, 2] > 1.0

@@ -148,10 +148,14 @@ class TaskRegistry:
     def restore_environment_config(env_cfg, saved, warm_start=False):
         """Load the saved WF map for replay or use the new map on a legacy warm start."""
         saved_rewards = saved.get("rewards", {})
-        if not warm_start and "scales" in saved_rewards and "hip_action_smoothness" not in saved_rewards["scales"]:
-            # Previous G12 v5 snapshots used the same task name without this term.
-            scales = getattr(getattr(env_cfg, "rewards", None), "scales", None)
-            if hasattr(scales, "hip_action_smoothness"):
+        if not warm_start and "scales" in saved_rewards:
+            # New mixed-course reward settings can be absent from earlier snapshots of the same task.
+            rewards = getattr(env_cfg, "rewards", None)
+            for field in ("wheel_stop_penalty_all_speeds", "wheel_stop_speed_threshold"):
+                if field not in saved_rewards and hasattr(rewards, field):
+                    delattr(rewards, field)
+            scales = getattr(rewards, "scales", None)
+            if "hip_action_smoothness" not in saved_rewards["scales"] and hasattr(scales, "hip_action_smoothness"):
                 del scales.hip_action_smoothness
         if ("platform_scales" in saved_rewards and "platform_reward_profile" not in saved_rewards
                 and getattr(getattr(env_cfg, "rewards", None), "platform_reward_profile", None)):

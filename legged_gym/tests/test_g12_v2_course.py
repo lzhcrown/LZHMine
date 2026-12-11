@@ -23,12 +23,12 @@ ORDINARY_COLUMNS = (["smooth_slope", "rough_slope"] + ["stairs_up"] * 7 + ["stai
 MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
 POSTURE_SCALES = {
     "g12_v2": dict(run_still=-.06, stand_still=-.60, hip_default=-.60),
-    "g12_v3": dict(run_still=-.10, stand_still=-.60, hip_default=-.60),
+    "g12_v3": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v4_single_value": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v5": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
-TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .52, "g12_v4": .53, "g12_v4_single_value": .53,
+TARGET_HEIGHT = {"g12_v2": .52, "g12_v3": .53, "g12_v4": .53, "g12_v4_single_value": .53,
                  "g12_v5": .53}
 
 
@@ -158,6 +158,12 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     if mixed.experiment_key == "g12_v5":
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
+    elif mixed.experiment_key == "g12_v3":
+        expected_ordinary_scales.update(
+            wheel_vel_penalty=-.04, action_rate=-.15, smoothness=-.15, hip_action_smoothness=-.10)
+        del platform_scales["collision"]
+        platform_scales.update(smoothness=-.15, action_rate=-.15, collision_trunk=-2., collision_hip=-2.,
+                               collision_thigh=-1.5, collision_calf=-1.5)
     assert vars(env.cfg.rewards.scales) == expected_ordinary_scales
     platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
     assert env.cfg.rewards.platform_scales == platform_scales
@@ -194,7 +200,7 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([27.5, 2.8, 2.8]) + height_rates)
 
 
-def test_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
+def test_platform_posture_and_soft_limits_in_mixed_rollout(mixed):
     env = mixed
     # Ordinary, stationary pit, moving block. Deliberately tilt all three;
     # W1W2 scales static posture by uprightness, while v1 counts full leg error.
@@ -206,13 +212,9 @@ def test_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
     env.dof_pos = torch.zeros(3, 16)
     env.dof_pos[:, :3] = torch.tensor([.2, -.4, .99])
     env.dof_pos[:, env.wheel_indices] = 8.0
-    env.penalised_contact_indices = [0, 1]
-    env.trunk_body_index = 1
-    env.contact_forces = torch.zeros(3, 2, 3)
-    env.contact_forces[:, :, 2] = 2.
     env.rew_buf = torch.zeros(3)
     env.reward_scales = {"stand_still": env.cfg.rewards.scales.stand_still}
-    names = ("stand_still", "run_still", "hip_default", "dof_pos_limits", "collision")
+    names = ("stand_still", "run_still", "hip_default", "dof_pos_limits")
     env.platform_scales = {name: env.cfg.rewards.platform_scales[name] * env.dt for name in names}
     env._prepare_reward_function()
     env.compute_reward()
@@ -225,7 +227,45 @@ def test_platform_posture_collision_and_soft_limits_in_mixed_rollout(mixed):
     hip_cost = scales["hip_default"] * .2**2
     torch.testing.assert_close(terms["hip_default"], torch.tensor([0., hip_cost, hip_cost]))
     torch.testing.assert_close(terms["dof_pos_limits"], torch.tensor([0., -5. * .09, -5. * .09]))
-    torch.testing.assert_close(terms["collision"], torch.tensor([0., -2., -2.]))
+
+
+def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
+    env = mixed
+    env.trunk_body_index = 2
+    env.platform_hip_indices = torch.tensor([0, 4, 8, 12])
+    env.platform_thigh_indices = torch.tensor([1, 5, 9, 13])
+    env.platform_calf_indices = torch.tensor([3, 7, 11, 15])
+    env.penalised_contact_indices = [2, 0, 4, 8, 12, 1, 5, 9, 13, 3, 7, 11, 15]
+    env.contact_forces = torch.zeros(3, 17, 3)
+    env.contact_forces[:, [6, 10, 14, 16], 2] = 200.  # wheel support
+    env.contact_forces[:2, [2, 0, 5, 11], 0] = -.2  # trunk, hip, thigh and calf; lateral contact
+    env.contact_forces[1, 4, 1] = 3.  # second hip in pit
+    env.contact_forces[2, [9, 7, 15], 2] = 1.  # one thigh and two calves on block
+    env.contact_forces[2, [2, 4], 2] = .1  # strict threshold
+    env.rew_buf = torch.zeros(3)
+    env.base_lin_vel = torch.zeros(3, 3)
+    env.commands.zero_()
+    # Positive tracking return keeps the collision costs above the total reward floor.
+    env.reward_scales = {"tracking_lin_vel": 10., "collision": env.cfg.rewards.scales.collision}
+    env.platform_scales = {name: value * env.dt for name, value in env.cfg.rewards.platform_scales.items()
+                           if name.startswith("collision")}
+    env.platform_scales["tracking_lin_vel"] = 10. * env.dt
+    env._prepare_reward_function()
+    env.compute_reward()
+
+    if env.experiment_key == "g12_v3":
+        expected = {
+            "collision": [-2., 0., 0.], "collision_trunk": [0., -2., 0.],
+            "collision_hip": [0., -4., 0.], "collision_thigh": [0., -1.5, -1.5],
+            "collision_calf": [0., -1.5, -3.],
+        }
+        total_cost = [-2., -9., -4.5]
+    else:
+        total_cost = [-2., -5., -3.]
+        expected = {"collision": total_cost}
+    for name, cost in expected.items():
+        torch.testing.assert_close(env.episode_sums[name] / env.dt, torch.tensor(cost))
+    torch.testing.assert_close(env.rew_buf / env.dt, 10. + torch.tensor(total_cost))
 
 
 def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatch):
@@ -433,8 +473,12 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
         assert cells == {0, 151 if block else -151}
 
 
-@pytest.mark.parametrize("mixed", ["g12_v5"], indirect=True)
-def test_v5_action_penalties_use_the_executed_command_action_history_and_terrain(mixed):
+@pytest.mark.parametrize(("mixed", "hip_scale", "smooth_scale", "rate_ordinary", "rate_platform"), [
+    ("g12_v5", -.01, -.01, -.01, -.011),
+    ("g12_v3", -.10, -.15, -.15, -.15),
+], indirect=["mixed"])
+def test_action_penalties_use_the_executed_command_action_history_and_terrain(
+        mixed, hip_scale, smooth_scale, rate_ordinary, rate_platform):
     env = mixed
     # (vx, vy, yaw), episode control step, platform flag, expected active penalty.
     cases = [
@@ -477,12 +521,12 @@ def test_v5_action_penalties_use_the_executed_command_action_history_and_terrain
     env.compute_reward()
     active = torch.tensor([active for _, _, _, active in cases])
     # Each of four hips has a second difference of 1 - 2*(-0.5) + 0 = 2.
-    torch.testing.assert_close(env.episode_sums["hip_action_smoothness"] / env.dt, active.float() * 16 * -.01)
+    torch.testing.assert_close(env.episode_sums["hip_action_smoothness"] / env.dt, active.float() * 16 * hip_scale)
     # First differences are 1.5 for the hips and 1 for all other actions.
-    action_rate = torch.where(env.high_platform_mask, -.011, -.01)
+    action_rate = torch.where(env.high_platform_mask, rate_platform, rate_ordinary)
     torch.testing.assert_close(env.episode_sums["action_rate"] / env.dt, 21 * action_rate)
     # Second differences for each leg are [2, 1.5, 1, 1] on both terrains.
-    torch.testing.assert_close(env.episode_sums["smoothness"] / env.dt, torch.full_like(env.rew_buf, 33 * -.01))
+    torch.testing.assert_close(env.episode_sums["smoothness"] / env.dt, torch.full_like(env.rew_buf, 33 * smooth_scale))
 
     env.commands[:, 1] = 0.30
     actions[:, ::4] = -1.  # constant hip velocity, despite changes in non-hip actions

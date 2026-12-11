@@ -1252,9 +1252,12 @@ class LeggedRobot(BaseTask):
         # Penalize torques
         return torch.sum(torch.square(self.torques), dim=1)
 
+    def _count_body_contacts(self, indices):
+        forces = self.contact_forces[:, indices, :]
+        return (forces.norm(dim=-1) > 0.1).sum(dim=1, dtype=forces.dtype)
+
     def _reward_collision(self):
-        # Penalize collisions on selected bodies
-        return torch.sum(1.*(torch.norm(self.contact_forces[:, self.penalised_contact_indices, :], dim=-1) > 0.1), dim=1)
+        return self._count_body_contacts(self.penalised_contact_indices)
     
     def _reward_feet_stumble(self):
         # Penalize feet hitting vertical surfaces

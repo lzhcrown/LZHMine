@@ -73,6 +73,11 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
 
     def _store_actions(self, actions):
         super()._store_actions(actions)
+        rewards = self.cfg.rewards
+        if (getattr(rewards, "wheel_stop_penalty_all_speeds", False)
+                or getattr(rewards, "wheel_stop_speed_threshold", None) is not None):
+            # Resampling can change the command between this action and its reward.
+            self.wheel_command_norm = self.commands[:, :3].norm(dim=1)
         if "hip_action_smoothness" in self.reward_scales:
             # Reward the command the policy saw, even if the callback resamples it this step.
             vx, vy, yaw_rate = self.commands[:, :3].abs().unbind(dim=1)

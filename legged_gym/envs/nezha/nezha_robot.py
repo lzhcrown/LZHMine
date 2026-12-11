@@ -129,11 +129,25 @@ class NezhaRobot(LeggedRobot):
             )
             if self.trunk_body_index < 0:
                 raise ValueError("Platform collision penalties require the Nezha trunk body")
+        if "collision_hip" in self.platform_scales:
+            self.platform_hip_indices = self._leg_body_indices("hip")
+        if "collision_thigh" in self.platform_scales:
+            self.platform_thigh_indices = self._leg_body_indices("thigh")
+        if "collision_calf" in self.platform_scales:
+            self.platform_calf_indices = self._leg_body_indices("calf")
         self.wf_curriculum = (
             WFCurriculum(self)
             if is_wf_profile(self.cfg)
             else None
         )
+
+    def _leg_body_indices(self, part):
+        names = [f"{leg}_{part}" for leg in ("FL", "FR", "RL", "RR")]
+        indices = [self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], name)
+                   for name in names]
+        if min(indices) < 0 or len(set(indices)) != len(names):
+            raise ValueError(f"Expected four distinct Nezha {part} bodies: {dict(zip(names, indices))}")
+        return torch.tensor(indices, dtype=torch.long, device=self.device)
 
     def _init_platform_terrain_mask(self):
         self.high_platform_mask = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
@@ -739,6 +753,18 @@ class NezhaRobot(LeggedRobot):
                 trunk_contact = self.high_platform_mask & trunk_contact
             contacts = contacts + trunk_contact
         return contacts
+
+    def _reward_collision_trunk(self):
+        return self._count_body_contacts(slice(self.trunk_body_index, self.trunk_body_index + 1))
+
+    def _reward_collision_hip(self):
+        return self._count_body_contacts(self.platform_hip_indices)
+
+    def _reward_collision_thigh(self):
+        return self._count_body_contacts(self.platform_thigh_indices)
+
+    def _reward_collision_calf(self):
+        return self._count_body_contacts(self.platform_calf_indices)
 
     def _reward_dof_vel(self):
         cost = self.dof_vel[:, self.LEG_JOINT_IDS].square().sum(dim=1)

@@ -168,17 +168,17 @@ G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置�
 
 轨迹中，`leg_pose_mae_rad` 记录 12 个腿关节相对默认姿态的平均绝对偏差。`terminal=1` 的行用 `termination_reason` 标明平稳落地（`stable_landing`）、跌倒（`fall`）或超时（`time_limit`）。只观看时可省略 `--platform_trace` 及其路径。
 
-### G12 v2 与 v3 高台站姿权重对照
+### G12 v2 高台站姿权重
 
-`g12_v2` 的三项高台姿态权重取 G12 v1 对应权重的 1.2 倍。`g12_v3` 以 v2 为基线，仅将高台上运动指令对应的 `run_still` 权重从 −0.06 调为 −0.10。两组在常规地形上使用同一套奖励。[v2 配置](experiments/g12_v2/config.py) · [v3 配置](experiments/g12_v3/config.py) · [高台奖励](legged_gym/terrains/platform_rewards.py)
+`g12_v2` 的三项高台姿态权重取 G12 v1 对应权重的 1.2 倍。[v2 配置](experiments/g12_v2/config.py) · [高台奖励](legged_gym/terrains/platform_rewards.py)
 
-| 高台姿态代价 | G12 v1 基准 | G12 v2 | G12 v3 |
-|---|---:|---:|---:|
-| 运动指令下，12 个腿关节相对默认角的绝对偏差和（`run_still`） | −0.05 | −0.06 | −0.10 |
-| 静止指令下，同一组腿关节的绝对偏差和（`stand_still`） | −0.50 | −0.60 | −0.60 |
-| 运动和静止时，4 个髋外展关节相对默认角的平方偏差和（`hip_default`） | −0.50 | −0.60 | −0.60 |
+| 高台姿态代价 | G12 v1 基准 | G12 v2 |
+|---|---:|---:|
+| 运动指令下，12 个腿关节相对默认角的绝对偏差和（`run_still`） | −0.05 | −0.06 |
+| 静止指令下，同一组腿关节的绝对偏差和（`stand_still`） | −0.50 | −0.60 |
+| 运动和静止时，4 个髋外展关节相对默认角的平方偏差和（`hip_default`） | −0.50 | −0.60 |
 
-两组各自训练一套学生策略和 MoE Actor，每个并行环境按所属地形选择奖励和对应的任务价值输出。训练地图共 21 列。常规区含 7 列上楼梯、6 列下楼梯，光滑坡、粗糙坡、碎石坑和乱石坑各 1 列，已移除离散矩形障碍。高台区含 2 列凸台和 2 列凹台。所有地形从 0 级开始，沿用 G7 v1 的机器人控制和域随机化设置。[地图生成](legged_gym/terrains/g12_mixed.py)
+每个并行环境按所属地形选择奖励和对应的任务价值输出。训练地图共 21 列。常规区含 7 列上楼梯、6 列下楼梯，光滑坡、粗糙坡、碎石坑和乱石坑各 1 列。高台区含 2 列凸台和 2 列凹台。所有地形从 0 级开始，沿用 G7 v1 的机器人控制和域随机化设置。[地图生成](legged_gym/terrains/g12_mixed.py)
 
 | | 常规地形 | 高台地形 |
 |---|---|---|
@@ -188,11 +188,10 @@ G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置�
 
 高台的侧向和偏航指令均为零。若机器人执行前进指令时在台沿受阻，运动腿姿项仍然生效。
 
-v2 的检查点版本为 `m20_posture_1p2`，新版 v3 为 `m20_posture_run_still_0p1`。旧版 v3 的 `m20_posture` 检查点仍可通过 `play.py` 回放，其训练时使用的高台 `run_still` 权重为 −0.30。分别从零训练两组可运行以下命令。
+v2 的检查点版本为 `m20_posture_1p2`。从零训练可运行以下命令。
 
 ```bash
 .venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
-.venv/bin/python experiments/g12_v3/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
 查看 v2 的训练曲线，或分别回放 42.5 cm 上楼梯和 100 cm 凸台。
@@ -203,9 +202,24 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 .venv/bin/python experiments/g12_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --no_export
 ```
 
+### G12 v3 停车、动作平滑与高台碰撞
+
+`g12_v3` 基于 v5，目标净高为 0.53 m。常规地形的 `wheel_vel_penalty` 权重全程为 −0.04。当前动作收到的前进、横向和偏航速度指令全部为零时，在任意机身水平速率下均按四个车轮角速度的绝对值之和扣分，包括机身停住后的车轮空转。非零指令沿用 v5 选择参与计分车轮的规则。机身滑动而车轮已经锁住时，零速跟踪项仍会计入机身速度误差。[v3 配置](experiments/g12_v3/config.py) · [轮速计算](legged_gym/envs/nezha/w1w2_rewards.py)
+
+常规和高台的 `action_rate` 与 `smoothness` 均为 −0.15。常规地形满足 v5 横移或原地转向条件、且复位后已有三个有效动作时，四个髋外展通道额外施加 −0.10 的二阶差分惩罚，合计 −0.25。其余通道以及高台上的所有通道均为 −0.15。
+
+凸台和凹台按刚体分别记录碰撞。每个控制步末，净接触力大于 0.1 N 的躯干、每个髋部、每条大腿和每条小腿分别按 −2.0、−2.0、−1.5、−1.5 计分，同时接触的刚体分别累计。TensorBoard 的 `Episode/rew_collision_trunk`、`rew_collision_hip`、`rew_collision_thigh` 和 `rew_collision_calf` 对应这四项。
+
+用 v5 训练检查点初始化新版 v3 可运行以下命令，将路径替换为实际文件。新版检查点标记为 `v5_stop_platform_body_collision`。v3 的 `play.py` 支持回放旧版检查点，包括使用统一高台碰撞权重的 `v5_stop_all_speeds_0p04`。
+
+```bash
+.venv/bin/python experiments/g12_v3/train.py \
+  --init_from /path/to/g12_v5/model_20000.pt --headless --num_envs 4096 --seed 10
+```
+
 ### G12 v4 目标净高
 
-`g12_v4` 沿用 `g12_v3` 的混合地形，将高台的 `run_still` 权重从 −0.10 调为 −0.07。普通地形、凸台和凹台上的运动与静止指令均将机身目标净高从 0.52 m 调为 0.53 m。训练、回放和导出策略使用同一默认高度，观测仍按 0.40–0.62 m 归一化。[v4 配置](experiments/g12_v4/config.py)
+`g12_v4` 沿用 `g12_v2` 的混合地形，高台的 `run_still` 权重为 −0.07。普通地形、凸台和凹台上的运动与静止指令均将机身目标净高从 0.52 m 调为 0.53 m。训练、回放和导出策略使用同一默认高度，观测仍按 0.40–0.62 m 归一化。[v4 配置](experiments/g12_v4/config.py)
 
 从已上传的 v3 模型初始化 v4 可运行以下命令。要从零训练，将 `--init_from logs/g12_v3/model_30000.pt` 换成 `--from_scratch`。
 

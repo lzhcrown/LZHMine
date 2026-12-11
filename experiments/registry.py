@@ -24,7 +24,10 @@ PLATFORM_V5_EXPERIMENT = "g12_v5"
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: ("w1w2_platform", "m20_posture_1p2"),
-    PLATFORM_V3_EXPERIMENT: ("m20_posture", "m20_posture_run_still_0p1"),
+    PLATFORM_V3_EXPERIMENT: (
+        "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",
+        "v5_stop_platform_body_collision",
+    ),
     PLATFORM_V4_EXPERIMENT: ("m20_posture_height_0p53", "m20_posture_height_0p53_run_still_0p07"),
     PLATFORM_V4_SINGLE_VALUE_EXPERIMENT: ("m20_posture_height_0p53_run_still_0p07_single_value",),
     PLATFORM_V5_EXPERIMENT: (

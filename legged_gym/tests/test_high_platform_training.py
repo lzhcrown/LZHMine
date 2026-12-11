@@ -98,7 +98,7 @@ def assert_wf_warm_start_environment(restored, source_cfg):
 
 @pytest.mark.parametrize(("key", "source_key"), [
     ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g7_all_moe"),
-    ("g12_v3", "g12_v2"), ("g12_v4", "g12_v3"), ("g12_v5", "g12_v4"),
+    ("g12_v4", "g12_v2"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -142,8 +142,14 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     args = restore_args("init_from", path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
     if key == "g12_v3":
-        assert source_cfg.rewards.platform_scales["run_still"] == -.06
-        assert restored.rewards.platform_scales["run_still"] == -.10
+        assert source_cfg.rewards.scales.wheel_vel_penalty == -.01
+        assert restored.rewards.scales.wheel_vel_penalty == -.04
+        assert restored.rewards.wheel_stop_penalty_all_speeds is True
+        assert restored.rewards.scales.hip_action_smoothness == -.10
+        expected_platform = dict(source_cfg.rewards.platform_scales, smoothness=-.15, action_rate=-.15,
+                                 collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
+        del expected_platform["collision"]
+        assert restored.rewards.platform_scales == expected_platform
     if key == "g12_v4":
         assert source_cfg.env.observation_config["height_command"]["default_m"] == .52
         assert restored.rewards.base_height_target == restored.rewards.platform_base_height_target == .53
@@ -187,28 +193,30 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     export(Namespace(checkpoint=saved, output=output, run=None), expected_policy=group.POLICY, experiment_key=key)
     exported = torch.jit.load(str(output))
     torch.testing.assert_close(exported(probe), target.alg.actor_critic.act_inference(probe))
-    if key in ("g12_v4", "g12_v5"):
+    if key in ("g12_v3", "g12_v4", "g12_v5"):
         assert resumed_env.cfg.commands.ranges.range_height == [.53, .53]
         assert json.loads(exported.get_observation_config_json())["height_command"] == {
             "range_m": [.40, .62], "default_m": .53,
         }
 
 
-@pytest.mark.parametrize("old_revision", [None, "task_heads", "m20_posture"])
-def test_g12_v3_checkpoint_uses_current_posture_revision(old_revision):
+@pytest.mark.parametrize("old_revision", [
+    None, "task_heads", "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",
+])
+def test_g12_v3_checkpoint_uses_current_platform_collision_revision(old_revision):
     runner = {"experiment_key": "g12_v3"}
     if old_revision is not None:
         runner["experiment_revision"] = old_revision
     checkpoint = {"train_config": {"runner": runner}}
     with pytest.raises(ValueError):
         validate_experiment_revision("g12_v3", checkpoint)
-    if old_revision == "m20_posture":
+    if old_revision in ("m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04"):
         validate_experiment_revision("g12_v3", checkpoint, allow_archived=True)
     else:
         with pytest.raises(ValueError):
             validate_experiment_revision("g12_v3", checkpoint, allow_archived=True)
     runner["experiment_revision"] = get_experiment("g12_v3").RUNNER["experiment_revision"]
-    assert runner["experiment_revision"] == "m20_posture_run_still_0p1"
+    assert runner["experiment_revision"] == "v5_stop_platform_body_collision"
     validate_experiment_revision("g12_v3", checkpoint)
     with pytest.raises(ValueError):
         validate_experiment_revision(PLATFORM_V1_EXPERIMENT, checkpoint)

@@ -1,23 +1,37 @@
-"""G12 v2 with the platform run_still weight set to -0.10."""
+"""G12 v5 with stronger braking, action smoothing and per-body platform collision penalties."""
 
-from experiments.g12_v2.config import POLICY, configure_environment as configure_v2
+from experiments.g12_v5.config import POLICY, configure_environment as configure_v5
 from experiments.registry import PLATFORM_V3_EXPERIMENT
 
 
 KEY = PLATFORM_V3_EXPERIMENT
 TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
+REVISION = "v5_stop_platform_body_collision"
 RUNNER = {
     "experiment_key": KEY,
-    "experiment_revision": "m20_posture_run_still_0p1",
+    "experiment_revision": REVISION,
     "experiment_name": "nezha_moe_cts/" + KEY,
     "run_name": KEY,
     "wandb_group": KEY,
-    "wandb_tags": ["nezha", "cts", KEY, "w1w2", "m20_posture_run_still_0p1"],
-    "wandb_notes": "G12 v2 course and rewards with platform run_still set to -0.10.",
+    "wandb_tags": ["nezha", "cts", KEY, "w1w2", REVISION],
+    "wandb_notes": "G12 v5 with ordinary stop-command wheel braking at all body speeds, stronger action smoothing on "
+                   "both terrains, extra hip smoothing on ordinary lateral and turning commands, and "
+                   "per-body platform collision penalties.",
 }
 
 
 def configure_environment(cfg):
-    configure_v2(cfg)
-    cfg.rewards.platform_scales["run_still"] = -0.10
+    configure_v5(cfg)
+    rewards = cfg.rewards
+    rewards.scales.wheel_vel_penalty = -0.04
+    rewards.wheel_stop_penalty_all_speeds = True
+    rewards.scales.smoothness = -0.15
+    rewards.scales.hip_action_smoothness = -0.10
+    rewards.scales.action_rate = -0.15
+    del rewards.platform_scales["collision"]
+    rewards.platform_scales.update(
+        smoothness=-0.15, action_rate=-0.15,
+        collision_trunk=-2.0, collision_hip=-2.0,
+        collision_thigh=-1.5, collision_calf=-1.5,
+    )

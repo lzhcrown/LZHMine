@@ -36,12 +36,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def _init_buffers(self):
         super()._init_buffers()
-        self.platform_term_indices = torch.tensor([
-            self.gym.find_actor_rigid_body_handle(self.envs[0], self.actor_handles[0], leg + "_hip")
-            for leg in ("FL", "FR", "RL", "RR")
-        ], device=self.device)
-        if (self.platform_term_indices < 0).any():
-            raise ValueError("The G12 v1 platform termination rule requires four hip bodies")
+        self.platform_term_indices = (self.platform_hip_indices if "collision_hip" in self.platform_scales
+                                      else self._leg_body_indices("hip"))
         centers = getattr(getattr(self, "terrain", None), "tile_centers_xy", None)
         self.tile_centers_xy = None if centers is None else self.root_states.new_tensor(centers)
         control_dt = self.cfg.control.decimation * self.cfg.sim.dt

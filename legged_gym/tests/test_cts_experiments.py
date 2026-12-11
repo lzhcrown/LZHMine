@@ -193,7 +193,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     recovery_task = get_experiment("g7_v3").TASK_NAME
     method1_task = get_experiment("g7_v4").TASK_NAME
     mixed_task = get_experiment("g12_v2").TASK_NAME
-    posture_task = get_experiment("g12_v3").TASK_NAME
+    stop_task = get_experiment("g12_v3").TASK_NAME
     height_task = get_experiment("g12_v4").TASK_NAME
     single_task = get_experiment(PLATFORM_V4_SINGLE_VALUE_EXPERIMENT).TASK_NAME
     v5_task = get_experiment("g12_v5").TASK_NAME
@@ -201,11 +201,11 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
-    assert cpu_task_registry.get_task_class(posture_task) is MixedEnv
+    assert cpu_task_registry.get_task_class(stop_task) is MixedEnv
     assert cpu_task_registry.get_task_class(height_task) is MixedEnv
     assert cpu_task_registry.get_task_class(single_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v5_task) is MixedEnv
-    specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, posture_task, height_task, single_task, v5_task}
+    specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, stop_task, height_task, single_task, v5_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
@@ -231,20 +231,14 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert platform_env.rewards.platform_scales["base_height"] == -10.
     assert platform_env.rewards.platform_scales["run_still"] == -.05
     assert platform_env.terrain.curriculum_rule == "dreamwaq"
-    v3_env, v3_train = cpu_task_registry.get_cfgs(posture_task)
+    v3_env, v3_train = cpu_task_registry.get_cfgs(stop_task)
     mixed_env, mixed_train = cpu_task_registry.get_cfgs(mixed_task)
     expected_v2_scales = dict(platform_env.rewards.platform_scales)
     for term in ("run_still", "stand_still", "hip_default"):
         expected_v2_scales[term] *= 1.2
     assert mixed_env.rewards.platform_scales == expected_v2_scales
-    expected_v3 = config_dict(cpu_task_registry, mixed_env)
-    expected_v3["rewards"]["platform_scales"]["run_still"] = -.10
-    assert config_dict(cpu_task_registry, v3_env) == expected_v3
-    assert v3_env.rewards.platform_base_height_target == .52
-    assert v3_env.commands.ranges.range_height == [.52, .52]
-    assert v3_env.env.observation_config["height_command"]["default_m"] == .52
     v4_env, v4_train = cpu_task_registry.get_cfgs(height_task)
-    expected_v4 = copy.deepcopy(expected_v3)
+    expected_v4 = config_dict(cpu_task_registry, mixed_env)
     expected_v4["rewards"]["platform_scales"]["run_still"] = -.07
     expected_v4["rewards"].update(base_height_target=.53, platform_base_height_target=.53)
     expected_v4["commands"]["ranges"]["range_height"] = [.53, .53]
@@ -274,6 +268,14 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         assert config_dict(cpu_task_registry, getattr(v5_train, section)) == config_dict(
             cpu_task_registry, getattr(v4_train, section))
     assert v5_train.runner.experiment_revision == "v4_platform_smoothness_hip_0p01"
+    expected_v3 = copy.deepcopy(expected_v5)
+    expected_v3["rewards"]["wheel_stop_penalty_all_speeds"] = True
+    expected_v3["rewards"]["scales"].update(
+        wheel_vel_penalty=-.04, action_rate=-.15, smoothness=-.15, hip_action_smoothness=-.10)
+    del expected_v3["rewards"]["platform_scales"]["collision"]
+    expected_v3["rewards"]["platform_scales"].update(
+        action_rate=-.15, smoothness=-.15, collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
+    assert config_dict(cpu_task_registry, v3_env) == expected_v3
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -418,6 +420,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
+    ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
     ("g12_v4", None), ("g12_v5", None),
 ])
 def test_archived_checkpoint_requires_matching_task_and_environment(key, revision):

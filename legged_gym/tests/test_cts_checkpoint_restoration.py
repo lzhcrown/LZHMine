@@ -171,3 +171,25 @@ def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
     assert [terrain_level_count(target.terrain, kind) for kind in kinds] == counts
     assert getattr(target.rewards.scales, "hip_action_smoothness", None) == hip_scale
     assert target.rewards.platform_scales == saved["rewards"]["platform_scales"]
+
+
+@pytest.mark.parametrize("revision", ["posture", "threshold", "all_speeds"])
+def test_prior_v3_snapshot_replays_its_original_rewards(actual_config_module, cpu_task_registry, revision):
+    old = clone_config(actual_config_module.NezhaMoECTSCfg())
+    if revision == "posture":
+        get_experiment("g12_v2").configure_environment(old)
+        old.rewards.platform_scales["run_still"] = -.10
+    else:
+        get_experiment("g12_v3").configure_environment(old)
+        for region in ("trunk", "hip", "thigh", "calf"):
+            del old.rewards.platform_scales[f"collision_{region}"]
+        old.rewards.platform_scales["collision"] = -1.
+        if revision == "threshold":
+            del old.rewards.wheel_stop_penalty_all_speeds
+            old.rewards.wheel_stop_speed_threshold = .1
+    saved = config_dict(cpu_task_registry, old)
+    target = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v3").configure_environment(target)
+    assert target.rewards.wheel_stop_penalty_all_speeds is True
+    cpu_task_registry.restore_environment_config(target, saved)
+    assert config_dict(cpu_task_registry, target) == saved

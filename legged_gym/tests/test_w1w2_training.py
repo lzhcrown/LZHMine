@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from experiments.g7_v1.config import configure_environment
+from experiments.g12_v3.config import configure_environment as configure_braking_experiment
 from experiments.registry import clone_config
 from rsl_rl.utils import cts_observations as obs
 from test_cts_experiments import actual_config_module
@@ -45,6 +46,47 @@ def test_default_clearance_command(env):
     target = env.cfg.rewards.base_height_target
     assert target == .52
     assert env.cfg.env.observation_config["height_command"]["default_m"] == target
+
+
+@pytest.mark.parametrize("previous_threshold_rule", [False, True], ids=["current", "archived"])
+def test_v3_stop_command_wheel_penalty_across_horizontal_speeds(env, previous_threshold_rule):
+    configure_braking_experiment(env.cfg)
+    if previous_threshold_rule:
+        del env.cfg.rewards.wheel_stop_penalty_all_speeds
+        env.cfg.rewards.wheel_stop_speed_threshold = .1
+    slow_stop_cost = 0. if previous_threshold_rule else 10.
+    # Command seen by the Actor, actual body speed, expected sum of |wheel rates|.
+    cases = [
+        ((0., 0., 0.), (0., -.11), 10.),
+        ((0., 0., 0.), (.08, .08), 10.),
+        ((0., 0., 0.), (.6, 0.), 10.),
+        ((0., 0., 0.), (.1, 0.), slow_stop_cost),
+        ((0., 0., 0.), (0., .09), slow_stop_cost),
+        ((0., 0., 0.), (0., 0.), slow_stop_cost),
+        ((.6, 0., 0.), (.6, 0.), 1.),
+        ((0., 0., .3), (0., 0.), 1.),
+        ((0., 0., .05), (0., 0.), 10.),  # original low-command rolling rule
+    ]
+    n = len(cases)
+    env.commands = torch.zeros(n, 5)
+    env.commands[:, :3] = torch.tensor([cmd for cmd, _, _ in cases])
+    env.commands[:, 4] = .53
+    env.base_lin_vel = torch.ones(n, 3)  # vertical velocity must not trigger braking
+    env.base_lin_vel[:, :2] = torch.tensor([vel for _, vel, _ in cases])
+    env.wheel_indices = [3, 7, 11, 15]
+    env.wheel_body_indices = [0, 1, 2, 3]
+    env.dof_vel = torch.zeros(n, 16)
+    env.dof_vel[:, env.wheel_indices] = torch.tensor([-1., 2., -3., 4.])
+    env.contact_forces = torch.zeros(n, 4, 3)
+    env.contact_forces[:, 1:, 2] = 2.
+    env.reward_scales = {"wheel_vel_penalty": env.cfg.rewards.scales.wheel_vel_penalty}
+    env.actions = torch.zeros_like(env.dof_vel)
+    env._store_actions(env.actions.clone())
+    env.commands[:, :3] = 1.  # next command was sampled before evaluating the current action
+    rates = env._reward_wheel_vel_penalty() * env.reward_scales["wheel_vel_penalty"]
+    torch.testing.assert_close(rates, -.04 * torch.tensor([cost for _, _, cost in cases]))
+    env.dof_vel.zero_()
+    torch.testing.assert_close(env._reward_wheel_vel_penalty(), torch.zeros(n))
 
 
 def test_stair_commands_hold_across_resampling_and_plane_clearance(env):
