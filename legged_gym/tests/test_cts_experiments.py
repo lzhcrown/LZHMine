@@ -271,10 +271,10 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v3 = copy.deepcopy(expected_v5)
     expected_v3["rewards"]["wheel_stop_penalty_all_speeds"] = True
     expected_v3["rewards"]["scales"].update(
-        wheel_vel_penalty=-.04, action_rate=-.15, smoothness=-.15, hip_action_smoothness=-.10)
+        wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
     del expected_v3["rewards"]["platform_scales"]["collision"]
     expected_v3["rewards"]["platform_scales"].update(
-        action_rate=-.15, smoothness=-.15, collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
+        action_rate=-.015, smoothness=-.015, collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
     assert config_dict(cpu_task_registry, v3_env) == expected_v3
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
@@ -421,6 +421,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
     ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
+    ("g12_v3", "v5_stop_platform_body_collision"),
     ("g12_v4", None), ("g12_v5", None),
 ])
 def test_archived_checkpoint_requires_matching_task_and_environment(key, revision):

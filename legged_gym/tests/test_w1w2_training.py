@@ -54,6 +54,7 @@ def test_v3_stop_command_wheel_penalty_across_horizontal_speeds(env, previous_th
     if previous_threshold_rule:
         del env.cfg.rewards.wheel_stop_penalty_all_speeds
         env.cfg.rewards.wheel_stop_speed_threshold = .1
+        env.cfg.rewards.scales.wheel_vel_penalty = -.04
     slow_stop_cost = 0. if previous_threshold_rule else 10.
     # Command seen by the Actor, actual body speed, expected sum of |wheel rates|.
     cases = [
@@ -84,7 +85,8 @@ def test_v3_stop_command_wheel_penalty_across_horizontal_speeds(env, previous_th
     env._store_actions(env.actions.clone())
     env.commands[:, :3] = 1.  # next command was sampled before evaluating the current action
     rates = env._reward_wheel_vel_penalty() * env.reward_scales["wheel_vel_penalty"]
-    torch.testing.assert_close(rates, -.04 * torch.tensor([cost for _, _, cost in cases]))
+    weight = -.04 if previous_threshold_rule else -.03
+    torch.testing.assert_close(rates, weight * torch.tensor([cost for _, _, cost in cases]))
     env.dof_vel.zero_()
     torch.testing.assert_close(env._reward_wheel_vel_penalty(), torch.zeros(n))
 

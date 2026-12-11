@@ -173,7 +173,7 @@ def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
     assert target.rewards.platform_scales == saved["rewards"]["platform_scales"]
 
 
-@pytest.mark.parametrize("revision", ["posture", "threshold", "all_speeds"])
+@pytest.mark.parametrize("revision", ["posture", "threshold", "all_speeds", "body_collision"])
 def test_prior_v3_snapshot_replays_its_original_rewards(actual_config_module, cpu_task_registry, revision):
     old = clone_config(actual_config_module.NezhaMoECTSCfg())
     if revision == "posture":
@@ -181,9 +181,14 @@ def test_prior_v3_snapshot_replays_its_original_rewards(actual_config_module, cp
         old.rewards.platform_scales["run_still"] = -.10
     else:
         get_experiment("g12_v3").configure_environment(old)
-        for region in ("trunk", "hip", "thigh", "calf"):
-            del old.rewards.platform_scales[f"collision_{region}"]
-        old.rewards.platform_scales["collision"] = -1.
+        old.rewards.scales.wheel_vel_penalty = -.04
+        old.rewards.scales.action_rate = old.rewards.scales.smoothness = -.15
+        old.rewards.scales.hip_action_smoothness = -.10
+        old.rewards.platform_scales.update(smoothness=-.15, action_rate=-.15)
+        if revision != "body_collision":
+            for region in ("trunk", "hip", "thigh", "calf"):
+                del old.rewards.platform_scales[f"collision_{region}"]
+            old.rewards.platform_scales["collision"] = -1.
         if revision == "threshold":
             del old.rewards.wheel_stop_penalty_all_speeds
             old.rewards.wheel_stop_speed_threshold = .1

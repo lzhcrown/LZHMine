@@ -160,9 +160,9 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
         platform_scales["smoothness"] = -.01
     elif mixed.experiment_key == "g12_v3":
         expected_ordinary_scales.update(
-            wheel_vel_penalty=-.04, action_rate=-.15, smoothness=-.15, hip_action_smoothness=-.10)
+            wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
         del platform_scales["collision"]
-        platform_scales.update(smoothness=-.15, action_rate=-.15, collision_trunk=-2., collision_hip=-2.,
+        platform_scales.update(smoothness=-.015, action_rate=-.015, collision_trunk=-2., collision_hip=-2.,
                                collision_thigh=-1.5, collision_calf=-1.5)
     assert vars(env.cfg.rewards.scales) == expected_ordinary_scales
     platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
@@ -475,7 +475,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 
 @pytest.mark.parametrize(("mixed", "hip_scale", "smooth_scale", "rate_ordinary", "rate_platform"), [
     ("g12_v5", -.01, -.01, -.01, -.011),
-    ("g12_v3", -.10, -.15, -.15, -.15),
+    ("g12_v3", -.01, -.015, -.015, -.015),
 ], indirect=["mixed"])
 def test_action_penalties_use_the_executed_command_action_history_and_terrain(
         mixed, hip_scale, smooth_scale, rate_ordinary, rate_platform):

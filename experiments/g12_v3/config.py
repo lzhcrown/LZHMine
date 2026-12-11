@@ -7,7 +7,7 @@ from experiments.registry import PLATFORM_V3_EXPERIMENT
 KEY = PLATFORM_V3_EXPERIMENT
 TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
-REVISION = "v5_stop_platform_body_collision"
+REVISION = "v5_platform_collision_smoothing_0p015"
 RUNNER = {
     "experiment_key": KEY,
     "experiment_revision": REVISION,
@@ -24,14 +24,14 @@ RUNNER = {
 def configure_environment(cfg):
     configure_v5(cfg)
     rewards = cfg.rewards
-    rewards.scales.wheel_vel_penalty = -0.04
+    rewards.scales.wheel_vel_penalty = -0.03
     rewards.wheel_stop_penalty_all_speeds = True
-    rewards.scales.smoothness = -0.15
-    rewards.scales.hip_action_smoothness = -0.10
-    rewards.scales.action_rate = -0.15
+    rewards.scales.smoothness = -0.015
+    rewards.scales.hip_action_smoothness = -0.01
+    rewards.scales.action_rate = -0.015
     del rewards.platform_scales["collision"]
     rewards.platform_scales.update(
-        smoothness=-0.15, action_rate=-0.15,
+        smoothness=-0.015, action_rate=-0.015,
         collision_trunk=-2.0, collision_hip=-2.0,
         collision_thigh=-1.5, collision_calf=-1.5,
     )

@@ -204,13 +204,13 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 
 ### G12 v3 停车、动作平滑与高台碰撞
 
-`g12_v3` 基于 v5，目标净高为 0.53 m。常规地形的 `wheel_vel_penalty` 权重全程为 −0.04。当前动作收到的前进、横向和偏航速度指令全部为零时，在任意机身水平速率下均按四个车轮角速度的绝对值之和扣分，包括机身停住后的车轮空转。非零指令沿用 v5 选择参与计分车轮的规则。机身滑动而车轮已经锁住时，零速跟踪项仍会计入机身速度误差。[v3 配置](experiments/g12_v3/config.py) · [轮速计算](legged_gym/envs/nezha/w1w2_rewards.py)
+`g12_v3` 基于 v5，目标净高为 0.53 m。常规地形的 `wheel_vel_penalty` 权重全程为 −0.03。当前动作收到的前进、横向和偏航速度指令全部为零时，在任意机身水平速率下均按四个车轮角速度的绝对值之和扣分，包括机身停住后的车轮空转。非零指令沿用 v5 选择参与计分车轮的规则。机身滑动而车轮已经锁住时，零速跟踪项仍会计入机身速度误差。[v3 配置](experiments/g12_v3/config.py) · [轮速计算](legged_gym/envs/nezha/w1w2_rewards.py)
 
-常规和高台的 `action_rate` 与 `smoothness` 均为 −0.15。常规地形满足 v5 横移或原地转向条件、且复位后已有三个有效动作时，四个髋外展通道额外施加 −0.10 的二阶差分惩罚，合计 −0.25。其余通道以及高台上的所有通道均为 −0.15。
+常规和高台的 `action_rate` 与 `smoothness` 均为 −0.015。常规地形满足横移或原地转向条件、且复位后已有三个有效动作时，四个髋外展通道各额外施加 −0.01 的二阶差分惩罚，每个髋的二阶差分权重合计为 −0.025。高台上所有通道的二阶差分权重均为 −0.015。
 
 凸台和凹台按刚体分别记录碰撞。每个控制步末，净接触力大于 0.1 N 的躯干、每个髋部、每条大腿和每条小腿分别按 −2.0、−2.0、−1.5、−1.5 计分，同时接触的刚体分别累计。TensorBoard 的 `Episode/rew_collision_trunk`、`rew_collision_hip`、`rew_collision_thigh` 和 `rew_collision_calf` 对应这四项。
 
-用 v5 训练检查点初始化新版 v3 可运行以下命令，将路径替换为实际文件。新版检查点标记为 `v5_stop_platform_body_collision`。v3 的 `play.py` 支持回放旧版检查点，包括使用统一高台碰撞权重的 `v5_stop_all_speeds_0p04`。
+用 v5 训练检查点初始化新版 v3 可运行以下命令，将路径替换为实际文件。新版检查点标记为 `v5_platform_collision_smoothing_0p015`。v3 的 `play.py` 支持回放旧版检查点，包括动作平滑权重为 −0.15 的 `v5_stop_platform_body_collision`。
 
 ```bash
 .venv/bin/python experiments/g12_v3/train.py \
