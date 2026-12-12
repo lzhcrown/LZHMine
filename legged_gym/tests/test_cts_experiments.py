@@ -239,10 +239,6 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         platform_env.rewards.platform_scales, run_still=-.07, stand_still=-.6, hip_default=-.6)
     assert v4_env.rewards.base_height_target == v4_env.rewards.platform_base_height_target == .53
     assert "thigh_calf_action_smoothness" not in expected_v4["rewards"]["scales"]
-    expected_v2 = copy.deepcopy(expected_v4)
-    expected_v2["rewards"]["scales"].update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
-    expected_v2["rewards"]["platform_scales"]["collision"] = -1.5
-    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
     assert config_dict(cpu_task_registry, v4_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, v4_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert v4_train.runner.experiment_key == "g12_v4"
@@ -263,6 +259,10 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v5["rewards"]["scales"].update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
     expected_v5["rewards"]["platform_scales"]["smoothness"] = -.01
     assert config_dict(cpu_task_registry, v5_env) == expected_v5
+    expected_v2 = copy.deepcopy(expected_v5)
+    expected_v2["rewards"]["scales"].update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
+    expected_v2["rewards"]["platform_scales"]["collision"] = -1.5
+    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
     for section in ("policy", "algorithm"):
         assert config_dict(cpu_task_registry, getattr(v5_train, section)) == config_dict(
             cpu_task_registry, getattr(v4_train, section))
@@ -419,6 +419,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v2", "w1w2_platform"), ("g12_v2", "m20_posture_1p2"),
     ("g12_v2", "v4_thigh_calf_smoothness_platform_collision"),
+    ("g12_v2", "v4_thigh_calf_smoothness_wheel_0p02"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
     ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
     ("g12_v3", "v5_stop_platform_body_collision"),

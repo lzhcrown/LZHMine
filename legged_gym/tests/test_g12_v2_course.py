@@ -155,12 +155,12 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
     platform_scales = platform.platform_scales.copy()
-    if mixed.experiment_key == "g12_v2":
-        expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
-        platform_scales["collision"] = -1.5
-    elif mixed.experiment_key == "g12_v5":
+    if mixed.experiment_key in ("g12_v5", "g12_v2"):
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
+        if mixed.experiment_key == "g12_v2":
+            expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
+            platform_scales["collision"] = -1.5
     elif mixed.experiment_key == "g12_v3":
         expected_ordinary_scales.update(
             wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
@@ -325,6 +325,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
 
 @pytest.mark.parametrize("old_revision", [
     None, "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
+    "v4_thigh_calf_smoothness_wheel_0p02",
 ])
 def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
@@ -338,7 +339,7 @@ def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
         validate_experiment_revision(env_key, checkpoint)
     if old_revision is not None:
         validate_experiment_revision(env_key, checkpoint, allow_archived=True)
-    run["experiment_revision"] = "v4_thigh_calf_smoothness_wheel_0p02"
+    run["experiment_revision"] = "v5_thigh_calf_smoothness_wheel_0p02"
     validate_experiment_revision(env_key, checkpoint)
 
 
@@ -480,14 +481,13 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
         assert cells == {0, 151 if block else -151}
 
 
-@pytest.mark.parametrize(("mixed", "regional_term", "regional_cost", "smooth_ordinary", "smooth_platform",
-                          "rate_ordinary", "rate_platform"), [
-    ("g12_v2", "thigh_calf_action_smoothness", 13 * -.006, -.005, 0., -.005, -.011),
-    ("g12_v5", "hip_action_smoothness", 16 * -.01, -.01, -.01, -.01, -.011),
-    ("g12_v3", "hip_action_smoothness", 16 * -.01, -.015, -.015, -.015, -.015),
+@pytest.mark.parametrize(("mixed", "regional_costs", "smooth_ordinary", "smooth_platform", "rate_ordinary", "rate_platform"), [
+    ("g12_v2", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
+    ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
+    ("g12_v3", {"hip_action_smoothness": 16 * -.01}, -.015, -.015, -.015, -.015),
 ], indirect=["mixed"])
 def test_action_penalties_use_the_executed_command_action_history_and_terrain(
-        mixed, regional_term, regional_cost, smooth_ordinary, smooth_platform, rate_ordinary, rate_platform):
+        mixed, regional_costs, smooth_ordinary, smooth_platform, rate_ordinary, rate_platform):
     env = mixed
     # (vx, vy, yaw), episode control step, platform flag, expected active penalty.
     cases = [
@@ -518,7 +518,7 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
     env.joint_pos_target = env.last_joint_pos_target = env.last_last_joint_pos_target = env.dof_pos
     env.cfg.normalization.clip_actions = 1.
     env.rew_buf = torch.zeros(env.num_envs)
-    names = (regional_term, "smoothness", "action_rate")
+    names = (*regional_costs, "smoothness", "action_rate")
     env.reward_scales = {name: getattr(env.cfg.rewards.scales, name) for name in names}
     env.platform_scales = {name: scale * env.dt for name, scale in env.cfg.rewards.platform_scales.items()
                            if name in names}
@@ -530,7 +530,8 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
     env.compute_reward()
     active = torch.tensor([active for _, _, _, active in cases])
     # Second differences per leg are [2, 1.5, 1, 1]: hip cost 4*2², thigh/calf cost 4*(1.5²+1²).
-    torch.testing.assert_close(env.episode_sums[regional_term] / env.dt, active.float() * regional_cost)
+    for term, cost in regional_costs.items():
+        torch.testing.assert_close(env.episode_sums[term] / env.dt, active.float() * cost)
     # First differences are 1.5 for the hips and 1 for all other actions.
     action_rate = torch.where(env.high_platform_mask, rate_platform, rate_ordinary)
     torch.testing.assert_close(env.episode_sums["action_rate"] / env.dt, 21 * action_rate)
@@ -539,8 +540,10 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
 
     env.commands[:, 1] = 0.30
     # Give just the penalized channels zero second difference; other channels still jerk.
-    channels = slice(1, 3) if regional_term == "thigh_calf_action_smoothness" else slice(0, 1)
     linear_actions = 2 * env.last_actions - env.last_last_actions
-    actions.view(-1, 4, 4)[:, :, channels] = linear_actions.view(-1, 4, 4)[:, :, channels]
-    env._store_actions(actions)
-    torch.testing.assert_close(getattr(env, "_reward_" + regional_term)(), torch.zeros_like(env.rew_buf))
+    for term in regional_costs:
+        channels = slice(1, 3) if term == "thigh_calf_action_smoothness" else slice(0, 1)
+        probe = actions.clone()
+        probe.view(-1, 4, 4)[:, :, channels] = linear_actions.view(-1, 4, 4)[:, :, channels]
+        env._store_actions(probe)
+        torch.testing.assert_close(getattr(env, "_reward_" + term)(), torch.zeros_like(env.rew_buf))

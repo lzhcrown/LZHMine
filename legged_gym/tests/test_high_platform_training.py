@@ -98,7 +98,7 @@ def assert_wf_warm_start_environment(restored, source_cfg):
 
 @pytest.mark.parametrize(("key", "source_key"), [
     ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g7_all_moe"),
-    ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
+    ("g12_v4", "g12_v2"), ("g12_v2", "g12_v5"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -174,6 +174,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert source_cfg.rewards.scales.wheel_vel_penalty == -.01
         assert restored.rewards.scales.wheel_vel_penalty == -.02
         assert restored.rewards.scales.thigh_calf_action_smoothness == -.006
+        assert restored.rewards.scales.hip_action_smoothness == -.01
         assert restored.rewards.platform_scales == dict(source_cfg.rewards.platform_scales, collision=-1.5)
     if key in ("g7_v2", "g12_v2", "g12_v3", "g12_v4", "g12_v5"):
         for section in ("terrain", "commands", "rewards"):

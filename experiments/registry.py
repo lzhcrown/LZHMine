@@ -25,7 +25,7 @@ PLATFORM_V5_EXPERIMENT = "g12_v5"
 G12_W1W2_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: (
         "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
-        "v4_thigh_calf_smoothness_wheel_0p02",
+        "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
     ),
     PLATFORM_V3_EXPERIMENT: (
         "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",
