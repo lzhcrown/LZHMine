@@ -27,9 +27,10 @@ POSTURE_SCALES = {
     "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v4_single_value": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v5": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    "g12_v6": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
 TARGET_HEIGHT = {"g12_v2": .53, "g12_v3": .53, "g12_v4": .53, "g12_v4_single_value": .53,
-                 "g12_v5": .53}
+                 "g12_v5": .53, "g12_v6": .53}
 
 
 def expected_cap(kind):
@@ -155,12 +156,12 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
     platform_scales = platform.platform_scales.copy()
-    if mixed.experiment_key in ("g12_v5", "g12_v2"):
+    if mixed.experiment_key in ("g12_v5", "g12_v6"):
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
-        if mixed.experiment_key == "g12_v2":
-            expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
-            platform_scales["collision"] = -1.5
+    if mixed.experiment_key in ("g12_v2", "g12_v6"):
+        expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
+        platform_scales["collision"] = -1.5
     elif mixed.experiment_key == "g12_v3":
         expected_ordinary_scales.update(
             wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
@@ -264,7 +265,7 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
         }
         total_cost = [-2., -9., -4.5]
     else:
-        total_cost = [-2., -7.5, -4.5] if env.experiment_key == "g12_v2" else [-2., -5., -3.]
+        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v2", "g12_v6") else [-2., -5., -3.]
         expected = {"collision": total_cost}
     for name, cost in expected.items():
         torch.testing.assert_close(env.episode_sums[name] / env.dt, torch.tensor(cost))
@@ -325,7 +326,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
 
 @pytest.mark.parametrize("old_revision", [
     None, "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
-    "v4_thigh_calf_smoothness_wheel_0p02",
+    "v5_thigh_calf_smoothness_wheel_0p02",
 ])
 def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
@@ -339,8 +340,20 @@ def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
         validate_experiment_revision(env_key, checkpoint)
     if old_revision is not None:
         validate_experiment_revision(env_key, checkpoint, allow_archived=True)
-    run["experiment_revision"] = "v5_thigh_calf_smoothness_wheel_0p02"
+    run["experiment_revision"] = "v4_thigh_calf_smoothness_wheel_0p02"
     validate_experiment_revision(env_key, checkpoint)
+
+
+@pytest.mark.parametrize(("source", "other"), [("g12_v2", "g12_v6"), ("g12_v6", "g12_v2")])
+def test_identical_v5_reward_revisions_keep_their_original_experiment_key(source, other):
+    from experiments.registry import validate_experiment_revision
+
+    checkpoint = {"train_config": {"runner": {
+        "experiment_key": source, "experiment_revision": "v5_thigh_calf_smoothness_wheel_0p02",
+    }}}
+    validate_experiment_revision(source, checkpoint, allow_archived=True)
+    with pytest.raises(ValueError, match=f"Expected a checkpoint from {other}"):
+        validate_experiment_revision(other, checkpoint, allow_archived=True)
 
 
 def test_mixed_course_overrides_do_not_modify_source_experiments(actual_config_module):
@@ -350,6 +363,7 @@ def test_mixed_course_overrides_do_not_modify_source_experiments(actual_config_m
         return cfg
 
     configured("g12_v2")
+    configured("g12_v6")
     ordinary = configured("g7_v1")
     assert ordinary.terrain.max_init_terrain_level == 1
     assert ordinary.terrain.num_rows == len(ordinary.terrain.required_stair_steps) == 11
@@ -482,7 +496,8 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 
 
 @pytest.mark.parametrize(("mixed", "regional_costs", "smooth_ordinary", "smooth_platform", "rate_ordinary", "rate_platform"), [
-    ("g12_v2", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
+    ("g12_v2", {"thigh_calf_action_smoothness": 13 * -.006}, -.005, 0., -.005, -.011),
+    ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
     ("g12_v3", {"hip_action_smoothness": 16 * -.01}, -.015, -.015, -.015, -.015),
 ], indirect=["mixed"])

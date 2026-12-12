@@ -30,7 +30,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
             resolve_checkpoint(args, EXPERIMENT_KEYS[0])
 
 
-@pytest.mark.parametrize(('group', 'iteration'), [('g12_v2', 23000), ('g12_v3', 20000)])
+@pytest.mark.parametrize(('group', 'iteration'), [('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000)])
 def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
     path = tmp_path / group / f'model_{iteration}.pt'
     path.parent.mkdir()
@@ -40,12 +40,14 @@ def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iterati
     assert resolve_checkpoint(args, args.group) == path
 
 
-def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group():
-    runner = {'experiment_key': 'g12_v2', 'experiment_revision': 'w1w2_platform'}
+@pytest.mark.parametrize('revision', ['w1w2_platform', 'v5_thigh_calf_smoothness_wheel_0p02'])
+def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(revision):
+    runner = {'experiment_key': 'g12_v2', 'experiment_revision': revision}
     checkpoint = {'train_config': {'runner': runner}}
     validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
-    with pytest.raises(ValueError):
-        validate_experiment_revision('g12_v3', checkpoint, allow_archived=True)
+    for other_group in ('g12_v3', 'g12_v6'):
+        with pytest.raises(ValueError):
+            validate_experiment_revision(other_group, checkpoint, allow_archived=True)
     runner['experiment_revision'] = 'unknown'
     with pytest.raises(ValueError):
         validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)

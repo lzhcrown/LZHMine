@@ -98,7 +98,8 @@ def assert_wf_warm_start_environment(restored, source_cfg):
 
 @pytest.mark.parametrize(("key", "source_key"), [
     ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g7_all_moe"),
-    ("g12_v4", "g12_v2"), ("g12_v2", "g12_v5"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
+    ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
+    ("g12_v6", "g12_v5"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -169,14 +170,15 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert restored.rewards.scales.hip_action_smoothness == -.01
         assert getattr(source_cfg.rewards.scales, "hip_action_smoothness", 0.) == 0.
         assert config_dict(cpu_task_registry, restored.terrain) == config_dict(cpu_task_registry, source_cfg.terrain)
-    if key == "g12_v2":
+    if key in ("g12_v2", "g12_v6"):
         assert not hasattr(source_cfg.rewards.scales, "thigh_calf_action_smoothness")
         assert source_cfg.rewards.scales.wheel_vel_penalty == -.01
         assert restored.rewards.scales.wheel_vel_penalty == -.02
         assert restored.rewards.scales.thigh_calf_action_smoothness == -.006
-        assert restored.rewards.scales.hip_action_smoothness == -.01
+        assert getattr(restored.rewards.scales, "hip_action_smoothness", None) == (
+            -.01 if key == "g12_v6" else None)
         assert restored.rewards.platform_scales == dict(source_cfg.rewards.platform_scales, collision=-1.5)
-    if key in ("g7_v2", "g12_v2", "g12_v3", "g12_v4", "g12_v5"):
+    if key in ("g7_v2", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6"):
         for section in ("terrain", "commands", "rewards"):
             assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
                 cpu_task_registry, getattr(env_cfg, section))
@@ -204,7 +206,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     export(Namespace(checkpoint=saved, output=output, run=None), expected_policy=group.POLICY, experiment_key=key)
     exported = torch.jit.load(str(output))
     torch.testing.assert_close(exported(probe), target.alg.actor_critic.act_inference(probe))
-    if key in ("g12_v2", "g12_v3", "g12_v4", "g12_v5"):
+    if key in ("g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6"):
         assert resumed_env.cfg.commands.ranges.range_height == [.53, .53]
         assert json.loads(exported.get_observation_config_json())["height_command"] == {
             "range_m": [.40, .62], "default_m": .53,

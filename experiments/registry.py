@@ -21,6 +21,7 @@ PLATFORM_V3_EXPERIMENT = "g12_v3"
 PLATFORM_V4_EXPERIMENT = "g12_v4"
 PLATFORM_V4_SINGLE_VALUE_EXPERIMENT = "g12_v4_single_value"
 PLATFORM_V5_EXPERIMENT = "g12_v5"
+PLATFORM_V6_EXPERIMENT = "g12_v6"
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: (
@@ -37,6 +38,7 @@ G12_W1W2_REVISIONS = {
         "m20_posture_height_0p53_run_still_0p06", "v4_stairs12_gravel8_rubble8", "v4_hip_action_smoothness",
         "v4_hip_action_smoothness_rates_0p01", "v4_platform_smoothness_hip_0p01",
     ),
+    PLATFORM_V6_EXPERIMENT: ("v5_thigh_calf_smoothness_wheel_0p02",),
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,

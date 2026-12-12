@@ -170,19 +170,19 @@ G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置�
 
 ### G12 v2 横移、原地转向时的腿部动作平滑与高台碰撞
 
-`g12_v2` 基于 `g12_v5`。常规地形的 `thigh_calf_action_smoothness` 对四条腿的大腿和小腿动作计算连续三帧二阶差分平方和，权重为 −0.006。该项使用当前动作对应的速度指令。横移要求横向指令绝对值至少为 0.20 m/s 且不小于纵向指令绝对值。原地转向要求平移指令速率不超过 0.15 m/s 且偏航指令绝对值至少为 0.25 rad/s。复位后从第三个控制步开始计入。满足条件时，在全局平滑项 −0.01 的基础上，每个大腿、小腿通道的二阶差分权重合计为 −0.016，每个髋部通道合计为 −0.020，车轮通道为 −0.010。[v2 配置](experiments/g12_v2/config.py) · [平滑项实现](legged_gym/envs/nezha/w1w2_rewards.py)
+`g12_v2` 基于 `g12_v4`。常规地形的 `thigh_calf_action_smoothness` 对四条腿的大腿和小腿动作计算连续三帧二阶差分平方和，权重为 −0.006。该项使用当前动作对应的速度指令。横移要求横向指令绝对值至少为 0.20 m/s 且不小于纵向指令绝对值。原地转向要求平移指令速率不超过 0.15 m/s 且偏航指令绝对值至少为 0.25 rad/s。复位后从第三个控制步开始计入。满足条件时，每个大腿、小腿通道与全局平滑项叠加后的二阶差分权重为 −0.011。[v2 配置](experiments/g12_v2/config.py) · [平滑项实现](legged_gym/envs/nezha/w1w2_rewards.py)
 
 每个并行环境按所属地形选择奖励和对应的任务价值输出。训练地图共 21 列。常规区含 7 列上楼梯、6 列下楼梯，光滑坡、粗糙坡、碎石坑和乱石坑各 1 列。高台区含 2 列凸台和 2 列凹台。所有地形从 0 级开始，沿用 G7 v1 的机器人控制和域随机化设置。[地图生成](legged_gym/terrains/g12_mixed.py)
 
 | | 常规地形 | 高台地形 |
 |---|---|---|
-| 奖励 | G12 v5 常规奖励，`wheel_vel_penalty` 权重为 −0.02，横移和原地转向时额外计入大腿、小腿动作平滑项 | G12 v5 高台奖励，躯干、髋部、大腿、小腿的碰撞按每个接触刚体 −1.5 计分 |
+| 奖励 | G12 v4 常规奖励，`wheel_vel_penalty` 权重为 −0.02，横移和原地转向时额外计入大腿、小腿动作平滑项 | G12 v4 高台奖励，躯干、髋部、大腿、小腿的碰撞按每个接触刚体 −1.5 计分 |
 | 课程 | 8 m × 8 m。上下楼梯为 0–15 级，单阶高从 5 cm 起，每级增加 2.5 cm，最高 42.5 cm。楼梯按稳定落阶数晋级。其余常规地形为 0–10 级，按位移和失败情况晋级 | 9 m × 9 m，0–19 级。高差幅值按 `0.20 + 0.05 × (等级 + u)` m 生成，`u` 在 [0, 1) 内均匀采样，按 5 mm 栅格取整。回合末水平位移超过 4.5 m 晋级 |
 | 指令与净高 | 使用 G7 v1 的速度指令，运动和静止的目标净高均固定为 0.53 m | 前进 0.5–1.0 m/s，每 5 s 重采样，静止指令占 10%，目标净高固定为 0.53 m |
 
 高台的侧向和偏航指令均为零。若机器人执行前进指令时在台沿受阻，运动腿姿项仍然生效。
 
-新版 v2 的检查点标记为 `v5_thigh_calf_smoothness_wheel_0p02`。旧版检查点可按其保存的配置回放。从零训练可运行以下命令。
+新版 v2 的检查点标记为 `v4_thigh_calf_smoothness_wheel_0p02`。旧版检查点可按其保存的配置回放。从零训练可运行以下命令。
 
 ```bash
 .venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
@@ -257,6 +257,22 @@ tensorboard --logdir_spec A:logs/nezha_moe_cts/g12_v4_single_value,B:logs/nezha_
 ```bash
 .venv/bin/python experiments/g12_v5/train.py \
   --init_from /path/to/g12_v4/model_20000.pt --headless --num_envs 4096 --max_iterations 2000 --seed 10
+```
+
+### G12 v6 基于 v5 的腿部平滑与高台碰撞对照
+
+`g12_v6` 继承 v5 的地形课程、0.53 m 目标净高和动作平滑设置。与基于 v4 的 `g12_v2` 相同，v6 在常规地形将 `wheel_vel_penalty` 设为 −0.02，横移或原地转向时给八个大腿、小腿动作通道额外施加 −0.006 的二阶平滑惩罚。凸台和凹台上的躯干、髋部、大腿和小腿碰撞按每个接触刚体 −1.5 计分。[v6 配置](experiments/g12_v6/config.py) · [v2 配置](experiments/g12_v2/config.py)
+
+| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v2 | g12_v6 |
+|---|---:|---:|
+| 髋外展 | −0.005 | −0.020 |
+| 大腿、小腿 | −0.011 | −0.016 |
+| 车轮动作 | −0.005 | −0.010 |
+
+v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `deploy/deploy_mujoco/nezha/policy/g12_v6.pt`。拆分前以 v2 名义训练的 v5 基线检查点，仍通过 `experiments/g12_v2/play.py --checkpoint_path <检查点路径>` 按保存的配置回放。
+
+```bash
+.venv/bin/python experiments/g12_v6/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
 ### G0–G6 与 G12 v4 的网络结构对照
