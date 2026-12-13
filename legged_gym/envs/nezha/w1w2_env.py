@@ -12,8 +12,13 @@ from legged_gym.terrains.w1w2_stair_course import StairCourse
 
 
 class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
+    _maneuver_rewards = frozenset((
+        "hip_action_smoothness", "thigh_calf_action_smoothness", "maneuver_tilt_high_freq",
+        "turn_in_place_orientation", "maneuver_ang_vel_xy",
+    ))
     grade_before_resampling = True
     refresh_kinematics_after_callback = False
+    _tilt_rate_state = None
     compute_reward = LeggedRobot.compute_reward
     update_command_curriculum = LeggedRobot.update_command_curriculum
     _push_robots = LeggedRobot._push_robots
@@ -24,6 +29,26 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         if getattr(getattr(self, "terrain", None), "w1w2_stair_course", False):
             self.stair_course = StairCourse(self)
         self.commands[:, 4] = self.cfg.rewards.base_height_target
+
+    def _prepare_reward_function(self):
+        super()._prepare_reward_function()
+        if "maneuver_tilt_high_freq" in self.reward_scales:
+            cutoff = self.cfg.rewards.maneuver_tilt_cutoff_hz
+            if not 0. < cutoff < 0.5 / self.dt:
+                raise ValueError("maneuver_tilt_cutoff_hz must be positive and below half the control rate")
+            # First-order high-pass, bilinear transform with the cutoff prewarped for the control period.
+            k = math.tan(math.pi * cutoff * self.dt)
+            self._tilt_rate_gain = 1. / (1. + k)
+            self._tilt_rate_update = 2. * k
+            self._tilt_rate_state = self.rew_buf.new_zeros((self.num_envs, 2))
+
+    def _update_tilt_rate_filter(self):
+        # Track all commands continuously. Rebase only the environments starting a new episode.
+        rates = self.base_ang_vel[:, :2]
+        first = self.envs_steps_buf <= self.cfg.control.decimation
+        state = torch.where(first[:, None], rates, self._tilt_rate_state)
+        self._tilt_rate_high_freq = (rates - state) * self._tilt_rate_gain
+        self._tilt_rate_state.copy_(state + self._tilt_rate_update * self._tilt_rate_high_freq)
 
     def check_termination(self):
         # PPO rollouts use inference_mode; retain the buffers for later indexed resets.
@@ -78,14 +103,16 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
                 or getattr(rewards, "wheel_stop_speed_threshold", None) is not None):
             # Resampling can change the command between this action and its reward.
             self.wheel_command_norm = self.commands[:, :3].norm(dim=1)
-        if "hip_action_smoothness" in self.reward_scales or "thigh_calf_action_smoothness" in self.reward_scales:
+        if not self._maneuver_rewards.isdisjoint(self.reward_scales):
             # Reward the command the policy saw, even if the callback resamples it this step.
             vx, vy, yaw_rate = self.commands[:, :3].abs().unbind(dim=1)
             lateral = (vy >= 0.20) & (vy >= vx)
-            turning_in_place = (self.commands[:, :2].norm(dim=1) <= 0.15) & (yaw_rate >= 0.25)
-            self.maneuver_smoothing_command = lateral | turning_in_place
+            self.turning_in_place_command = (self.commands[:, :2].norm(dim=1) <= 0.15) & (yaw_rate >= 0.25)
+            self.maneuver_command = lateral | self.turning_in_place_command
 
     def _post_physics_step_callback(self):
+        if self._tilt_rate_state is not None:
+            self._update_tilt_rate_filter()
         self._resample_commands(self._commands_due().nonzero(as_tuple=False).flatten())
         self.measured_heights = self._get_heights()
         self.base_height = self._get_base_heights()

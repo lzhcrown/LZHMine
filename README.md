@@ -168,27 +168,37 @@ G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置�
 
 轨迹中，`leg_pose_mae_rad` 记录 12 个腿关节相对默认姿态的平均绝对偏差。`terminal=1` 的行用 `termination_reason` 标明平稳落地（`stable_landing`）、跌倒（`fall`）或超时（`time_limit`）。只观看时可省略 `--platform_trace` 及其路径。
 
-### G12 v2 横移、原地转向时的腿部动作平滑与高台碰撞
+### G12 v2 横移和原地转向时的机身稳定性
 
-`g12_v2` 基于 `g12_v4`。常规地形的 `thigh_calf_action_smoothness` 对四条腿的大腿和小腿动作计算连续三帧二阶差分平方和，权重为 −0.006。该项使用当前动作对应的速度指令。横移要求横向指令绝对值至少为 0.20 m/s 且不小于纵向指令绝对值。原地转向要求平移指令速率不超过 0.15 m/s 且偏航指令绝对值至少为 0.25 rad/s。复位后从第三个控制步开始计入。满足条件时，每个大腿、小腿通道与全局平滑项叠加后的二阶差分权重为 −0.011。[v2 配置](experiments/g12_v2/config.py) · [平滑项实现](legged_gym/envs/nezha/w1w2_rewards.py)
+[`g12_v2`](experiments/g12_v2/config.py) 继承 `g12_v6`，只在常规地形追加两项惩罚。原地转向时，`turn_in_place_orientation` 对机身倾斜额外施加 −0.1 的权重。横移或原地转向时，`maneuver_ang_vel_xy` 对横滚、俯仰角速度的平方和额外施加 −0.1 的权重，偏航角速度不参与。v2 直接使用机身角速度，不启用 v7 的高频摇摆项。[奖励实现](legged_gym/envs/nezha/w1w2_rewards.py)
+
+两组实验都按执行当前动作时的速度指令判定。横移要求横向指令绝对值至少为 0.20 m/s 且不小于纵向指令绝对值。原地转向要求平移指令速率不超过 0.15 m/s 且偏航指令绝对值至少为 0.25 rad/s。下表给出与基础项叠加后的总权重。
+
+| 常规地形指令 | v2 `orientation` | v2 `ang_vel_xy` | v7 `orientation` | v7 `ang_vel_xy` | v7 `maneuver_tilt_high_freq` |
+|---|---:|---:|---:|---:|---:|
+| 原地转向 | −0.6 | −0.2 | −0.5 | −0.1 | −0.2 |
+| 横移 | −0.5 | −0.2 | −0.5 | −0.1 | −0.2 |
+| 其余指令 | −0.5 | −0.1 | −0.5 | −0.1 | 0 |
+
+用相同的种子、训练预算和测试指令对比 v2 与 v7。TensorBoard 中的 `Episode/rew_turn_in_place_orientation` 和 `Episode/rew_maneuver_ang_vel_xy` 分别记录 v2 的两项额外惩罚。
 
 每个并行环境按所属地形选择奖励和对应的任务价值输出。训练地图共 21 列。常规区含 7 列上楼梯、6 列下楼梯，光滑坡、粗糙坡、碎石坑和乱石坑各 1 列。高台区含 2 列凸台和 2 列凹台。所有地形从 0 级开始，沿用 G7 v1 的机器人控制和域随机化设置。[地图生成](legged_gym/terrains/g12_mixed.py)
 
 | | 常规地形 | 高台地形 |
 |---|---|---|
-| 奖励 | G12 v4 常规奖励，`wheel_vel_penalty` 权重为 −0.02，横移和原地转向时额外计入大腿、小腿动作平滑项 | G12 v4 高台奖励，躯干、髋部、大腿、小腿的碰撞按每个接触刚体 −1.5 计分 |
+| 奖励 | G12 v6 常规奖励叠加上表所列的机身稳定性惩罚 | 沿用 G12 v6 高台奖励，躯干、髋部、大腿、小腿的碰撞按每个接触刚体 −1.5 计分 |
 | 课程 | 8 m × 8 m。上下楼梯为 0–15 级，单阶高从 5 cm 起，每级增加 2.5 cm，最高 42.5 cm。楼梯按稳定落阶数晋级。其余常规地形为 0–10 级，按位移和失败情况晋级 | 9 m × 9 m，0–19 级。高差幅值按 `0.20 + 0.05 × (等级 + u)` m 生成，`u` 在 [0, 1) 内均匀采样，按 5 mm 栅格取整。回合末水平位移超过 4.5 m 晋级 |
 | 指令与净高 | 使用 G7 v1 的速度指令，运动和静止的目标净高均固定为 0.53 m | 前进 0.5–1.0 m/s，每 5 s 重采样，静止指令占 10%，目标净高固定为 0.53 m |
 
 高台的侧向和偏航指令均为零。若机器人执行前进指令时在台沿受阻，运动腿姿项仍然生效。
 
-新版 v2 的检查点标记为 `v4_thigh_calf_smoothness_wheel_0p02`。旧版检查点可按其保存的配置回放。从零训练可运行以下命令。
+新版 v2 的检查点标记为 `v6_turn_orientation_maneuver_ang_vel_xy`。旧版检查点可按其保存的配置回放。从零训练可运行以下命令。
 
 ```bash
 .venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-查看 v2 的训练曲线，或分别回放 42.5 cm 上楼梯和 100 cm 凸台。
+查看 v2 的训练曲线，或分别回放 42.5 cm 上楼梯和 100 cm 凸台。若 `logs/g12_v2/` 下还保留了旧版模型，回放时请加上 `--checkpoint_path logs/nezha_moe_cts/g12_v2/<本次训练目录>/model_20000.pt` 指明新版模型，避免相同迭代数的检查点冲突。
 
 ```bash
 tensorboard --logdir logs/nezha_moe_cts/g12_v2/
@@ -261,18 +271,30 @@ tensorboard --logdir_spec A:logs/nezha_moe_cts/g12_v4_single_value,B:logs/nezha_
 
 ### G12 v6 基于 v5 的腿部平滑与高台碰撞对照
 
-`g12_v6` 继承 v5 的地形课程、0.53 m 目标净高和动作平滑设置。与基于 v4 的 `g12_v2` 相同，v6 在常规地形将 `wheel_vel_penalty` 设为 −0.02，横移或原地转向时给八个大腿、小腿动作通道额外施加 −0.006 的二阶平滑惩罚。凸台和凹台上的躯干、髋部、大腿和小腿碰撞按每个接触刚体 −1.5 计分。[v6 配置](experiments/g12_v6/config.py) · [v2 配置](experiments/g12_v2/config.py)
+[`g12_v6`](experiments/g12_v6/config.py) 继承 v5 的地形课程、0.53 m 目标净高和动作平滑设置。v6 在常规地形将 `wheel_vel_penalty` 设为 −0.02，横移或原地转向时给八个大腿、小腿动作通道额外施加 −0.006 的二阶平滑惩罚。该项 `thigh_calf_action_smoothness` 从复位后的第三个控制步开始计入。凸台和凹台上的躯干、髋部、大腿和小腿碰撞按每个接触刚体 −1.5 计分。新版 v2 和 v7 均沿用 v6 的动作平滑和碰撞设置。
 
-| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v2 | g12_v6 |
+| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v5 | g12_v6、g12_v2、g12_v7 |
 |---|---:|---:|
-| 髋外展 | −0.005 | −0.020 |
-| 大腿、小腿 | −0.011 | −0.016 |
-| 车轮动作 | −0.005 | −0.010 |
+| 髋外展 | −0.020 | −0.020 |
+| 大腿、小腿 | −0.010 | −0.016 |
+| 车轮动作 | −0.010 | −0.010 |
 
 v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `deploy/deploy_mujoco/nezha/policy/g12_v6.pt`。拆分前以 v2 名义训练的 v5 基线检查点，仍通过 `experiments/g12_v2/play.py --checkpoint_path <检查点路径>` 按保存的配置回放。
 
 ```bash
 .venv/bin/python experiments/g12_v6/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+### G12 v7 横移和原地转向时抑制机身高频摇摆
+
+[`g12_v7`](experiments/g12_v7/config.py) 在 v6 的常规地形奖励中增加 `maneuver_tilt_high_freq`。原有 `ang_vel_xy` 权重仍为 −0.1。新项按本控制步执行动作时的指令判断，沿用四髋平滑项的横移和原地转向条件。常规地形包括楼梯和斜坡，凸台和凹台的奖励保持不变。
+
+每个控制步对机身坐标系下的横滚、俯仰角速度做一阶高通滤波，将两轴滤波结果的平方和乘以 −0.2 和控制周期。截止频率 `maneuver_tilt_cutoff_hz` 暂设为 3 Hz，低频变化受抑制，偏航角速度不参与。滤波器在直行时也持续更新，每个环境复位后的首个样本只用于初始化。
+
+用与 v6 相同的训练预算做对照。可在 TensorBoard 查看 `Episode/rew_maneuver_tilt_high_freq`，并在同一组指令下比较横滚、俯仰角速度、横移速度跟踪、转向速度跟踪和楼梯通过率。台阶接触冲击也可能触发该项。
+
+```bash
+.venv/bin/python experiments/g12_v7/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
 ### G0–G6 与 G12 v4 的网络结构对照

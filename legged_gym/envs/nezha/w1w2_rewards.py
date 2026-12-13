@@ -104,13 +104,22 @@ class W1W2Rewards:
         delta = self._action_second_difference().reshape(-1, 4, 4)[:, :, joint_channels]
         # envs_steps_buf counts physics steps since the actual reset, including this action.
         has_history = self.envs_steps_buf >= 3 * self.cfg.control.decimation
-        return delta.square().sum(dim=(1, 2)) * (self.maneuver_smoothing_command & has_history)
+        return delta.square().sum(dim=(1, 2)) * (self.maneuver_command & has_history)
 
     def _reward_hip_action_smoothness(self):
         return self._maneuver_action_smoothness(slice(0, 1))
 
     def _reward_thigh_calf_action_smoothness(self):
         return self._maneuver_action_smoothness(slice(1, 3))
+
+    def _reward_turn_in_place_orientation(self):
+        return self._reward_orientation() * self.turning_in_place_command
+
+    def _reward_maneuver_ang_vel_xy(self):
+        return self._reward_ang_vel_xy() * self.maneuver_command
+
+    def _reward_maneuver_tilt_high_freq(self):
+        return self._tilt_rate_high_freq.square().sum(dim=1) * self.maneuver_command
 
     def _reward_base_height(self):
         # The environment samples the 63-point under-body grid once per control step.

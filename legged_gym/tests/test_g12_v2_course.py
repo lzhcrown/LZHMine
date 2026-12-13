@@ -28,9 +28,10 @@ POSTURE_SCALES = {
     "g12_v4_single_value": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v5": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v6": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    "g12_v7": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
 TARGET_HEIGHT = {"g12_v2": .53, "g12_v3": .53, "g12_v4": .53, "g12_v4_single_value": .53,
-                 "g12_v5": .53, "g12_v6": .53}
+                 "g12_v5": .53, "g12_v6": .53, "g12_v7": .53}
 
 
 def expected_cap(kind):
@@ -156,10 +157,14 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
     platform_scales = platform.platform_scales.copy()
-    if mixed.experiment_key in ("g12_v5", "g12_v6"):
+    if mixed.experiment_key in ("g12_v2", "g12_v5", "g12_v6", "g12_v7"):
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
-    if mixed.experiment_key in ("g12_v2", "g12_v6"):
+    if mixed.experiment_key == "g12_v2":
+        expected_ordinary_scales.update(turn_in_place_orientation=-.1, maneuver_ang_vel_xy=-.1)
+    if mixed.experiment_key == "g12_v7":
+        expected_ordinary_scales.update(maneuver_tilt_high_freq=-.2)
+    if mixed.experiment_key in ("g12_v2", "g12_v6", "g12_v7"):
         expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
         platform_scales["collision"] = -1.5
     elif mixed.experiment_key == "g12_v3":
@@ -265,7 +270,7 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
         }
         total_cost = [-2., -9., -4.5]
     else:
-        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v2", "g12_v6") else [-2., -5., -3.]
+        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v2", "g12_v6", "g12_v7") else [-2., -5., -3.]
         expected = {"collision": total_cost}
     for name, cost in expected.items():
         torch.testing.assert_close(env.episode_sums[name] / env.dt, torch.tensor(cost))
@@ -326,7 +331,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
 
 @pytest.mark.parametrize("old_revision", [
     None, "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
-    "v5_thigh_calf_smoothness_wheel_0p02",
+    "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
 ])
 def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
@@ -340,7 +345,7 @@ def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
         validate_experiment_revision(env_key, checkpoint)
     if old_revision is not None:
         validate_experiment_revision(env_key, checkpoint, allow_archived=True)
-    run["experiment_revision"] = "v4_thigh_calf_smoothness_wheel_0p02"
+    run["experiment_revision"] = "v6_turn_orientation_maneuver_ang_vel_xy"
     validate_experiment_revision(env_key, checkpoint)
 
 
@@ -364,6 +369,7 @@ def test_mixed_course_overrides_do_not_modify_source_experiments(actual_config_m
 
     configured("g12_v2")
     configured("g12_v6")
+    configured("g12_v7")
     ordinary = configured("g7_v1")
     assert ordinary.terrain.max_init_terrain_level == 1
     assert ordinary.terrain.num_rows == len(ordinary.terrain.required_stair_steps) == 11
@@ -496,7 +502,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 
 
 @pytest.mark.parametrize(("mixed", "regional_costs", "smooth_ordinary", "smooth_platform", "rate_ordinary", "rate_platform"), [
-    ("g12_v2", {"thigh_calf_action_smoothness": 13 * -.006}, -.005, 0., -.005, -.011),
+    ("g12_v2", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
     ("g12_v3", {"hip_action_smoothness": 16 * -.01}, -.015, -.015, -.015, -.015),
@@ -562,3 +568,119 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
         probe.view(-1, 4, 4)[:, :, channels] = linear_actions.view(-1, 4, 4)[:, :, channels]
         env._store_actions(probe)
         torch.testing.assert_close(getattr(env, "_reward_" + term)(), torch.zeros_like(env.rew_buf))
+
+
+@pytest.mark.parametrize("mixed", ["g12_v2"], indirect=True)
+def test_v2_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(mixed):
+    env = mixed
+    # Command seen by the policy, platform flag, effective orientation and XY rate coefficients.
+    cases = [
+        ((0., 0., .5), False, -.6, -.2),
+        ((.15, 0., -.25), False, -.6, -.2),
+        ((0., .3, 0.), False, -.5, -.2),
+        ((.2, -.2, .6), False, -.5, -.2),
+        ((.8, 0., 0.), False, -.5, -.1),
+        ((0., 0., 0.), False, -.5, -.1),
+        ((.16, 0., .5), False, -.5, -.1),
+        ((0., 0., .24), False, -.5, -.1),
+        ((.31, .3, 0.), False, -.5, -.1),
+        ((0., .19, 0.), False, -.5, -.1),
+        ((0., .4, 0.), True, -.5, 0.),
+        ((0., 0., -.5), True, -.5, 0.),
+    ]
+    n = env.num_envs = len(cases)
+    env.commands = torch.tensor([case[0] for case in cases])
+    env.high_platform_mask = torch.tensor([case[1] for case in cases])
+    env.actions = torch.zeros(n, 16)
+    env.projected_gravity = torch.tensor([.3, -.4, -math.sqrt(.75)]).repeat(n, 1)
+    env.base_ang_vel = torch.tensor([-.6, .8, 5.]).repeat(n, 1)
+    env.base_lin_vel = torch.zeros(n, 3)
+    env.rew_buf = torch.zeros(n)
+    terms = ("orientation", "ang_vel_xy", "turn_in_place_orientation", "maneuver_ang_vel_xy", "tracking_lin_vel")
+    env.reward_scales = {term: getattr(env.cfg.rewards.scales, term) for term in terms}
+    env.platform_scales = {term: value * env.dt for term, value in env.cfg.rewards.platform_scales.items()
+                           if term in terms}
+    env._prepare_reward_function()
+    assert env._tilt_rate_state is None
+    env._store_actions(env.actions)
+    env.commands.zero_()  # Command resampling before reward must not change which additions apply.
+    env.compute_reward()
+    sums = env.episode_sums
+    tilt_cost = (sums["orientation"] + sums["turn_in_place_orientation"]) / env.dt
+    rate_cost = (sums["ang_vel_xy"] + sums["maneuver_ang_vel_xy"]) / env.dt
+    torch.testing.assert_close(tilt_cost, .25 * torch.tensor([case[2] for case in cases]))
+    torch.testing.assert_close(rate_cost, torch.tensor([case[3] for case in cases]))
+    # The positive tracking term keeps all samples above the zero reward floor.
+    torch.testing.assert_close(env.rew_buf / env.dt, 3. + tilt_cost + rate_cost)
+
+
+def prepare_tilt_reward(env, commands):
+    env.commands = torch.tensor(commands)
+    env.num_envs = len(commands)
+    env.actions = torch.zeros(env.num_envs, 16)
+    env.base_ang_vel = torch.zeros(env.num_envs, 3)
+    env.envs_steps_buf = torch.zeros(env.num_envs, dtype=torch.long)
+    env.rew_buf = torch.zeros(env.num_envs)
+    env.high_platform_mask = torch.zeros(env.num_envs, dtype=torch.bool)
+    env.reward_scales = {"maneuver_tilt_high_freq": env.cfg.rewards.scales.maneuver_tilt_high_freq}
+    env.platform_scales = {"tracking_ang_vel": env.cfg.rewards.platform_scales["tracking_ang_vel"] * env.dt}
+    env._prepare_reward_function()
+
+
+@pytest.mark.parametrize("mixed", ["g12_v7"], indirect=True)
+def test_tilt_reward_uses_executed_command_ordinary_terrain_and_per_env_resets(mixed):
+    env = mixed
+    prepare_tilt_reward(env, [
+        (.20, -.20, 0.), (.15, 0., -.25), (.8, 0., 0.), (0., 0., 0.),
+        (0., .4, 0.), (0., 0., .5), (0., .3, 0.),
+    ])
+    env.high_platform_mask[-1] = True
+    env.cfg.domain_rand.push_robots = env.cfg.domain_rand.disturbance = False
+    env._commands_due = lambda: torch.ones(env.num_envs, dtype=torch.bool)
+    env._resample_commands = lambda ids: env.commands.zero_()
+    env._get_heights = env._get_base_heights = Mock()
+    commands = env.commands.clone()
+
+    def step():
+        env.envs_steps_buf += env.cfg.control.decimation
+        env.commands.copy_(commands)
+        env._store_actions(env.actions)
+        env._post_physics_step_callback()
+        env.compute_reward()
+
+    env.base_ang_vel[:, 0] = 1.
+    step()
+    assert not env.episode_sums["maneuver_tilt_high_freq"].any()
+    env.envs_steps_buf[4] = 0  # Only this environment reset between steps.
+    env.base_ang_vel[:, 2] = 3.  # Changing pure yaw in environment 5 adds no cost.
+    env.base_ang_vel[[0, 2, 3, 4, 6], 0] += 1.
+    env.base_ang_vel[1, 1] = -2.
+    step()
+    gain = 1 / (1 + math.tan(math.pi * 3 * env.dt))
+    expected = -.2 * gain ** 2 * torch.tensor([1., 4., 0., 0., 0., 0., 0.])
+    torch.testing.assert_close(env.episode_sums["maneuver_tilt_high_freq"] / env.dt, expected)
+
+    # A steady pitch rate during straight travel must not look like a spike upon switching to a turn.
+    env.base_ang_vel[2, 1] = .8
+    for _ in range(50):
+        step()
+    commands[2] = torch.tensor([0., 0., .5])
+    step()
+    assert abs(env.episode_sums["maneuver_tilt_high_freq"][2]) < 1e-10
+
+
+@pytest.mark.parametrize("mixed", ["g12_v7"], indirect=True)
+def test_tilt_filter_rejects_slow_motion_and_passes_fast_oscillation(mixed):
+    env = mixed
+    prepare_tilt_reward(env, [(0., .4, 0.)] * 3)
+    env._store_actions(env.actions)
+    frequency = torch.tensor([1., 3., 10.])
+    costs = []
+    for t in range(100):
+        env.envs_steps_buf += env.cfg.control.decimation
+        env.base_ang_vel[:, 0] = torch.sin(2 * math.pi * frequency * t * env.dt)
+        env._update_tilt_rate_filter()
+        if t >= 50:  # Average over a full second after startup, with equal input power of 0.5.
+            costs.append(env._reward_maneuver_tilt_high_freq())
+    relative_power = torch.stack(costs).mean(dim=0) / .5
+    torch.testing.assert_close(relative_power, torch.tensor([.098, .500, .936]), atol=.001, rtol=0.)

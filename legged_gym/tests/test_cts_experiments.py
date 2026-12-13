@@ -187,7 +187,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
         "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
-        PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+        "g12_v7", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -198,6 +198,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     single_task = get_experiment(PLATFORM_V4_SINGLE_VALUE_EXPERIMENT).TASK_NAME
     v5_task = get_experiment("g12_v5").TASK_NAME
     v6_task = get_experiment("g12_v6").TASK_NAME
+    v7_task = get_experiment("g12_v7").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
@@ -207,8 +208,9 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(single_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v5_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v6_task) is MixedEnv
+    assert cpu_task_registry.get_task_class(v7_task) is MixedEnv
     specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, stop_task, height_task,
-                         single_task, v5_task, v6_task}
+                         single_task, v5_task, v6_task, v7_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
@@ -263,16 +265,27 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v5["rewards"]["platform_scales"]["smoothness"] = -.01
     assert config_dict(cpu_task_registry, v5_env) == expected_v5
     v6_env, v6_train = cpu_task_registry.get_cfgs(v6_task)
-    for target, baseline in ((mixed_env, expected_v4), (v6_env, expected_v5)):
-        expected = copy.deepcopy(baseline)
-        expected["rewards"]["scales"].update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
-        expected["rewards"]["platform_scales"]["collision"] = -1.5
-        assert config_dict(cpu_task_registry, target) == expected
+    expected_v6 = copy.deepcopy(expected_v5)
+    expected_v6["rewards"]["scales"].update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
+    expected_v6["rewards"]["platform_scales"]["collision"] = -1.5
+    assert config_dict(cpu_task_registry, v6_env) == expected_v6
+    expected_v2 = copy.deepcopy(expected_v6)
+    expected_v2["rewards"]["scales"].update(turn_in_place_orientation=-.1, maneuver_ang_vel_xy=-.1)
+    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
+    assert mixed_train.runner.experiment_revision == "v6_turn_orientation_maneuver_ang_vel_xy"
+    v7_env, v7_train = cpu_task_registry.get_cfgs(v7_task)
+    expected_v7 = copy.deepcopy(expected_v6)
+    expected_v7["rewards"]["scales"]["maneuver_tilt_high_freq"] = -.2
+    expected_v7["rewards"]["maneuver_tilt_cutoff_hz"] = 3.
+    assert config_dict(cpu_task_registry, v7_env) == expected_v7
+    assert v7_train.runner.experiment_revision == "v6_maneuver_tilt_high_freq"
     for section in ("policy", "algorithm"):
         assert config_dict(cpu_task_registry, getattr(v5_train, section)) == config_dict(
             cpu_task_registry, getattr(v4_train, section))
         assert config_dict(cpu_task_registry, getattr(v6_train, section)) == config_dict(
             cpu_task_registry, getattr(v5_train, section))
+        assert config_dict(cpu_task_registry, getattr(v7_train, section)) == config_dict(
+            cpu_task_registry, getattr(v6_train, section))
     assert v5_train.runner.experiment_revision == "v4_platform_smoothness_hip_0p01"
     expected_v3 = copy.deepcopy(expected_v5)
     expected_v3["rewards"]["wheel_stop_penalty_all_speeds"] = True
@@ -292,7 +305,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
             assert cfg.terrain.wf_sub_terrains[kind]["platform_height_range"] == [.20, .70]
     for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train),
                      ("g12_v2", mixed_train), ("g12_v3", v3_train), ("g12_v4", v4_train),
-                     ("g12_v5", v5_train), ("g12_v6", v6_train),
+                     ("g12_v5", v5_train), ("g12_v6", v6_train), ("g12_v7", v7_train),
                      (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key

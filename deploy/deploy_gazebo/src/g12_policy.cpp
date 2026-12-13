@@ -6,13 +6,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 
 namespace {
 const std::array<std::string, 7> names = {
   "base_ang_vel", "projected_gravity", "velocity_commands", "joint_pos",
   "joint_vel", "actions", "height_command"};
-const std::vector<int64_t> dims = {3, 3, 3, 16, 16, 16, 1};
 const std::vector<int> wheels = {3, 7, 11, 15};
 
 void require(bool test, const std::string &field) {
@@ -32,12 +32,21 @@ struct G12Policy::Impl {
     const auto method = [&](const char *name) { return model.get_method(name)({}); };
     require(method("get_architecture").toStringRef() == "nezha_moe_cts" &&
             !method("get_student_frozen_terrain").toBool(), "proprioceptive CTS student");
-    require(method("get_num_actions").toInt() == 16 && method("get_num_actor_obs").toInt() == 232,
-            "input/output dimensions");
+    require(method("get_num_actions").toInt() == 16, "action count");
     const auto obs = YAML::Load(method("get_observation_config_json").toStringRef());
     const auto ctl = YAML::Load(method("get_control_config_json").toStringRef());
     require(obs["history_length"].as<int>() == 4 && obs["history_layout"].as<std::string>() == "term_major"
             && obs["history_order"].as<std::string>() == "oldest_first", "history layout");
+    if (const auto height_spec = obs["height_command"]) {
+      const auto range = height_spec["range_m"].as<std::vector<float>>();
+      const auto height = height_spec["default_m"].as<float>();
+      require(range.size() == 2 && range[0] < range[1] && height >= range[0] && height <= range[1],
+              "height command");
+      height_command = torch::tensor({(2 * height - range[0] - range[1]) / (range[1] - range[0])});
+      dims.push_back(1);
+    }
+    require(method("get_num_actor_obs").toInt() == 4 * std::accumulate(dims.begin(), dims.end(), int64_t{0}),
+            "observation dimensions");
     require(obs["wheel_indices"].as<std::vector<int>>() == wheels &&
             ctl["wheel_indices"].as<std::vector<int>>() == wheels, "wheel order");
     joint_names = ctl["joint_names"].as<std::vector<std::string>>();
@@ -64,11 +73,6 @@ struct G12Policy::Impl {
       }
     }
     lower = torch::tensor(low); upper = torch::tensor(high); scales = torch::tensor(scale);
-    const auto range = obs["height_command"]["range_m"].as<std::vector<float>>();
-    const auto height = obs["height_command"]["default_m"].as<float>();
-    require(range.size() == 2 && range[0] < range[1] && height >= range[0] && height <= range[1],
-            "height command");
-    height_command = torch::tensor({(2 * height - range[0] - range[1]) / (range[1] - range[0])});
     default_q = torch::tensor(ctl["default_dof_pos"].as<std::vector<float>>());
     require(default_q.numel() == 16 && std::abs(ctl["control_dt"].as<double>() - .02) < 1e-6,
             "default positions / control period");
@@ -92,7 +96,10 @@ struct G12Policy::Impl {
   std::vector<std::string> joint_names;
   JointVector standing{};
   float leg_scale, wheel_scale, clip_action;
-  torch::Tensor lower, upper, scales, default_q, height_command, previous, history;
+  std::vector<int64_t> dims{3, 3, 3, 16, 16, 16};
+  // Policies trained without a height command concatenate only the six base terms.
+  torch::Tensor height_command = torch::empty({0}, torch::kFloat32);
+  torch::Tensor lower, upper, scales, default_q, previous, history;
 };
 
 G12Policy::G12Policy(const std::string &path, const std::string &metadata) : impl_(new Impl(path, metadata)) {}
@@ -117,9 +124,9 @@ JointVector G12Policy::step(const Vec3 &angular, const Vec3 &gravity, const Vec3
   auto frame = torch::minimum(torch::maximum(raw, p.lower), p.upper) * p.scales;
   if (p.history.defined()) p.history = torch::cat({p.history.slice(0,1), frame.unsqueeze(0)});
   else p.history = frame.repeat({4,1});
-  auto terms = p.history.split_with_sizes(dims, 1);
+  auto terms = p.history.split_with_sizes(p.dims, 1);
   for (auto &term : terms) term = term.reshape({-1});
-  auto action = p.model.forward({torch::cat(terms).reshape({1,232})}).toTensor();
+  auto action = p.model.forward({torch::cat(terms).reshape({1,-1})}).toTensor();
   require(action.sizes() == torch::IntArrayRef({1,16}) && action.isfinite().all().item<bool>(),
           "non-finite or malformed actions");
   // The history input for the next decision is the clipped, unscaled action.

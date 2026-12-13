@@ -57,7 +57,7 @@ ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist '{}'
 | 楼梯 | `stairs_15cm`、`stairs_20cm`、`stairs_25cm`、`stairs_30cm` | 名称表示单阶高度，踏面进深 30 cm，道宽 3 m，上下各 8 级，中央平台长 3 m。出生点距第一阶 1.05 m |
 | 高台 | `platform_90cm`、`platform_95cm`、`platform_100cm`、`platform_105cm`、`platform_110cm` | 名称表示台面高度，台面为 5 m × 5 m。出生点距台前缘 2.15 m |
 
-默认加载本仓库的 `g12_v4_20000.pt`。通过 `cfg` 填写去掉 `.pt` 后缀的策略文件名即可切换轮次或选择其他具有相同 232 维输入、16 维输出和控制接口的 G12 策略。权重与配套的同名 `.json` 放在同一目录。下例在 100 cm 高台上使用第 30000 轮：
+默认加载本仓库的 `g12_v4_20000.pt`。通过 `cfg` 填写去掉 `.pt` 后缀的策略文件名即可切换模型。Gazebo 按策略的观测配置构造四帧历史，支持 228 维的本体策略和含高度指令的 232 维策略。两者都输出 16 个动作。权重与配套的同名 `.json` 放在同一目录。以下命令在 100 cm 高台上运行第 30000 轮策略。
 
 ```bash
 ros2 launch lzhmine_gazebo gazebo_nezha.launch.py terrain:=platform_100cm cfg:=g12_v4_30000
