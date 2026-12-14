@@ -77,6 +77,7 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
     ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g12_v3"),
     ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
     ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
+    ("g12_v2", "g12_v1"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -155,9 +156,17 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert restored.rewards.scales.hip_action_smoothness == -.01
         assert restored.rewards.platform_scales == dict(source_cfg.rewards.platform_scales, collision=-1.5)
     if key == "g12_v2":
-        assert restored.rewards.scales.turn_in_place_orientation == -.1
-        assert restored.rewards.scales.maneuver_ang_vel_xy == -.1
-        assert not hasattr(restored.rewards.scales, "maneuver_tilt_high_freq")
+        assert train_cfg.runner.experiment_revision == "v1_genesis_maneuver_gait"
+        assert not hasattr(source_cfg.rewards, "maneuver_gait")
+        assert restored.rewards.maneuver_gait
+        assert restored.rewards.scales.maneuver_foot_height == .12
+        assert restored.rewards.scales.maneuver_contact_timing == .08
+        assert restored.rewards.scales.maneuver_step == .04
+        assert restored.rewards.scales.stand_still != source_cfg.rewards.scales.stand_still
+        if source_key == "g12_v1":
+            assert restored.rewards.platform_scales == source_cfg.rewards.platform_scales
+            assert config_dict(cpu_task_registry, restored.commands) == config_dict(
+                cpu_task_registry, source_cfg.commands)
     if key == PLATFORM_V1_EXPERIMENT:
         assert source_cfg.rewards.scales.lin_vel_z == -.5
         assert restored.rewards.scales.lin_vel_z == -.8
@@ -183,9 +192,15 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     saved = tmp_path / "platform.pt"
     target.save(saved)
     train_cfg.runner.resume_path = str(saved)
+    if key == "g12_v2":
+        # Resume must restore the checkpoint even if local gait defaults have changed.
+        env_cfg.rewards.maneuver_gait["height_m"] += .01
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, env_cfg, train_cfg)
     args = restore_args("resume", saved)
     resumed_env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
+    if key == "g12_v2":
+        assert config_dict(cpu_task_registry, resumed_env.cfg.rewards) == config_dict(
+            cpu_task_registry, restored.rewards)
     resumed, _ = cpu_task_registry.make_alg_runner(resumed_env, group.TASK_NAME, args=args, log_root=None)
     assert resumed.current_learning_iteration == target.current_learning_iteration
     torch.testing.assert_close(resumed.alg.actor_critic.act_inference(probe), target.alg.actor_critic.act_inference(probe))

@@ -269,10 +269,6 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v6["rewards"]["scales"].update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
     expected_v6["rewards"]["platform_scales"]["collision"] = -1.5
     assert config_dict(cpu_task_registry, v6_env) == expected_v6
-    expected_v2 = copy.deepcopy(expected_v6)
-    expected_v2["rewards"]["scales"].update(turn_in_place_orientation=-.1, maneuver_ang_vel_xy=-.1)
-    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
-    assert mixed_train.runner.experiment_revision == "v6_turn_orientation_maneuver_ang_vel_xy"
     v7_env, v7_train = cpu_task_registry.get_cfgs(v7_task)
     expected_v7 = copy.deepcopy(expected_v6)
     expected_v7["rewards"]["scales"]["maneuver_tilt_high_freq"] = -.2
@@ -309,6 +305,13 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v1["rewards"]["platform_scales"].update(collision_trunk=-1.8, collision_hip=-1.8)
     assert config_dict(cpu_task_registry, platform_env) == expected_v1
     assert platform_train.runner.experiment_revision == "v3_slope_maneuver_ordinary_smoothing_0p01"
+    expected_v2 = copy.deepcopy(expected_v1)
+    expected_v2["rewards"]["scales"].update(maneuver_foot_height=.12, maneuver_contact_timing=.08)
+    expected_v2["rewards"]["maneuver_gait"] = dict(
+        frequency_hz=1.25, swing_time_s=.16, height_m=.035, height_sigma_m=.015,
+        initial_scale=.5, ramp_steps=24000)
+    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
+    assert mixed_train.runner.experiment_revision == "v1_genesis_maneuver_gait"
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -455,6 +458,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ("g12_v2", "v4_thigh_calf_smoothness_platform_collision"),
     ("g12_v2", "v4_thigh_calf_smoothness_wheel_0p02"),
     ("g12_v2", "v5_thigh_calf_smoothness_wheel_0p02"),
+    ("g12_v2", "v6_turn_orientation_maneuver_ang_vel_xy"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
     ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
     ("g12_v3", "v5_stop_platform_body_collision"),

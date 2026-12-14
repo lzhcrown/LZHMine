@@ -30,7 +30,7 @@ def map_env(mixed, mixed_map_builder):
     return e
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
 @pytest.mark.parametrize("ratio", [0., .10, .50])
 def test_final_commands_and_rewards_follow_the_current_surface(map_env, ratio):
     e = map_env
@@ -61,7 +61,7 @@ def test_final_commands_and_rewards_follow_the_current_surface(map_env, ratio):
         torch.testing.assert_close(e.maneuver_active, allowed)
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
 def test_stair_and_platform_draws_match_v3_for_identical_seed(map_env, mixed_map_builder):
     e = map_env
     ids = torch.arange(e.num_envs)
@@ -92,7 +92,7 @@ def test_previous_flat_only_checkpoint_restores_its_sampling(map_env, cpu_task_r
     assert not e.commands[(e.terrain_types < 2) & (e.terrain_levels > 0), 1].any()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
 def test_promotion_demotion_and_leaving_an_eligible_tile(map_env):
     e = map_env
     cfg = e.cfg.commands
@@ -122,7 +122,7 @@ def test_promotion_demotion_and_leaving_an_eligible_tile(map_env):
     assert (e.commands[ids, 0].abs() > .2).all()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
 def test_random_commands_without_curriculum_still_respect_terrain(map_env, monkeypatch):
     e = map_env
     e.cfg.commands.curriculum = False
@@ -143,7 +143,7 @@ def test_random_commands_without_curriculum_still_respect_terrain(map_env, monke
     assert not e.commands[ids % 3 == 2, :3].any()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
 def test_dedicated_ratios_exclude_stairs_and_platforms_but_preserve_stair_strafing(mixed):
     mixed.num_envs = 32768
     mixed.cfg.terrain.mesh_type = "plane"

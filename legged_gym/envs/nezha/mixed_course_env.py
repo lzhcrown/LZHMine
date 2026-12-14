@@ -107,7 +107,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def _prepare_reward_function(self):
         super()._prepare_reward_function()
-        if "maneuver_step" in self.reward_scales:
+        if any(term in self.reward_scales for term in (
+                "maneuver_step", "maneuver_foot_height", "maneuver_contact_timing")):
             from legged_gym.terrains.maneuver_step import ManeuverSteps
             self.maneuver_steps = ManeuverSteps(self)
         if self._uses_m20_posture and "dof_pos_limits" in self.platform_scales:

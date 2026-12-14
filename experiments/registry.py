@@ -33,7 +33,7 @@ G12_W1W2_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: (
         "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
         "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
-        "v6_turn_orientation_maneuver_ang_vel_xy",
+        "v6_turn_orientation_maneuver_ang_vel_xy", "v1_genesis_maneuver_gait",
     ),
     PLATFORM_V3_EXPERIMENT: (
         "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",

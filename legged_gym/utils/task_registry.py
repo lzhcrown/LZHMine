@@ -153,13 +153,13 @@ class TaskRegistry:
             rewards = getattr(env_cfg, "rewards", None)
             for field in ("wheel_stop_penalty_all_speeds", "wheel_stop_speed_threshold",
                           "maneuver_swing_time_s", "maneuver_clearance_m", "maneuver_step_cooldown_s",
-                          "maneuver_min_swing_distance_m", "maneuver_contact_loss_scale"):
+                          "maneuver_min_swing_distance_m", "maneuver_contact_loss_scale", "maneuver_gait"):
                 if field not in saved_rewards and hasattr(rewards, field):
                     delattr(rewards, field)
             scales = getattr(rewards, "scales", None)
             for field in ("hip_action_smoothness", "thigh_calf_action_smoothness",
                           "turn_in_place_orientation", "maneuver_ang_vel_xy", "maneuver_step",
-                          "maneuver_orientation"):
+                          "maneuver_orientation", "maneuver_foot_height", "maneuver_contact_timing"):
                 if field not in saved_rewards["scales"] and hasattr(scales, field):
                     delattr(scales, field)
         if not warm_start and "commands" in saved:

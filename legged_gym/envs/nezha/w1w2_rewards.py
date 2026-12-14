@@ -129,6 +129,12 @@ class W1W2Rewards:
         # The ordinary reward aggregator multiplies every rate by dt.
         return self.maneuver_steps.score / self.dt
 
+    def _reward_maneuver_foot_height(self):
+        return self.maneuver_steps.gait.height_score
+
+    def _reward_maneuver_contact_timing(self):
+        return self.maneuver_steps.gait.timing_score
+
     def _reward_maneuver_tilt_high_freq(self):
         return self._tilt_rate_high_freq.square().sum(dim=1) * self.maneuver_command
 

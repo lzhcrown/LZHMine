@@ -15,6 +15,7 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
     _maneuver_rewards = frozenset((
         "hip_action_smoothness", "thigh_calf_action_smoothness", "maneuver_tilt_high_freq",
         "turn_in_place_orientation", "maneuver_ang_vel_xy", "maneuver_step", "maneuver_orientation",
+        "maneuver_foot_height", "maneuver_contact_timing",
     ))
     grade_before_resampling = True
     refresh_kinematics_after_callback = False

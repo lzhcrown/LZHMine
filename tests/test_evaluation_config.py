@@ -40,10 +40,14 @@ def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iterati
     assert resolve_checkpoint(args, args.group) == path
 
 
-@pytest.mark.parametrize('revision', ['w1w2_platform', 'v5_thigh_calf_smoothness_wheel_0p02'])
+@pytest.mark.parametrize('revision', [
+    'w1w2_platform', 'v5_thigh_calf_smoothness_wheel_0p02', 'v6_turn_orientation_maneuver_ang_vel_xy',
+])
 def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(revision):
     runner = {'experiment_key': 'g12_v2', 'experiment_revision': revision}
     checkpoint = {'train_config': {'runner': runner}}
+    with pytest.raises(ValueError, match='earlier revision'):
+        validate_experiment_revision('g12_v2', checkpoint)
     validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
     for other_group in ('g12_v3', 'g12_v6'):
         with pytest.raises(ValueError):

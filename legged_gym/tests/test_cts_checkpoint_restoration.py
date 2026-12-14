@@ -186,11 +186,16 @@ def configure_archived_v2(cfg):
 @pytest.mark.parametrize("revision", [
     "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
+    "v6_turn_orientation_maneuver_ang_vel_xy",
 ])
 def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, cpu_task_registry, revision):
     old = clone_config(actual_config_module.NezhaMoECTSCfg())
     if revision == "m20_posture_1p2":
         configure_archived_v2(old)
+    elif revision == "v6_turn_orientation_maneuver_ang_vel_xy":
+        get_experiment("g12_v6").configure_environment(old)
+        old.rewards.scales.turn_in_place_orientation = -.1
+        old.rewards.scales.maneuver_ang_vel_xy = -.1
     else:
         base = "g12_v5" if revision == "v5_thigh_calf_smoothness_wheel_0p02" else "g12_v4"
         get_experiment(base).configure_environment(old)
@@ -201,12 +206,10 @@ def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, c
     saved = config_dict(cpu_task_registry, old)
     target = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment("g12_v2").configure_environment(target)
-    assert target.rewards.scales.thigh_calf_action_smoothness == -.006
-    assert target.rewards.scales.hip_action_smoothness == -.01
-    assert target.rewards.scales.turn_in_place_orientation == -.1
-    assert target.rewards.scales.maneuver_ang_vel_xy == -.1
-    assert target.rewards.scales.wheel_vel_penalty == -.02
-    assert target.rewards.platform_scales["collision"] == -1.5
+    assert target.rewards.maneuver_gait
+    assert target.rewards.scales.maneuver_foot_height == .12
+    assert target.rewards.scales.maneuver_contact_timing == .08
+    assert target.rewards.scales.maneuver_step == .04
     cpu_task_registry.restore_environment_config(target, saved)
     assert config_dict(cpu_task_registry, target) == saved
 

@@ -155,23 +155,23 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
     platform_scales = platform_v1_reward_scales()
-    if mixed.experiment_key in ("g12_v2", "g12_v5", "g12_v6", "g12_v7"):
+    if mixed.experiment_key in ("g12_v5", "g12_v6", "g12_v7"):
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
     if mixed.experiment_key == "g12_v2":
-        expected_ordinary_scales.update(turn_in_place_orientation=-.1, maneuver_ang_vel_xy=-.1)
+        expected_ordinary_scales.update(maneuver_foot_height=.12, maneuver_contact_timing=.08)
     if mixed.experiment_key == "g12_v7":
         expected_ordinary_scales.update(maneuver_tilt_high_freq=-.2)
-    if mixed.experiment_key in ("g12_v2", "g12_v6", "g12_v7"):
+    if mixed.experiment_key in ("g12_v6", "g12_v7"):
         expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
         platform_scales["collision"] = -1.5
-    elif mixed.experiment_key in ("g12_v1", "g12_v3"):
+    elif mixed.experiment_key in ("g12_v1", "g12_v2", "g12_v3"):
         expected_ordinary_scales.update(
             wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
         del platform_scales["collision"]
         platform_scales.update(smoothness=-.015, action_rate=-.015, collision_trunk=-2., collision_hip=-2.,
                                collision_thigh=-1.5, collision_calf=-1.5)
-        if mixed.experiment_key == "g12_v1":
+        if mixed.experiment_key in ("g12_v1", "g12_v2"):
             expected_ordinary_scales.update(
                 action_rate=-.01, smoothness=-.01,
                 lin_vel_z=-.8, wheel_vel_penalty=-.02, maneuver_step=.04,
@@ -221,12 +221,12 @@ def test_vertical_speed_penalty_is_selected_by_terrain(mixed):
     env.platform_scales = {"lin_vel_z": env.cfg.rewards.platform_scales["lin_vel_z"] * env.dt}
     env._prepare_reward_function()
     env.compute_reward()
-    ordinary = -.8 if env.experiment_key == "g12_v1" else -.5
+    ordinary = -.8 if env.experiment_key in ("g12_v1", "g12_v2") else -.5
     torch.testing.assert_close(env.episode_sums["lin_vel_z"], torch.tensor([ordinary, -2., -2.]) * .25 * env.dt)
 
 
 @pytest.mark.parametrize(("mixed", "weight", "fast_stop"), [
-    ("g12_v1", -.02, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
+    ("g12_v1", -.02, 1.), ("g12_v2", -.02, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
 ], indirect=["mixed"])
 def test_wheel_speed_cost_on_fast_stop_slow_stop_and_turn(mixed, weight, fast_stop):
     env = mixed
@@ -297,8 +297,8 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
     env._prepare_reward_function()
     env.compute_reward()
 
-    if env.experiment_key in ("g12_v1", "g12_v3"):
-        upper_body = -1.8 if env.experiment_key == "g12_v1" else -2.
+    if env.experiment_key in ("g12_v1", "g12_v2", "g12_v3"):
+        upper_body = -1.8 if env.experiment_key in ("g12_v1", "g12_v2") else -2.
         expected = {
             "collision": [-2., 0., 0.], "collision_trunk": [0., upper_body, 0.],
             "collision_hip": [0., 2 * upper_body, 0.], "collision_thigh": [0., -1.5, -1.5],
@@ -306,7 +306,7 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
         }
         total_cost = [-2., 3 * upper_body - 3., -4.5]
     else:
-        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v2", "g12_v6", "g12_v7") else [-2., -5., -3.]
+        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v6", "g12_v7") else [-2., -5., -3.]
         expected = {"collision": total_cost}
     for name, cost in expected.items():
         torch.testing.assert_close(env.episode_sums[name] / env.dt, torch.tensor(cost))
@@ -368,6 +368,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
 @pytest.mark.parametrize("old_revision", [
     None, "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
+    "v6_turn_orientation_maneuver_ang_vel_xy",
 ])
 def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
@@ -381,7 +382,7 @@ def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
         validate_experiment_revision(env_key, checkpoint)
     if old_revision is not None:
         validate_experiment_revision(env_key, checkpoint, allow_archived=True)
-    run["experiment_revision"] = "v6_turn_orientation_maneuver_ang_vel_xy"
+    run["experiment_revision"] = "v1_genesis_maneuver_gait"
     validate_experiment_revision(env_key, checkpoint)
 
 
@@ -541,7 +542,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 
 
 @pytest.mark.parametrize(("mixed", "regional_costs", "smooth_ordinary", "smooth_platform", "rate_ordinary", "rate_platform"), [
-    ("g12_v2", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
+    ("g12_v2", {"hip_action_smoothness": 16 * -.01}, -.01, -.015, -.01, -.015),
     ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
     ("g12_v1", {"hip_action_smoothness": 16 * -.01}, -.01, -.015, -.01, -.015),
@@ -612,12 +613,17 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
 
 @pytest.mark.parametrize(("mixed", "tilt_term", "turn_tilt", "lateral_tilt", "maneuver_rate"), [
     ("g12_v1", "maneuver_orientation", -.55, -.55, -.13),
-    ("g12_v2", "turn_in_place_orientation", -.6, -.5, -.2),
+    ("g12_v2", "maneuver_orientation", -.55, -.55, -.13),
+    pytest.param("g12_v6", "turn_in_place_orientation", -.6, -.5, -.2, id="archived-v2"),
 ], indirect=["mixed"])
 def test_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(
         mixed, tilt_term, turn_tilt, lateral_tilt, maneuver_rate):
     env = mixed
     env.cfg.terrain.mesh_type = "plane"
+    if tilt_term == "turn_in_place_orientation":
+        # The previous v2 snapshot extended v6 with these two terms.
+        env.cfg.rewards.scales.turn_in_place_orientation = -.1
+        env.cfg.rewards.scales.maneuver_ang_vel_xy = -.1
     # Command seen by the policy, platform flag, effective orientation and XY rate coefficients.
     cases = [
         ((0., 0., .5), False, turn_tilt, maneuver_rate),

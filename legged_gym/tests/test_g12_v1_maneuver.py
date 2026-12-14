@@ -11,7 +11,7 @@ from test_platform_rewards import robot
 from test_w1w2_training import env
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+pytestmark = pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
 
 
 @pytest.fixture
@@ -34,6 +34,8 @@ def course(mixed):
     e.reset_buf = torch.zeros(3, dtype=torch.bool)
     e.rew_buf = torch.zeros(3)
     terms = ("maneuver_step", "wheel_contact_loss", "maneuver_ang_vel_xy", "maneuver_orientation")
+    if e.experiment_key == "g12_v2":
+        terms += ("maneuver_foot_height", "maneuver_contact_timing")
     e.reward_scales = {key: getattr(e.cfg.rewards.scales, key) for key in terms}
     e.platform_scales = {"tracking_lin_vel": 3. * e.dt}
     e._prepare_reward_function()
@@ -104,7 +106,7 @@ def test_inclusive_bounds_and_body_frame_on_native_map(course, frames, clearance
 
 def test_identical_strafing_step_gets_ordinary_stair_cost_and_slope_maneuver_rewards(course, mixed_map_builder):
     e = course
-    e.cfg, e.terrain, _ = mixed_map_builder("g12_v1")
+    e.cfg, e.terrain, _ = mixed_map_builder(e.experiment_key)
     # A smooth slope, ascending stairs, and a rough slope at nonzero grade.
     e.terrain_types = torch.tensor([0, 2, 1])
     e.terrain_levels = torch.full((3,), 4)
@@ -130,6 +132,9 @@ def test_identical_strafing_step_gets_ordinary_stair_cost_and_slope_maneuver_rew
     torch.testing.assert_close(sums["wheel_contact_loss"], torch.tensor([-.005, -.02, -.005]))
     for name in ("maneuver_orientation", "maneuver_ang_vel_xy"):
         assert sums[name][0] < 0 and sums[name][1] == 0 and sums[name][2] < 0
+    if e.experiment_key == "g12_v2":
+        assert sums["maneuver_foot_height"][0] > 0 and sums["maneuver_foot_height"][2] > 0
+        assert sums["maneuver_foot_height"][1] == sums["maneuver_contact_timing"][1] == 0
 
 
 def test_no_bonus_or_relief_on_stairs_platform_or_forward_commands(course):
@@ -145,8 +150,9 @@ def test_no_bonus_or_relief_on_stairs_platform_or_forward_commands(course):
     assert not e.maneuver_active.any()
     land(e)
     tick(e)
-    for key in ("maneuver_step", "maneuver_orientation", "maneuver_ang_vel_xy"):
-        assert not e.episode_sums[key].any()
+    for key in e.episode_sums:
+        if key.startswith("maneuver_"):
+            assert not e.episode_sums[key].any()
     torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.tensor([0., -.02, -.02]))
 
 

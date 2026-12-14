@@ -5,6 +5,7 @@ import math
 import torch
 
 from legged_gym.evaluation.geometry import wheel_geometry_from_cfg
+from legged_gym.terrains.maneuver_gait import ManeuverGait
 
 
 class ManeuverSteps:
@@ -42,8 +43,13 @@ class ManeuverSteps:
         self.relief = torch.zeros_like(self.ready)
         self.score = torch.zeros_like(self.mode)
         self.counts = env.rew_buf.new_zeros((env.num_envs, 4))
+        self.gait = None
+        if "maneuver_foot_height" in env.reward_scales or "maneuver_contact_timing" in env.reward_scales:
+            self.gait = ManeuverGait(env, self)
 
     def reset(self, ids, episode):
+        if self.gait is not None:
+            self.gait.reset(ids)
         frames, turns, lateral, steps = self.counts[ids].sum(0).unbind()
         episode["turn_in_place_fraction"] = turns / frames.clamp_min(1.)
         episode["lateral_fraction"] = lateral / frames.clamp_min(1.)
@@ -110,6 +116,9 @@ class ManeuverSteps:
         qualified = (airborne & (self.frames <= self.max_frames) & (self.peak >= self.low - tol)
                      & (self.peak <= self.high + tol))
         self.relief.copy_(qualified.any(1))
+        if self.gait is not None:
+            continuing = same[:, 0] & (planted | single)
+            self.gait.update(env, self, continuing, lift, shift, tracking)
 
         self.ready.copy_(stable & planted)
         self.takeoff_y.copy_(torch.where(self.ready[:, None], y, self.takeoff_y))
