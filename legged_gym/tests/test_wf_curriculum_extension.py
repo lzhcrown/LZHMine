@@ -5,7 +5,8 @@ from copy import deepcopy
 import numpy as np
 import pytest
 
-from experiments.registry import clone_config, get_experiment
+from experiments.wf_platform import configure_environment as configure_wf_platform
+from experiments.registry import clone_config
 from legged_gym.terrains.wf import PLATFORM_TYPES, WFTerrain
 from test_cts_experiments import actual_config_module, config_dict
 from test_cts_runner import cpu_task_registry
@@ -15,7 +16,7 @@ from test_wf_terrain import preserve_numpy_random_state
 def test_dreamwaq_progression_preserves_every_g12_terrain_height(actual_config_module):
     def generate(rule):
         cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-        get_experiment("g12_v1").configure_environment(cfg)
+        configure_wf_platform(cfg)
         cfg.terrain.curriculum_rule = rule
         cfg.terrain.mesh_type, cfg.terrain.seed = "heightfield", 17
         np.random.seed(17)

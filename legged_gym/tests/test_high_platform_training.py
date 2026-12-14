@@ -7,6 +7,7 @@ from argparse import Namespace
 import pytest
 import torch
 
+from experiments.wf_platform import configure_environment as configure_wf_platform
 from experiments.registry import (
     PLATFORM_V1_EXPERIMENT, clone_config, configure_experiment, get_experiment, validate_experiment_revision,
 )
@@ -42,7 +43,7 @@ class CpuPlatformEnv(FakeVectorEnv):
 
 def teacher_skill_environment(actual_config_module):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
+    configure_wf_platform(cfg)
     schema = add_skill_id(default_observation_config(), privileged_only=True)
     cfg.env.observation_config = schema
     current, history, privileged = observation_dimensions(schema)
@@ -72,32 +73,8 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
         validate_checkpoint_policy({"policy_config": policy, "observation_config": schema}, policy)
 
 
-def assert_wf_warm_start_environment(restored, source_cfg):
-    assert restored.rewards.scales.stand_still == -3.1
-    assert restored.rewards.platform_base_height_target == .52
-    assert getattr(restored.rewards, "platform_reward_profile", None) is None
-    assert restored.rewards.platform_scales == platform_v1_reward_scales()
-    assert restored.rewards.base_height_target == source_cfg.rewards.base_height_target
-    assert not getattr(restored.rewards, "platform_climb", False)
-    assert restored.terrain.curriculum_rule == "dreamwaq"
-    assert getattr(restored.terrain, "ordinary_max_level", None) is None
-    assert (restored.terrain.num_rows, restored.terrain.difficulty_reference_rows) == (20, 10)
-    for kind in ("platform_pit", "platform_block"):
-        spec = restored.terrain.wf_sub_terrains[kind]
-        assert spec["proportion"] == .10
-        assert spec["platform_height_range"] == [.20, .70]
-    assert "obstacles" not in restored.terrain.wf_sub_terrains
-    expected_commands = {
-        "lin_vel_x": [0.5, 1.0], "lin_vel_y": [0.0, 0.0], "ang_vel_yaw": [0.0, 0.0],
-        "heading_feedback": False,
-    }
-    assert restored.commands.wf_settings["terrain_max_command_ranges"]["high_platform"] == expected_commands
-    assert "high_platform" not in source_cfg.terrain.wf_sub_terrains
-    assert "high_platform" not in source_cfg.commands.wf_settings["terrain_max_command_ranges"]
-
-
 @pytest.mark.parametrize(("key", "source_key"), [
-    ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g7_all_moe"),
+    ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g12_v3"),
     ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
     ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
 ])
@@ -181,12 +158,19 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert restored.rewards.scales.turn_in_place_orientation == -.1
         assert restored.rewards.scales.maneuver_ang_vel_xy == -.1
         assert not hasattr(restored.rewards.scales, "maneuver_tilt_high_freq")
-    if key in ("g7_v2", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6", "g12_v7"):
-        for section in ("terrain", "commands", "rewards"):
-            assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
-                cpu_task_registry, getattr(env_cfg, section))
-    else:
-        assert_wf_warm_start_environment(restored, source_cfg)
+    if key == PLATFORM_V1_EXPERIMENT:
+        assert source_cfg.rewards.scales.lin_vel_z == -.5
+        assert restored.rewards.scales.lin_vel_z == -.8
+        assert source_cfg.rewards.wheel_stop_penalty_all_speeds is True
+        assert restored.rewards.wheel_stop_penalty_all_speeds is False
+        assert restored.rewards.scales.wheel_vel_penalty == -.02
+        assert restored.rewards.scales.maneuver_step == .04
+        assert restored.commands.turn_in_place_ratio == restored.commands.lateral_ratio == .10
+        assert restored.rewards.platform_scales == dict(
+            source_cfg.rewards.platform_scales, collision_trunk=-1.8, collision_hip=-1.8)
+    for section in ("terrain", "commands", "rewards"):
+        assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
+            cpu_task_registry, getattr(env_cfg, section))
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
     assert target.policy_config["critic_task_count"] == (1 if key == "g7_v2" else 2)
@@ -209,7 +193,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     export(Namespace(checkpoint=saved, output=output, run=None), expected_policy=group.POLICY, experiment_key=key)
     exported = torch.jit.load(str(output))
     torch.testing.assert_close(exported(probe), target.alg.actor_critic.act_inference(probe))
-    if key in ("g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6", "g12_v7"):
+    if key != "g7_v2":
         assert resumed_env.cfg.commands.ranges.range_height == [.53, .53]
         assert json.loads(exported.get_observation_config_json())["height_command"] == {
             "range_m": [.40, .62], "default_m": .53,
@@ -239,9 +223,23 @@ def test_g12_v3_checkpoint_uses_current_reward_revision(old_revision):
         validate_experiment_revision(PLATFORM_V1_EXPERIMENT, checkpoint)
 
 
-def test_resume_preserves_pre_alignment_g12_v1_rewards_and_commands(actual_config_module, cpu_task_registry):
+def test_replay_restores_g12_v1_before_maneuver_rewards_and_sampling(actual_config_module, cpu_task_registry):
+    previous = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v3").configure_environment(previous)
+    previous.rewards.scales.lin_vel_z = -.8
+    previous.rewards.platform_scales.update(collision_trunk=-1.8, collision_hip=-1.8)
+    saved = config_dict(cpu_task_registry, previous)
+
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
+    cpu_task_registry.restore_environment_config(cfg, saved)
+    assert config_dict(cpu_task_registry, cfg.commands) == saved["commands"]
+    assert config_dict(cpu_task_registry, cfg.rewards) == saved["rewards"]
+
+
+def test_restore_preserves_pre_alignment_g12_v1_rewards_and_commands(actual_config_module, cpu_task_registry):
+    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    configure_wf_platform(cfg)
     previous = dict(platform_reward_scales(), tracking_ang_vel=1.5, orientation=-.5, base_height=-10.)
     saved_rewards = {"platform_scales": previous, "platform_base_height_target": .52}
     commands = config_dict(cpu_task_registry, cfg.commands)
@@ -259,8 +257,7 @@ def test_resume_preserves_pre_alignment_g12_v1_rewards_and_commands(actual_confi
 
 def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v1_warm_start(actual_config_module, cpu_task_registry):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    group = get_experiment(PLATFORM_V1_EXPERIMENT)
-    group.configure_environment(cfg)
+    configure_wf_platform(cfg)
     previous = platform_v2_reward_scales()
     previous["ang_vel_xy"] = previous.pop("ang_vel_xz")
     saved = {"rewards": {"platform_scales": previous, "platform_reward_profile": "dreamwaq_highplatform"}}
@@ -268,7 +265,7 @@ def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v1_warm_st
     assert cfg.rewards.platform_reward_profile == "dreamwaq_highplatform"
     assert cfg.rewards.platform_scales["ang_vel_xy"] == -.05
     assert "ang_vel_xz" not in cfg.rewards.platform_scales
-    group.configure_environment(cfg)
+    configure_wf_platform(cfg)
     assert getattr(cfg.rewards, "platform_reward_profile", None) is None
     assert cfg.rewards.platform_scales == platform_v1_reward_scales()
     assert cfg.rewards.scales.ang_vel_xy == -.2
@@ -277,7 +274,7 @@ def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v1_warm_st
 def test_high_platform_and_locomotion_commands_in_the_same_resample(actual_config_module):
     env = make_env(("flat",) * 32)
     group_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(group_cfg)
+    configure_wf_platform(group_cfg)
     env.cfg.commands = group_cfg.commands
     env.terrain.column_types = ["platform_pit", "platform_block", "flat", "stairs_up"]
     env.terrain_types = torch.arange(env.num_envs) % len(env.terrain.column_types)
@@ -300,9 +297,9 @@ def test_high_platform_and_locomotion_commands_in_the_same_resample(actual_confi
         torch.testing.assert_close(wf.commands_xy_accumulation, env.commands[:, :2])
 
 
-def test_v1_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_config_module, robot):
+def test_original_wf_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_config_module, robot):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
+    configure_wf_platform(cfg)
     robot.cfg.rewards = cfg.rewards
     robot.wheel_indices = [3, 7, 11, 15]
     robot.commands = torch.tensor([[.8, 0., 0.]] * robot.num_envs)
@@ -323,7 +320,7 @@ def test_v1_moving_posture_penalizes_leg_error_on_both_platform_shapes(actual_co
 def test_legacy_v2_shared_reward_snapshot_scores_identical_states_equally_on_stairs_pit_and_block(
         actual_config_module, cpu_task_registry, robot, command_x, posture_weight):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
+    configure_wf_platform(cfg)
     legacy_scales = dict(platform_v1_reward_scales(), run_still=-.10, hip_default=-6.,
                          stand_still=-2.25, orientation=-1.5, ang_vel_xz=-.15)
     cpu_task_registry.restore_environment_config(cfg, {"rewards": {
@@ -382,7 +379,7 @@ def test_legacy_v2_shared_reward_snapshot_scores_identical_states_equally_on_sta
 
 def test_legacy_v2_snapshot_keeps_saved_command_sampler_and_episode_timing(actual_config_module, cpu_task_registry, robot):
     group_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(group_cfg)
+    configure_wf_platform(group_cfg)
     saved = config_dict(cpu_task_registry, group_cfg)
     platform = saved["commands"]["wf_settings"]["terrain_max_command_ranges"]["high_platform"]
     platform.pop("heading_feedback")

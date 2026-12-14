@@ -79,8 +79,12 @@ class W1W2Rewards:
         # Rolling contacts can flicker for a single control step.
         airborne_count = (~(contact | self.last_contacts)).float().sum(dim=1)
         self.last_contacts.copy_(contact)
-        moving = self.commands[:, :3].norm(dim=1) > self.cfg.rewards.reward_command_threshold
+        steps = getattr(self, "maneuver_steps", None)
+        command_norm = self.wheel_command_norm if steps is not None else self.commands[:, :3].norm(dim=1)
+        moving = command_norm > self.cfg.rewards.reward_command_threshold
         factor = torch.where(airborne_count == 1, self._terrain_posture_factor(), 1.0)
+        if steps is not None:
+            factor = torch.where(steps.relief, factor * self.cfg.rewards.maneuver_contact_loss_scale, factor)
         return airborne_count * moving * self._upright_scale() * factor
 
     def _joint_acceleration_cost(self, indices):
@@ -116,7 +120,14 @@ class W1W2Rewards:
         return self._reward_orientation() * self.turning_in_place_command
 
     def _reward_maneuver_ang_vel_xy(self):
-        return self._reward_ang_vel_xy() * self.maneuver_command
+        return self._reward_ang_vel_xy() * getattr(self, "maneuver_active", self.maneuver_command)
+
+    def _reward_maneuver_orientation(self):
+        return self._reward_orientation() * self.maneuver_active
+
+    def _reward_maneuver_step(self):
+        # The ordinary reward aggregator multiplies every rate by dt.
+        return self.maneuver_steps.score / self.dt
 
     def _reward_maneuver_tilt_high_freq(self):
         return self._tilt_rate_high_freq.square().sum(dim=1) * self.maneuver_command

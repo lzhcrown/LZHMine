@@ -41,10 +41,10 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
-                                  RECOVERY_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, G12_W1W2_REVISIONS,
+                                  RECOVERY_EXPERIMENT_KEYS, G12_W1W2_REVISIONS,
                                   MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT,
                                   PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
-                                  PLATFORM_V7_EXPERIMENT, clone_config, get_experiment,
+                                  PLATFORM_V7_EXPERIMENT, clone_config,
                                   validate_experiment_revision)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
@@ -151,14 +151,22 @@ class TaskRegistry:
         if not warm_start and "scales" in saved_rewards:
             # New mixed-course reward settings can be absent from earlier snapshots of the same task.
             rewards = getattr(env_cfg, "rewards", None)
-            for field in ("wheel_stop_penalty_all_speeds", "wheel_stop_speed_threshold"):
+            for field in ("wheel_stop_penalty_all_speeds", "wheel_stop_speed_threshold",
+                          "maneuver_swing_time_s", "maneuver_clearance_m", "maneuver_step_cooldown_s",
+                          "maneuver_min_swing_distance_m", "maneuver_contact_loss_scale"):
                 if field not in saved_rewards and hasattr(rewards, field):
                     delattr(rewards, field)
             scales = getattr(rewards, "scales", None)
             for field in ("hip_action_smoothness", "thigh_calf_action_smoothness",
-                          "turn_in_place_orientation", "maneuver_ang_vel_xy"):
+                          "turn_in_place_orientation", "maneuver_ang_vel_xy", "maneuver_step",
+                          "maneuver_orientation"):
                 if field not in saved_rewards["scales"] and hasattr(scales, field):
                     delattr(scales, field)
+        if not warm_start and "commands" in saved:
+            for field in ("turn_in_place_ratio", "lateral_ratio", "maneuver_flat_rough_only",
+                          "maneuver_terrain_types"):
+                if field not in saved["commands"] and hasattr(env_cfg.commands, field):
+                    delattr(env_cfg.commands, field)
         if ("platform_scales" in saved_rewards and "platform_reward_profile" not in saved_rewards
                 and getattr(getattr(env_cfg, "rewards", None), "platform_reward_profile", None)):
             # A pre-highplatform G12_v1 checkpoint carries the original M20
@@ -252,9 +260,6 @@ class TaskRegistry:
                 if saved_environment:
                     self.restore_environment_config(env_cfg, saved_environment, warm_start=bool(init_path))
                 env_cfg.env.observation_config = copy.deepcopy(checkpoint["observation_config"])
-            if init_path and experiment_key == PLATFORM_V1_EXPERIMENT:
-                # The source snapshot may use a different terrain mix or climbing reward.
-                get_experiment(experiment_key).configure_environment(env_cfg)
             self._restore_asset_path(env_cfg)
             # Keep the resolved file even after a new run directory exists.
             if init_path:

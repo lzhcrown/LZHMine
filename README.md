@@ -76,7 +76,7 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v1/
 
 功率与加速度系数按 Nezha 的一条 G12 v1 成功越过 1 m 凸台的轨迹估算。在同一轨迹上，分别令新项的平均代价接近 Dreamwaq main 的力矩平方项（−5e−6）和加速度平方项（−1e−7）。功率使用控制步首个物理子步的 PD 力矩估算，各系数仅作为训练初值。[Dreamwaq M20 原始权重](https://github.com/yusongmin1/Dreamwaq/blob/27ef3805c79bb88f996481faec154fcd8be681ce/legged_gym/envs/M20/m20_config.py)
 
-高台沿用 G12 v1 的 0–19 级课程。第 `r` 级台高或坑深为 `0.20 + 0.05 × (r + u)` m，`u` 在 [0, 1) 内均匀采样，结果按 5 mm 取整。初始等级为 0–5，回合末水平位移超过 4.5 m 晋级，未晋级且位移小于「末步指令速率 × 回合时间上限 × 0.5」时降级。
+高台沿用[原版 G12 v1 的 WF 课程](experiments/wf_platform.py)，共 0–19 级。第 `r` 级台高或坑深为 `0.20 + 0.05 × (r + u)` m，`u` 在 [0, 1) 内均匀采样，结果按 5 mm 取整。初始等级为 0–5，回合末水平位移超过 4.5 m 晋级，未晋级且位移小于「末步指令速率 × 回合时间上限 × 0.5」时降级。
 
 ```bash
 .venv/bin/python experiments/g7_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
@@ -128,35 +128,36 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 `Episode/recovery_source_last_second_fraction` 是最后 50 帧中满足原版四条判据的比例，判据包括机身高于 0.30 m、16 轴角误差的 L2 范数小于 0.50 rad、最大关节速率小于 0.10 rad/s、重力投影误差的 L2 范数小于 0.10。`Recovery/student_fallen_success_rate` 按实际倒地的学生回合统计，要求最后连续 1 s 满足 Nezha 站稳条件。可与 `Recovery/teacher_fallen_success_rate`、各自的 `*_fallen_episodes` 及回放对照。默认同步释放，首批完整回合在第 6 个 rollout 中结束。
 
-### G12 v1 高台与常规地形混合训练
+### G12 v1 原地转向与横移换步
 
-后续 G12 实验以 [g12_v1 配置](experiments/g12_v1/config.py) 为基线。
+[新版 g12_v1](experiments/g12_v1/config.py) 基于 [g12_v3](experiments/g12_v3/config.py)，沿用 21 列混合地形、0.53 m 目标净高、58 维单帧观测、232 维历史观测、296 维特权观测和双价值 MoE-CTS 策略。详见[机动奖励与采样说明](experiments/g12_v1/README.md)。
 
-Nezha 的 WF 训练地图有 20 行难度、20 列地形。原随机障碍占用的第 14–17 列依次改为两列凹台、两列凸台，合计占全图的 20%。每个 9 m × 9 m 的格子中央有一个 3.2 m × 3.2 m 方台，四周留出平地。凹台的出生点在坑底中央，凸台的出生点在台前低处，初始朝向正对台面。
+| 地形和动作 | 字段 | v3 | 新 v1 |
+|---|---|---:|---:|
+| 常规 | `action_rate` 和 `smoothness` | 各 −0.015 | 各 −0.01 |
+| 常规 | `lin_vel_z` | −0.5 | −0.8 |
+| 常规 | `wheel_vel_penalty` | −0.03 | −0.02 |
+| 常规 | `wheel_stop_penalty_all_speeds` | 开 | 关 |
+| 高台 | `collision_trunk` 和 `collision_hip`，每个接触刚体 | −2.0 | −1.8 |
+| 平地、不平路面和斜坡的原地转向与横移 | `maneuver_step` | 无 | 每次有效落地最高 +0.04 |
+| 同上 | `orientation` 和 `ang_vel_xy` 叠加后 | −0.5 和 −0.1 | −0.55 和 −0.13 |
+| 同上，符合条件的单轮短摆 | `wheel_contact_loss`，地形缓解前 | −0.2 | −0.05 |
 
-训练从原有的第 0–9 级延伸到第 19 级。第 `r` 级的难度按 `d = (r + u) / 10` 采样，`u` 在 [0, 1) 内均匀取值。上、下楼梯的单阶踏面均为 **35 cm**，沿行进方向占 7 个 5 cm 网格，各等级的单阶高度沿用 `0.05 + 0.207d` m。凹台深度和凸台高度在原 WF 课程（如 `g7_all_moe`）中均为 `0.05 + 0.225d` m，在 `g12_v1` 中为 `0.20 + 0.50d` m。实际高度按 5 mm 栅格量化。
+平地、不平路面和各级斜坡保留 15% 静止指令，其余运动指令中各分配 10% 给原地转向和纯横移。上下楼梯沿用原有方向采样，运动指令中 25% 为纯横移，使用常规奖励，不采样原地转向。高台保持前进或静止。三项专项奖励和短摆减罚仅在平地、不平路面和斜坡上满足动作条件时启用。高台大腿和小腿碰撞权重仍为 −1.5，高台 `lin_vel_z` 仍为 −2.0。
 
-G12 v1 沿用 G7 的学生和 Actor。凹台和凸台共同使用高台奖励与 0.5–1.0 m/s 的前进命令。平地、楼梯及其余地形使用 G7 的奖励与命令采样。
-
-高台奖励配置在 [platform_rewards.py](legged_gym/terrains/platform_rewards.py)。平面线速度跟踪权重为 3，核分母为 0.25。高台奖励还包含权重 1.5 的偏航角速度跟踪项。机身系垂向速度平方、滚转与偏航角速度平方受到惩罚。平地、楼梯等常规地形的目标净高为 0.50 m，凸台和凹台为 0.52 m。关节姿态、力矩平方、关节速度和加速度、碰撞、动作差分、软位置限位及失败终止使用 Dreamwaq M20 的权重。高台按 M20 先将普通项加总并截负为零，再加终止项。训练时按所分配的地形选择奖励和 Critic 价值输出，导出学生策略使用与 G7 相同的本体观测。
-
-从零训练：
+从零训练可使用以下命令。
 
 ```bash
-.venv/bin/python experiments/g12_v1/train.py --from_scratch --num_envs 4096 --max_iterations 20000 --seed 10
+.venv/bin/python experiments/g12_v1/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-从已有 G7 训练检查点微调，把路径换成实际的模型文件。两个价值输出均从 G7 的价值估计初始化。
+也可以将下方路径替换为兼容的 v3 训练检查点，用 `--init_from` 加载其参数并重建优化器，保留新版 v1 的地形、观测和奖励。
 
 ```bash
-.venv/bin/python experiments/g12_v1/train.py --init_from /path/to/g7/model_20000.pt --num_envs 4096 --max_iterations 5000 --seed 10
+.venv/bin/python experiments/g12_v1/train.py --init_from /path/to/g12_v3/model_20000.pt --headless --num_envs 4096 --max_iterations 5000 --seed 10
 ```
 
-G12 的日志与检查点写入 `logs/nezha_moe_cts/g12_v1/`。从旧 G7 检查点用 `--init_from` 会启用新版 20 级地图。用 `--resume` 续训会恢复检查点保存的地图，包括旧版 10 级课程。TensorBoard 的 `Train/ordinary_reward` 和 `Train/high_platform_reward` 分别记录各自最近 100 个完整回合的平均累计奖励。机器人接近所属训练地形边界时按截断处理，以免驶入相邻地形后继续沿用前一地形的奖励。
-
-G12 v1 使用 Dreamwaq M20 的升降级规则。重置前，取机身末位置与出生参考点的水平距离 `D`。9 m 地块上，`D > 4.5 m` 升一级。其余回合若 `D < 0.5 × 回合时长上限 × 末步平面指令速率` 则降一级，否则保持原级。
-
-通过本组的 `play.py` 可以在 Isaac Gym 中回放并导出策略。G12 v1 默认导出到 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`，MuJoCo 统一通过 YAML 选择策略。以下示例回放 50 cm 凸台并保存轨迹，将 `--checkpoint_path` 换成实际检查点路径。
+训练日志位于 `logs/nezha_moe_cts/g12_v1/`。新版检查点标识为 `v3_slope_maneuver_ordinary_smoothing_0p01`，`--resume` 要求相同实验键和修订。旧版无修订号的 WF 检查点及上一版混合地形检查点可指定路径回放和导出，各版本共用默认导出路径 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`。只回放时请使用 `--no_export`。以下示例回放新版策略的 50 cm 凸台。
 
 ```bash
 .venv/bin/python experiments/g12_v1/play.py \

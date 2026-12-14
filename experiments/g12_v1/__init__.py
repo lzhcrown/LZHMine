@@ -1,1 +1,1 @@
-"""G12 with Dreamwaq M20 rewards for high-platform locomotion."""
+"""G12 v3 variant with ordinary-terrain turn and lateral stepping rewards."""

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from experiments.wf_platform import configure_environment as configure_wf_platform
 from experiments.registry import clone_config, get_experiment
 from legged_gym.terrains.wf import PLATFORM_TYPES, WFTerrain
 from rsl_rl.utils.wf_curriculum import WFCurriculum
@@ -11,12 +12,12 @@ from test_cts_experiments import actual_config_module
 from test_wf_curriculum import make_env
 
 
-def test_course_uses_only_g12_v1_platforms_at_every_level(actual_config_module):
+def test_course_uses_only_original_wf_platforms_at_every_level(actual_config_module):
     base = actual_config_module.NezhaMoECTSCfg()
     cfg, mixed = clone_config(base), clone_config(base)
     platform = get_experiment("g7_v2")
     platform.configure_environment(cfg)
-    get_experiment("g12_v1").configure_environment(mixed)
+    configure_wf_platform(mixed)
 
     assert platform.POLICY == get_experiment("g7_all_moe").POLICY
     assert (cfg.env.num_one_step_observations, cfg.env.num_observations, cfg.env.num_privileged_obs) == (57, 228, 295)
@@ -42,10 +43,11 @@ def test_course_uses_only_g12_v1_platforms_at_every_level(actual_config_module):
         np.testing.assert_array_equal(terrain.height_field_raw[center_x, center_y.astype(int)], expected_cells)
 
 
-@pytest.mark.parametrize("key, expected_standing", [("g7_v2", 0.1), ("g12_v1", 0.0)])
+@pytest.mark.parametrize("key, expected_standing", [("g7_v2", 0.1), ("original_wf", 0.0)])
 def test_platform_commands_sample_both_posture_branches_only_in_v2(actual_config_module, key, expected_standing):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(key).configure_environment(cfg)
+    configure = configure_wf_platform if key == "original_wf" else get_experiment(key).configure_environment
+    configure(cfg)
     env = make_env(PLATFORM_TYPES * 32)
     env.cfg.commands = cfg.commands
     env.high_platform_mask = torch.ones(env.num_envs, dtype=torch.bool)

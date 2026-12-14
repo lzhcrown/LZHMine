@@ -17,6 +17,7 @@ from experiments.registry import (
     configure_experiment, export_path, get_experiment,
 )
 from experiments.common import export_main, inference_experiment_config
+from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
 from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
 from legged_gym.scripts import export_nezha_moe_cts as export_script
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
@@ -192,6 +193,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
     method1_task = get_experiment("g7_v4").TASK_NAME
+    platform_task = get_experiment("g12_v1").TASK_NAME
     mixed_task = get_experiment("g12_v2").TASK_NAME
     stop_task = get_experiment("g12_v3").TASK_NAME
     height_task = get_experiment("g12_v4").TASK_NAME
@@ -202,6 +204,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
+    assert cpu_task_registry.get_task_class(platform_task) is MixedEnv
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert cpu_task_registry.get_task_class(stop_task) is MixedEnv
     assert cpu_task_registry.get_task_class(height_task) is MixedEnv
@@ -209,13 +212,13 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v5_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v6_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v7_task) is MixedEnv
-    specialized_tasks = {native_task, recovery_task, method1_task, mixed_task, stop_task, height_task,
+    specialized_tasks = {native_task, recovery_task, method1_task, platform_task, mixed_task, stop_task, height_task,
                          single_task, v5_task, v6_task, v7_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
     general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
-    platform_env, platform_train = cpu_task_registry.get_cfgs(get_experiment("g12_v1").TASK_NAME)
+    platform_env, platform_train = cpu_task_registry.get_cfgs(platform_task)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
     recovery_env, recovery_train = cpu_task_registry.get_cfgs(recovery_task)
     assert config_dict(cpu_task_registry, recovery_train.policy) == config_dict(cpu_task_registry, general_train.policy)
@@ -232,16 +235,13 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert general_env.terrain.curriculum and general_env.terrain.mesh_type == "trimesh"
     assert not hasattr(general_env, "recovery")
     assert config_dict(cpu_task_registry, general_train.policy) == config_dict(cpu_task_registry, v2_train.policy)
-    assert (platform_train.policy.critic_task_count, platform_env.rewards.platform_base_height_target) == (2, .52)
-    assert platform_env.rewards.platform_scales["base_height"] == -10.
-    assert platform_env.rewards.platform_scales["run_still"] == -.05
-    assert platform_env.terrain.curriculum_rule == "dreamwaq"
+    assert platform_train.policy.critic_task_count == 2
     v3_env, v3_train = cpu_task_registry.get_cfgs(stop_task)
     mixed_env, mixed_train = cpu_task_registry.get_cfgs(mixed_task)
     v4_env, v4_train = cpu_task_registry.get_cfgs(height_task)
     expected_v4 = config_dict(cpu_task_registry, v4_env)
     assert v4_env.rewards.platform_scales == dict(
-        platform_env.rewards.platform_scales, run_still=-.07, stand_still=-.6, hip_default=-.6)
+        platform_v1_reward_scales(), run_still=-.07, stand_still=-.6, hip_default=-.6)
     assert v4_env.rewards.base_height_target == v4_env.rewards.platform_base_height_target == .53
     assert "thigh_calf_action_smoothness" not in expected_v4["rewards"]["scales"]
     assert config_dict(cpu_task_registry, v4_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
@@ -295,6 +295,20 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v3["rewards"]["platform_scales"].update(
         action_rate=-.015, smoothness=-.015, collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
     assert config_dict(cpu_task_registry, v3_env) == expected_v3
+    expected_v1 = copy.deepcopy(expected_v3)
+    expected_v1["commands"].update(turn_in_place_ratio=.10, lateral_ratio=.10,
+                                   maneuver_terrain_types=["smooth_slope", "rough_slope", "gravel", "rubble"])
+    expected_v1["rewards"].update(
+        wheel_stop_penalty_all_speeds=False, maneuver_swing_time_s=[.10, .24],
+        maneuver_clearance_m=[.02, .05], maneuver_min_swing_distance_m=.02,
+        maneuver_step_cooldown_s=.30, maneuver_contact_loss_scale=.25)
+    expected_v1["rewards"]["scales"].update(
+        action_rate=-.01, smoothness=-.01,
+        lin_vel_z=-.8, wheel_vel_penalty=-.02, maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03,
+        maneuver_step=.04)
+    expected_v1["rewards"]["platform_scales"].update(collision_trunk=-1.8, collision_hip=-1.8)
+    assert config_dict(cpu_task_registry, platform_env) == expected_v1
+    assert platform_train.runner.experiment_revision == "v3_slope_maneuver_ordinary_smoothing_0p01"
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -444,7 +458,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
     ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
     ("g12_v3", "v5_stop_platform_body_collision"),
-    ("g12_v4", None), ("g12_v5", None),
+    ("g12_v1", None), ("g12_v4", None), ("g12_v5", None),
 ])
 def test_archived_checkpoint_requires_matching_task_and_environment(key, revision):
     from experiments.registry import validate_archived_checkpoint
@@ -483,6 +497,10 @@ def test_mixed_and_archived_entry_points_require_their_own_revision(key):
 
 
 @pytest.mark.parametrize(("key", "revision"), [
+    ("g12_v1", "v3_lin_vel_z_0p8_platform_trunk_hip_1p8"),
+    ("g12_v1", "v3_maneuver_step_wheel_0p02"),
+    ("g12_v1", "v3_flat_rough_maneuver_wheel_0p02"),
+    ("g12_v1", "v3_slope_maneuver_stair_lateral"),
     ("g12_v4", "m20_posture_height_0p53"),
     ("g12_v5", "m20_posture_height_0p53_run_still_0p06"),
     ("g12_v5", "v4_stairs12_gravel8_rubble8"),
@@ -495,11 +513,33 @@ def test_earlier_height_conditioned_revisions_can_be_used_for_inference(key, rev
     runner = {"experiment_key": key, "experiment_revision": revision}
     checkpoint = {"train_config": {"runner": runner}}
     validate_experiment_revision(key, checkpoint, allow_archived=True)
+    group = get_experiment(key)
+    assert inference_experiment_config(key, checkpoint) == (group.TASK_NAME, group.POLICY)
     with pytest.raises(ValueError, match="earlier revision"):
         validate_experiment_revision(key, checkpoint)
 
 
-@pytest.mark.parametrize("legacy_group", ["g12_v4", "g12_v5"])
+def test_v1_uses_wf_for_unversioned_inference_but_requires_current_revision_to_resume():
+    from experiments.registry import validate_experiment_revision
+
+    key = "g12_v1"
+    group = get_experiment(key)
+    runner = {"experiment_key": key}
+    checkpoint = {"train_config": {"runner": runner}}
+    with pytest.raises(ValueError, match="earlier revision"):
+        validate_experiment_revision(key, checkpoint)
+    task, policy = inference_experiment_config(key, checkpoint)
+    assert task == get_experiment("g7_all_moe").TASK_NAME
+    assert policy["critic_task_count"] == 2
+    runner["experiment_revision"] = group.REVISION
+    validate_experiment_revision(key, checkpoint)
+    assert inference_experiment_config(key, checkpoint) == (group.TASK_NAME, group.POLICY)
+    runner["experiment_revision"] = "unknown"
+    with pytest.raises(ValueError, match="earlier revision"):
+        inference_experiment_config(key, checkpoint)
+
+
+@pytest.mark.parametrize("legacy_group", ["g12_v1", "g12_v4", "g12_v5"])
 def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, legacy_group):
     from experiments import play_all
     from experiments.registry import ARCHIVED_PLATFORM_EXPERIMENTS
@@ -512,7 +552,7 @@ def test_batch_play_uses_each_registered_or_archived_entry_once(monkeypatch, leg
 
     def load_checkpoint(path):
         key = Path(path).parent.name
-        assert key in ("g12_v4", "g12_v5")
+        assert key in ("g12_v1", "g12_v4", "g12_v5")
         runner = {"experiment_key": key} if key == legacy_group else get_experiment(key).RUNNER
         return {"train_config": {"runner": runner}}
 

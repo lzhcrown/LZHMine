@@ -1,42 +1,48 @@
-"""Train G12 with M20 platform rewards and MUJICA's roll/yaw rate penalty."""
+"""G12 v3 with controlled stepping and trunk stabilization during turns and lateral motion."""
 
-from experiments.g7_all_moe.config import POLICY as G7_POLICY
+from experiments.g12_v3.config import POLICY, RUNNER as V3_RUNNER, configure_environment as configure_v3
 from experiments.registry import PLATFORM_V1_EXPERIMENT
 
 
 KEY = PLATFORM_V1_EXPERIMENT
 TASK_NAME = "nezha_cts_" + KEY
-POLICY = dict(G7_POLICY, critic_task_count=2)
+EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
+REVISION = "v3_slope_maneuver_ordinary_smoothing_0p01"
 RUNNER = {
+    **V3_RUNNER,
     "experiment_key": KEY,
+    "experiment_revision": REVISION,
     "experiment_name": "nezha_moe_cts/" + KEY,
     "run_name": KEY,
     "wandb_group": KEY,
-    "wandb_tags": ["nezha", "cts", KEY],
-    "wandb_notes": "M20 terrain progression and high-platform rewards with MUJICA vertical speed and roll/yaw rate costs.",
+    "wandb_tags": ["nezha", "cts", KEY, "w1w2", REVISION],
+    "wandb_notes": "G12 v3 with turn and strafe rewards on flat, uneven and sloped ground. "
+                   "Stairs retain their original directional sampling and ordinary rewards. "
+                   "Ordinary action_rate and smoothness are both -0.01. "
+                   "Ordinary lin_vel_z is -0.8, wheel_vel_penalty is -0.02 with standard "
+                   "stop handling, and platform trunk and hip collisions cost -1.8 per body.",
 }
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 
 
 def configure_environment(cfg):
-    from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
-    from legged_gym.terrains.wf import high_platform_wf_sub_terrains
+    configure_v3(cfg)
+    cfg.commands.turn_in_place_ratio = 0.10
+    cfg.commands.lateral_ratio = 0.10
+    # Both slope generators start at zero grade. Stairs keep their own direction sampler.
+    cfg.commands.maneuver_terrain_types = ["smooth_slope", "rough_slope", "gravel", "rubble"]
 
-    # A warm start may restore another platform task's reward settings and terrain cap.
-    for name in ("platform_climb", "platform_climb_settings", "platform_base_height_target",
-                 "platform_reward_profile", "platform_heading_target"):
-        vars(cfg.rewards).pop(name, None)
-    vars(cfg.terrain).pop("ordinary_max_level", None)
-    vars(cfg.terrain).pop("terrain_max_levels", None)
-    cfg.terrain.curriculum_rule = "dreamwaq"
-    cfg.terrain.wf_sub_terrains = high_platform_wf_sub_terrains()
-    cfg.terrain.terrain_proportions = [
-        spec["proportion"] for spec in cfg.terrain.wf_sub_terrains.values()
-    ]
-    cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"] = {
-        "lin_vel_x": [0.5, 1.0], "lin_vel_y": [0.0, 0.0], "ang_vel_yaw": [0.0, 0.0],
-        "heading_feedback": False,
-    }
-    cfg.rewards.platform_scales = platform_v1_reward_scales()
-    cfg.rewards.base_height_target = 0.50
-    cfg.rewards.platform_base_height_target = 0.52
+    rewards = cfg.rewards
+    rewards.scales.action_rate = -0.01
+    rewards.scales.smoothness = -0.01
+    rewards.scales.lin_vel_z = -0.8
+    rewards.scales.wheel_vel_penalty = -0.02
+    rewards.wheel_stop_penalty_all_speeds = False
+    rewards.scales.maneuver_orientation = -0.05
+    rewards.scales.maneuver_ang_vel_xy = -0.03
+    rewards.scales.maneuver_step = 0.04  # Per qualifying wheel touchdown.
+    rewards.maneuver_swing_time_s = [0.10, 0.24]
+    rewards.maneuver_clearance_m = [0.02, 0.05]
+    rewards.maneuver_min_swing_distance_m = 0.02
+    rewards.maneuver_step_cooldown_s = 0.30
+    rewards.maneuver_contact_loss_scale = 0.25
+    rewards.platform_scales.update(collision_trunk=-1.8, collision_hip=-1.8)

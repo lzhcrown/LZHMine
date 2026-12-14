@@ -3,6 +3,7 @@
 import pytest
 import torch
 
+from experiments.wf_platform import configure_environment as configure_wf_platform
 from experiments.registry import clone_config, get_experiment
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import (
@@ -21,7 +22,7 @@ from test_student_terrain_encoder import geometry_policy
 def archived_labelled_runner(actual_config_module, attention):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     base = get_experiment("g12_v1")
-    base.configure_environment(cfg)
+    configure_wf_platform(cfg)
     cfg.terrain.ordinary_max_level = 9
     schema = add_skill_id(default_observation_config())
     cfg.env.observation_config = schema

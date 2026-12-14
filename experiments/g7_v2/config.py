@@ -1,8 +1,8 @@
-"""Train a G7 policy on the G12 v1 pit and block curricula."""
+"""Train a G7 policy on the original WF pit and block curricula."""
 
 from experiments.g7_all_moe.config import POLICY
-from experiments.g12_v1.config import configure_environment as configure_g12_v1
 from experiments.registry import G7_V2_EXPERIMENT
+from experiments.wf_platform import configure_environment as configure_wf_platform
 
 
 KEY = G7_V2_EXPERIMENT
@@ -19,10 +19,10 @@ RUNNER = {
 
 
 def configure_platform_task(cfg):
-    """Apply the G12 v1 terrain, with G7 v2 climbing rewards and commands."""
+    """Apply the original WF platform terrain with G7 v2 rewards and commands."""
     from legged_gym.terrains.g7_v2_rewards import configure_platform_rewards
 
-    configure_g12_v1(cfg)
+    configure_wf_platform(cfg)
     cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]["standing_probability"] = 0.1
     configure_platform_rewards(cfg.rewards)
 

@@ -14,7 +14,7 @@ from legged_gym.terrains.w1w2_stair_course import StairCourse
 class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
     _maneuver_rewards = frozenset((
         "hip_action_smoothness", "thigh_calf_action_smoothness", "maneuver_tilt_high_freq",
-        "turn_in_place_orientation", "maneuver_ang_vel_xy",
+        "turn_in_place_orientation", "maneuver_ang_vel_xy", "maneuver_step", "maneuver_orientation",
     ))
     grade_before_resampling = True
     refresh_kinematics_after_callback = False
@@ -70,25 +70,114 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         commands[fast, 1] *= commands[fast, 0].abs() < 1.
         commands[ids, :2] *= (commands[ids, :2].norm(dim=1) > .2)[:, None]
         commands[ids, 4] = commands.new_empty(size).uniform_(*speeds["range_height"])
-        standing = torch.rand(size, device=self.device) < self.cfg.commands.standing_env_ratio
+        draw = torch.rand(size, device=self.device)
+        standing = draw < self.cfg.commands.standing_env_ratio
         commands[ids[standing], :3] = 0.
         commands[ids[standing], 4] = self.cfg.rewards.base_height_target
+        allowed = self._restrict_maneuver_commands(ids)
+        self._sample_maneuver_commands(ids, draw, allowed)
         course = self.stair_course
         if course is None:
             return
         moving = ids[course.is_stair[ids] & ~standing]
         n = len(moving)
-        draw = torch.rand(n, device=self.device)
-        speed = commands.new_empty(n).uniform_(.3, .8)
-        angle = commands.new_empty(n).uniform_(-math.pi, math.pi)
-        angle[draw < .5] = 0.
-        side = torch.where(torch.rand(n, device=self.device) < .5, -1., 1.)
-        angle = torch.where((draw >= .5) & (draw < .75), side * (math.pi / 2), angle)
-        commands[moving, 0] = speed * angle.cos()
-        commands[moving, 1] = speed * angle.sin()
-        commands[moving, 2] = torch.where(draw >= .75, commands.new_empty(n).uniform_(-.4, .4), 0.)
+        if getattr(self.cfg.commands, "maneuver_flat_rough_only", False):
+            # Archived flat-only v1 used forward commands on every stair flight.
+            commands[moving, 0] = commands.new_empty(n).uniform_(.3, .8)
+            commands[moving, 1:3] = 0.
+        else:
+            draw = torch.rand(n, device=self.device)
+            speed = commands.new_empty(n).uniform_(.3, .8)
+            angle = commands.new_empty(n).uniform_(-math.pi, math.pi)
+            angle[draw < .5] = 0.
+            side = torch.where(torch.rand(n, device=self.device) < .5, -1., 1.)
+            angle = torch.where((draw >= .5) & (draw < .75), side * (math.pi / 2), angle)
+            commands[moving, 0] = speed * angle.cos()
+            commands[moving, 1] = speed * angle.sin()
+            commands[moving, 2] = torch.where(draw >= .75, commands.new_empty(n).uniform_(-.4, .4), 0.)
         fixed = torch.rand(n, device=self.device) < .75
         commands[moving[fixed], 4] = self.cfg.rewards.base_height_target
+
+    @property
+    def _uses_maneuver_terrain_mask(self):
+        cfg = self.cfg.commands
+        return (getattr(cfg, "maneuver_terrain_types", None) is not None
+                or getattr(cfg, "maneuver_flat_rough_only", False))
+
+    def _maneuver_terrain_mask(self, ids):
+        allowed = ~self.high_platform_mask[ids]
+        if self.cfg.terrain.mesh_type == "plane":
+            if self.stair_course is not None:
+                allowed &= ~self.stair_course.is_stair[ids]
+            return allowed
+        if self.stair_course is None:
+            return torch.zeros_like(allowed)
+        return allowed & self.stair_course.maneuver_allowed(ids)
+
+    def _restrict_maneuver_commands(self, ids):
+        """Also filter the ordinary random draw, even with both reserved ratios set to zero."""
+        if not self._uses_maneuver_terrain_mask:
+            return None
+        allowed = self._maneuver_terrain_mask(ids)
+        velocities = self.commands[ids, :3]
+        vx, vy, yaw = velocities.unbind(1)
+        # A travelling stair command may include lateral speed without activating
+        # maneuver rewards. This also applies to random draws with curriculum off.
+        keep = allowed
+        if self.stair_course is not None and not getattr(self.cfg.commands, "maneuver_flat_rough_only", False):
+            stair = self.stair_course.is_stair[ids] & ~self.high_platform_mask[ids]
+            keep = allowed | (stair & (velocities[:, :2].norm(dim=1) > .2))
+        # Keep stops and travelling turns. Replace low-speed turns and sideways draws
+        # with longitudinal motion outside the 0.2 m/s translation dead band.
+        redirect = ~keep & (vx.abs() <= .2) & ((vy != 0.) | (yaw != 0.))
+        velocities[:, 0] = torch.where(redirect, torch.where(vx < 0., -.3, .3), vx)
+        velocities[:, 1].masked_fill_(~keep, 0.)
+        velocities[:, 2].masked_fill_(redirect, 0.)
+        self.commands[ids, :3] = velocities
+        return allowed
+
+    def _sample_maneuver_commands(self, ids, draw, allowed=None):
+        """Reserve disjoint fractions of eligible moving commands for pure maneuvers."""
+        cfg = self.cfg.commands
+        turn = getattr(cfg, "turn_in_place_ratio", 0.)
+        lateral = getattr(cfg, "lateral_ratio", 0.)
+        if not (0. <= turn and 0. <= lateral and turn + lateral <= 1.):
+            raise ValueError("turn_in_place_ratio and lateral_ratio must be nonnegative and sum to at most 1")
+        if not (turn or lateral) or cfg.standing_env_ratio == 1.:
+            return
+        # MixedCourse already excludes platforms. Reuse the standing draw so the
+        # original random commands and subsequent stair/platform draws stay intact.
+        moving = (draw - cfg.standing_env_ratio) / (1. - cfg.standing_env_ratio)
+        if allowed is not None:
+            moving.masked_fill_(~allowed, -1.)
+        elif self.stair_course is not None:
+            moving.masked_fill_(self.stair_course.is_stair[ids], -1.)
+        velocities = self.commands[ids, :3]
+        for start, ratio, axis, name, minimum in (
+            (0., turn, 2, "ang_vel_yaw", .25),
+            (turn, lateral, 1, "lin_vel_y", .20),
+        ):
+            if not ratio:
+                continue
+            mask = (moving >= start) & (moving < start + ratio)
+            # The draw within each reserved interval is uniform. Split it in
+            # half for equal odds of both signs, even with asymmetric limits.
+            u = ((moving - start) / ratio).clamp_(0., 1.)
+            lo, hi = self.command_ranges[name]
+            if lo <= -minimum and hi >= minimum:
+                s = 2. * u - 1.
+                speed = torch.where(s < 0., -minimum + s * (-lo - minimum), minimum + s * (hi - minimum))
+            elif hi >= minimum:
+                lo = max(lo, minimum)
+                speed = lo + u * (hi - lo)
+            elif lo <= -minimum:
+                hi = min(hi, -minimum)
+                speed = hi + u * (lo - hi)
+            else:
+                raise ValueError(f"{name} must allow a magnitude of at least {minimum}")
+            velocities.masked_fill_(mask[:, None], 0.)
+            velocities[:, axis] = torch.where(mask, speed.clamp_(lo, hi), velocities[:, axis])
+        self.commands[ids, :3] = velocities
 
     def _commands_due(self):
         due = self.episode_length_buf % int(self.cfg.commands.resampling_time / self.dt) == 0
@@ -99,7 +188,9 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
     def _store_actions(self, actions):
         super()._store_actions(actions)
         rewards = self.cfg.rewards
-        if (getattr(rewards, "wheel_stop_penalty_all_speeds", False)
+        restricted = self._uses_maneuver_terrain_mask
+        dedicated = restricted or "maneuver_step" in self.reward_scales or "maneuver_orientation" in self.reward_scales
+        if (dedicated or getattr(rewards, "wheel_stop_penalty_all_speeds", False)
                 or getattr(rewards, "wheel_stop_speed_threshold", None) is not None):
             # Resampling can change the command between this action and its reward.
             self.wheel_command_norm = self.commands[:, :3].norm(dim=1)
@@ -109,6 +200,16 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             lateral = (vy >= 0.20) & (vy >= vx)
             self.turning_in_place_command = (self.commands[:, :2].norm(dim=1) <= 0.15) & (yaw_rate >= 0.25)
             self.maneuver_command = lateral | self.turning_in_place_command
+            if dedicated:
+                if restricted:
+                    self.maneuver_active = self.maneuver_command & self._maneuver_terrain_mask(slice(None))
+                else:
+                    # Archived maneuver checkpoints excluded only stairs and platforms.
+                    self.maneuver_active = self.maneuver_command & ~self.high_platform_mask
+                    if self.stair_course is not None:
+                        self.maneuver_active &= ~self.stair_course.is_stair
+                self.maneuver_target = torch.where(
+                    self.turning_in_place_command, self.commands[:, 2], self.commands[:, 1])
 
     def _post_physics_step_callback(self):
         if self._tilt_rate_state is not None:

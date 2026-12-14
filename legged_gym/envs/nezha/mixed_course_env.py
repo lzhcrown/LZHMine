@@ -12,8 +12,19 @@ from legged_gym.terrains.wf import PLATFORM_TYPES
 
 class MixedCourseNezhaEnv(W1W2NezhaEnv):
     # Both source tasks floor the summed reward, with no cap on individual terms.
-    compute_reward = NezhaRobot.compute_reward
+    maneuver_steps = None
     clip_ordinary_reward_terms = False
+
+    def compute_reward(self):
+        # One contact transition per control step, independent of reward order.
+        if self.maneuver_steps is not None:
+            self.maneuver_steps.update(self)
+        NezhaRobot.compute_reward(self)
+
+    def reset_idx(self, ids):
+        super().reset_idx(ids)
+        if self.maneuver_steps is not None and len(ids):
+            self.maneuver_steps.reset(ids, self.extras["episode"])
 
     @property
     def _uses_m20_posture(self):
@@ -76,6 +87,7 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             return
         if not self.cfg.commands.curriculum:
             NezhaRobot._resample_commands(self, ids)
+            self._restrict_maneuver_commands(ids)
             self.commands[ids, 4] = self.cfg.rewards.base_height_target
             return
         mask = self.high_platform_mask[ids]
@@ -95,6 +107,9 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def _prepare_reward_function(self):
         super()._prepare_reward_function()
+        if "maneuver_step" in self.reward_scales:
+            from legged_gym.terrains.maneuver_step import ManeuverSteps
+            self.maneuver_steps = ManeuverSteps(self)
         if self._uses_m20_posture and "dof_pos_limits" in self.platform_scales:
             # The asset buffer contains ordinary soft limits. Convert its half-range
             # back to the URDF range before applying the platform reward's fraction.

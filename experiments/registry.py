@@ -25,6 +25,11 @@ PLATFORM_V6_EXPERIMENT = "g12_v6"
 PLATFORM_V7_EXPERIMENT = "g12_v7"
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
+    PLATFORM_V1_EXPERIMENT: (
+        "v3_lin_vel_z_0p8_platform_trunk_hip_1p8", "v3_maneuver_step_wheel_0p02",
+        "v3_flat_rough_maneuver_wheel_0p02", "v3_slope_maneuver_stair_lateral",
+        "v3_slope_maneuver_ordinary_smoothing_0p01",
+    ),
     PLATFORM_V2_EXPERIMENT: (
         "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
         "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
@@ -45,7 +50,7 @@ G12_W1W2_REVISIONS = {
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                          PLATFORM_V1_EXPERIMENT, *G12_W1W2_REVISIONS)
+                          *G12_W1W2_REVISIONS)
 EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
 ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
 DEFAULT_EXPERIMENT = "g1_student_moe"
@@ -53,6 +58,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
 # Inference alias -> (training key, accepted revisions). Unversioned snapshots use None.
 ARCHIVED_PLATFORM_EXPERIMENTS = {
+    PLATFORM_V1_EXPERIMENT: (PLATFORM_V1_EXPERIMENT, (None,)),
     **{key: (key, G12_W1W2_REVISIONS[key]) for key in (PLATFORM_V2_EXPERIMENT, PLATFORM_V3_EXPERIMENT)},
     # Unversioned checkpoints used the older WF environment and observation schema.
     PLATFORM_V4_EXPERIMENT: (PLATFORM_V4_EXPERIMENT, (None,)),
@@ -114,6 +120,8 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
     if source == key and key in G12_W1W2_REVISIONS:
         revision = get_experiment(key).RUNNER["experiment_revision"]
         saved_revision = runner.get("experiment_revision")
+        if allow_archived and key == PLATFORM_V1_EXPERIMENT and saved_revision is None:
+            return  # Original WF v1 can be played or exported, never resumed as the mixed course.
         if saved_revision != revision and not (allow_archived and saved_revision in G12_W1W2_REVISIONS[key]):
             raise ValueError(f"Expected a {key} {revision} checkpoint. This checkpoint uses an earlier revision.")
     if key is None or key == source:

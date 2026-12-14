@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from experiments.registry import clone_config, get_experiment
+from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
 from legged_gym.terrains.wf import PLATFORM_TYPES
 from test_cts_experiments import actual_config_module
 from test_dreamwaq_cts_training_rules import load_classes
@@ -22,6 +23,7 @@ ORDINARY_COLUMNS = (["smooth_slope", "rough_slope"] + ["stairs_up"] * 7 + ["stai
                     + ["gravel", "rubble"])
 MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
 POSTURE_SCALES = {
+    "g12_v1": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v2": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v3": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
@@ -30,8 +32,7 @@ POSTURE_SCALES = {
     "g12_v6": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v7": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
-TARGET_HEIGHT = {"g12_v2": .53, "g12_v3": .53, "g12_v4": .53, "g12_v4_single_value": .53,
-                 "g12_v5": .53, "g12_v6": .53, "g12_v7": .53}
+TARGET_HEIGHT = dict.fromkeys(POSTURE_SCALES, .53)
 
 
 def expected_cap(kind):
@@ -148,15 +149,12 @@ def mixed(env, actual_config_module, request):
 
 
 def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_config_module):
-    sources = []
-    for name in ("g7_v1", "g12_v1"):
-        cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-        get_experiment(name).configure_environment(cfg)
-        sources.append(cfg.rewards)
-    ordinary, platform = sources
+    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g7_v1").configure_environment(cfg)
+    ordinary = cfg.rewards
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
-    platform_scales = platform.platform_scales.copy()
+    platform_scales = platform_v1_reward_scales()
     if mixed.experiment_key in ("g12_v2", "g12_v5", "g12_v6", "g12_v7"):
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
@@ -167,12 +165,18 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     if mixed.experiment_key in ("g12_v2", "g12_v6", "g12_v7"):
         expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
         platform_scales["collision"] = -1.5
-    elif mixed.experiment_key == "g12_v3":
+    elif mixed.experiment_key in ("g12_v1", "g12_v3"):
         expected_ordinary_scales.update(
             wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
         del platform_scales["collision"]
         platform_scales.update(smoothness=-.015, action_rate=-.015, collision_trunk=-2., collision_hip=-2.,
                                collision_thigh=-1.5, collision_calf=-1.5)
+        if mixed.experiment_key == "g12_v1":
+            expected_ordinary_scales.update(
+                action_rate=-.01, smoothness=-.01,
+                lin_vel_z=-.8, wheel_vel_penalty=-.02, maneuver_step=.04,
+                maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03)
+            platform_scales.update(collision_trunk=-1.8, collision_hip=-1.8)
     assert vars(env.cfg.rewards.scales) == expected_ordinary_scales
     platform_scales.update(POSTURE_SCALES[mixed.experiment_key])
     assert env.cfg.rewards.platform_scales == platform_scales
@@ -207,6 +211,37 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     height_rates = torch.tensor([ordinary_height_rate, platform_height_rate, platform_height_rate])
     torch.testing.assert_close(rates("base_height"), height_rates)
     torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([27.5, 2.8, 2.8]) + height_rates)
+
+
+def test_vertical_speed_penalty_is_selected_by_terrain(mixed):
+    env = mixed
+    env.base_lin_vel = torch.tensor([[0., 0., -.5], [0., 0., .5], [0., 0., -.5]])
+    env.rew_buf = torch.zeros(3)
+    env.reward_scales = {"lin_vel_z": env.cfg.rewards.scales.lin_vel_z}
+    env.platform_scales = {"lin_vel_z": env.cfg.rewards.platform_scales["lin_vel_z"] * env.dt}
+    env._prepare_reward_function()
+    env.compute_reward()
+    ordinary = -.8 if env.experiment_key == "g12_v1" else -.5
+    torch.testing.assert_close(env.episode_sums["lin_vel_z"], torch.tensor([ordinary, -2., -2.]) * .25 * env.dt)
+
+
+@pytest.mark.parametrize(("mixed", "weight", "fast_stop"), [
+    ("g12_v1", -.02, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
+], indirect=["mixed"])
+def test_wheel_speed_cost_on_fast_stop_slow_stop_and_turn(mixed, weight, fast_stop):
+    env = mixed
+    env.commands.zero_()
+    env.commands[2, 2] = .5
+    env.base_lin_vel = torch.zeros(3, 3)
+    env.base_lin_vel[:, 0] = torch.tensor([.6, .5, 0.])
+    env.wheel_indices = [3, 7, 11, 15]
+    env.wheel_body_indices = [0, 1, 2, 3]
+    env.dof_vel = torch.zeros(3, 16)
+    env.dof_vel[:, env.wheel_indices] = torch.tensor([-1., 2., -3., 4.])
+    env.contact_forces = torch.zeros(3, 4, 3)
+    env.contact_forces[:, 1:, 2] = 2.  # Only the first wheel is airborne.
+    cost = env._reward_wheel_vel_penalty() * env.cfg.rewards.scales.wheel_vel_penalty
+    torch.testing.assert_close(cost, weight * torch.tensor([fast_stop, 10., 1.]))
 
 
 def test_platform_posture_and_soft_limits_in_mixed_rollout(mixed):
@@ -262,13 +297,14 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
     env._prepare_reward_function()
     env.compute_reward()
 
-    if env.experiment_key == "g12_v3":
+    if env.experiment_key in ("g12_v1", "g12_v3"):
+        upper_body = -1.8 if env.experiment_key == "g12_v1" else -2.
         expected = {
-            "collision": [-2., 0., 0.], "collision_trunk": [0., -2., 0.],
-            "collision_hip": [0., -4., 0.], "collision_thigh": [0., -1.5, -1.5],
+            "collision": [-2., 0., 0.], "collision_trunk": [0., upper_body, 0.],
+            "collision_hip": [0., 2 * upper_body, 0.], "collision_thigh": [0., -1.5, -1.5],
             "collision_calf": [0., -1.5, -3.],
         }
-        total_cost = [-2., -9., -4.5]
+        total_cost = [-2., 3 * upper_body - 3., -4.5]
     else:
         total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v2", "g12_v6", "g12_v7") else [-2., -5., -3.]
         expected = {"collision": total_cost}
@@ -375,23 +411,24 @@ def test_mixed_course_overrides_do_not_modify_source_experiments(actual_config_m
     assert ordinary.terrain.num_rows == len(ordinary.terrain.required_stair_steps) == 11
     assert ordinary.terrain.max_step_height == .30
     assert ordinary.commands.ranges.range_height == [.40, .62]
-    for name, target in (("g7_v2", .52), ("g12_v1", .50)):
-        source = configured(name)
-        assert source.terrain.max_init_terrain_level == 5
-        assert source.terrain.num_rows == 20
-        assert source.rewards.base_height_target == target
+    source = configured("g7_v2")
+    assert source.terrain.max_init_terrain_level == 5
+    assert source.terrain.num_rows == 20
+    assert source.rewards.base_height_target == .52
+    v1 = configured("g12_v1")
+    assert v1.terrain.max_init_terrain_level == 0
+    assert v1.rewards.base_height_target == .53
 
 
-def test_starts_and_commands_follow_assigned_terrain(mixed):
+def test_starts_and_commands_follow_assigned_terrain(mixed, mixed_map_builder):
+    from legged_gym.terrains.w1w2_stair_course import StairCourse
     from rsl_rl.utils.cts_observations import normalize_height_command
 
     env = mixed
+    env.cfg, env.terrain, _ = mixed_map_builder(env.experiment_key)
     cfg = env.cfg.terrain
     env.num_envs = 2400
     names = MIXED_COLUMNS
-    env.terrain.column_types = names
-    env.terrain.env_origins = np.zeros((cfg.num_rows, cfg.num_cols, 3))
-    env.terrain.tile_centers_xy = env.terrain.env_origins[:, :, :2]
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(123)
         env._get_env_origins()
@@ -403,7 +440,9 @@ def test_starts_and_commands_follow_assigned_terrain(mixed):
         counts = torch.tensor([expected_cap(kind) + 1 for kind in names])
         torch.testing.assert_close(env.terrain_level_counts, counts[env.terrain_types])
         env.high_platform_mask = high
-        env.stair_course = SimpleNamespace(is_stair=is_stair)
+        env.root_states = torch.zeros(env.num_envs, 13)
+        env.root_states[:, :3] = env.env_origins
+        env.stair_course = StairCourse(env)
         env.commands = torch.zeros(env.num_envs, 5)
         env._resample_commands(torch.arange(env.num_envs))
         assert env.cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]["standing_probability"] == .1
@@ -505,6 +544,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
     ("g12_v2", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
+    ("g12_v1", {"hip_action_smoothness": 16 * -.01}, -.01, -.015, -.01, -.015),
     ("g12_v3", {"hip_action_smoothness": 16 * -.01}, -.015, -.015, -.015, -.015),
 ], indirect=["mixed"])
 def test_action_penalties_use_the_executed_command_action_history_and_terrain(
@@ -570,15 +610,20 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
         torch.testing.assert_close(getattr(env, "_reward_" + term)(), torch.zeros_like(env.rew_buf))
 
 
-@pytest.mark.parametrize("mixed", ["g12_v2"], indirect=True)
-def test_v2_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(mixed):
+@pytest.mark.parametrize(("mixed", "tilt_term", "turn_tilt", "lateral_tilt", "maneuver_rate"), [
+    ("g12_v1", "maneuver_orientation", -.55, -.55, -.13),
+    ("g12_v2", "turn_in_place_orientation", -.6, -.5, -.2),
+], indirect=["mixed"])
+def test_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(
+        mixed, tilt_term, turn_tilt, lateral_tilt, maneuver_rate):
     env = mixed
+    env.cfg.terrain.mesh_type = "plane"
     # Command seen by the policy, platform flag, effective orientation and XY rate coefficients.
     cases = [
-        ((0., 0., .5), False, -.6, -.2),
-        ((.15, 0., -.25), False, -.6, -.2),
-        ((0., .3, 0.), False, -.5, -.2),
-        ((.2, -.2, .6), False, -.5, -.2),
+        ((0., 0., .5), False, turn_tilt, maneuver_rate),
+        ((.15, 0., -.25), False, turn_tilt, maneuver_rate),
+        ((0., .3, 0.), False, lateral_tilt, maneuver_rate),
+        ((.2, -.2, .6), False, lateral_tilt, maneuver_rate),
         ((.8, 0., 0.), False, -.5, -.1),
         ((0., 0., 0.), False, -.5, -.1),
         ((.16, 0., .5), False, -.5, -.1),
@@ -596,7 +641,7 @@ def test_v2_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(mi
     env.base_ang_vel = torch.tensor([-.6, .8, 5.]).repeat(n, 1)
     env.base_lin_vel = torch.zeros(n, 3)
     env.rew_buf = torch.zeros(n)
-    terms = ("orientation", "ang_vel_xy", "turn_in_place_orientation", "maneuver_ang_vel_xy", "tracking_lin_vel")
+    terms = ("orientation", "ang_vel_xy", tilt_term, "maneuver_ang_vel_xy", "tracking_lin_vel")
     env.reward_scales = {term: getattr(env.cfg.rewards.scales, term) for term in terms}
     env.platform_scales = {term: value * env.dt for term, value in env.cfg.rewards.platform_scales.items()
                            if term in terms}
@@ -606,7 +651,7 @@ def test_v2_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(mi
     env.commands.zero_()  # Command resampling before reward must not change which additions apply.
     env.compute_reward()
     sums = env.episode_sums
-    tilt_cost = (sums["orientation"] + sums["turn_in_place_orientation"]) / env.dt
+    tilt_cost = (sums["orientation"] + sums[tilt_term]) / env.dt
     rate_cost = (sums["ang_vel_xy"] + sums["maneuver_ang_vel_xy"]) / env.dt
     torch.testing.assert_close(tilt_cost, .25 * torch.tensor([case[2] for case in cases]))
     torch.testing.assert_close(rate_cost, torch.tensor([case[3] for case in cases]))

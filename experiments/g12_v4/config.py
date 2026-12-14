@@ -2,13 +2,14 @@
 
 from copy import copy
 
-from experiments.g12_v1.config import POLICY
+from experiments.g7_all_moe.config import POLICY as G7_POLICY
 from experiments.g7_v1.config import configure_environment as configure_ordinary
 from experiments.g7_v2.config import configure_platform_task
 from experiments.registry import PLATFORM_V4_EXPERIMENT
 
 
 KEY = PLATFORM_V4_EXPERIMENT
+POLICY = dict(G7_POLICY, critic_task_count=2)
 TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 RUNNER = {

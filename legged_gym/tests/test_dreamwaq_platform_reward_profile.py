@@ -2,7 +2,8 @@
 
 import torch
 
-from experiments.registry import clone_config, get_experiment
+from experiments.wf_platform import configure_environment as configure_wf_platform
+from experiments.registry import clone_config
 from legged_gym.terrains.platform_rewards import dreamwaq_highplatform_reward_scales
 from test_cts_experiments import actual_config_module
 from test_platform_rewards import robot
@@ -10,7 +11,7 @@ from test_platform_rewards import robot
 
 def test_dreamwaq_pitch_penalty_and_signed_sum_on_both_platform_shapes(robot, actual_config_module):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment("g12_v1").configure_environment(cfg)
+    configure_wf_platform(cfg)
     cfg.rewards.platform_reward_profile = "dreamwaq_highplatform"
     cfg.rewards.platform_scales = dreamwaq_highplatform_reward_scales()
     robot.cfg.rewards = cfg.rewards

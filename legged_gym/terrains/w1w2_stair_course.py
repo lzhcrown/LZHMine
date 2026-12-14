@@ -6,6 +6,7 @@ import torch
 
 from legged_gym.evaluation.geometry import wheel_geometry_from_cfg
 from legged_gym.terrains.w1w2 import STEP_WIDTH, LANDING_WIDTH
+from legged_gym.terrains.wf import terrain_reference_level_count
 
 
 class StairCourse:
@@ -16,6 +17,21 @@ class StairCourse:
         device = env.device
         cfg = env.cfg.terrain
         names = env.terrain.tile_types
+        commands = getattr(env.cfg, "commands", None)
+        terrain_types = getattr(commands, "maneuver_terrain_types", None)
+        flat_only = getattr(commands, "maneuver_flat_rough_only", False)
+        if terrain_types is not None or flat_only:
+            if flat_only:
+                # Replay the earlier v1 restriction to zero grade and uneven ground.
+                level = np.isin(names, ("smooth_slope", "rough_slope")) & (env.terrain.difficulties == 0.)
+                allowed = level | np.isin(names, ("flat", "rough", "gravel", "rubble"))
+            else:
+                allowed = np.isin(names, terrain_types)
+            self.maneuver_tiles = torch.as_tensor(allowed, device=device)
+            # The ordinary grid ends before the platform map and its padded curriculum rows.
+            rows = terrain_reference_level_count(cfg, "stairs_up")
+            cols = getattr(cfg, "ordinary_num_cols", cfg.num_cols)
+            self.maneuver_ground = torch.as_tensor(np.pad(allowed[:rows, :cols], 1), device=device)
         directions = np.where(names == "stairs_up", 1., np.where(names == "stairs_down", -1., 0.))
         self.tile_direction = torch.as_tensor(directions, dtype=torch.float, device=device)
         self.tile_height = torch.as_tensor(env.terrain.stair_heights, dtype=torch.float, device=device)
@@ -46,6 +62,18 @@ class StairCourse:
         self.last_demoted = torch.zeros_like(self.is_stair)
         self.last_failed = torch.zeros_like(self.is_stair)
 
+    def maneuver_allowed(self, ids):
+        """Check both the newly assigned level and the tile under the body at resampling."""
+        e = self.env
+        assigned = self.maneuver_tiles[e.terrain_levels[ids], e.terrain_types[ids]]
+        # World origin is the first ordinary tile's lower corner. The padded edge rejects
+        # coordinates outside the ordinary grid, including the gap before the platforms.
+        x, y = e.root_states[ids, :2].unbind(1)
+        row = (x / e.cfg.terrain.terrain_length).floor().long() + 1
+        col = (y / e.cfg.terrain.terrain_width).floor().long() + 1
+        rows, cols = self.maneuver_ground.shape
+        return assigned & self.maneuver_ground[row.clamp_(0, rows - 1), col.clamp_(0, cols - 1)]
+
     def reset(self, ids):
         tiles = (self.env.terrain_levels[ids], self.env.terrain_types[ids])
         self.direction[ids] = self.tile_direction[tiles]
@@ -71,7 +99,8 @@ class StairCourse:
         y = grid[:, :, 1].clamp(0, e.height_samples.shape[1] - 1)
         ground = e.height_samples[x, y].float() * cfg.vertical_scale
         contact = e.contact_forces[:, e.wheel_body_indices, 2] > 1.
-        grounded = ((wheels[:, :, 2] - ground - self.radii).abs() < .045) & contact
+        self.wheel_clearance = wheels[:, :, 2] - ground - self.radii
+        grounded = (self.wheel_clearance.abs() < .045) & contact
         supported = grounded.sum(1) >= 3
         stable = (-e.projected_gravity[:, 2] > .85) & (e.base_ang_vel.norm(dim=1) < 1.5)
         self.ground_span.copy_(ground.amax(1) - ground.amin(1))
