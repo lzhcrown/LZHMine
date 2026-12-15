@@ -30,7 +30,7 @@ def map_env(mixed, mixed_map_builder):
     return e
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2", "g12_v8"], indirect=True)
 @pytest.mark.parametrize("ratio", [0., .10, .50])
 def test_final_commands_and_rewards_follow_the_current_surface(map_env, ratio):
     e = map_env
@@ -61,7 +61,7 @@ def test_final_commands_and_rewards_follow_the_current_surface(map_env, ratio):
         torch.testing.assert_close(e.maneuver_active, allowed)
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2", "g12_v8"], indirect=True)
 def test_stair_and_platform_draws_match_v3_for_identical_seed(map_env, mixed_map_builder):
     e = map_env
     ids = torch.arange(e.num_envs)
@@ -92,7 +92,7 @@ def test_previous_flat_only_checkpoint_restores_its_sampling(map_env, cpu_task_r
     assert not e.commands[(e.terrain_types < 2) & (e.terrain_levels > 0), 1].any()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2", "g12_v8"], indirect=True)
 def test_promotion_demotion_and_leaving_an_eligible_tile(map_env):
     e = map_env
     cfg = e.cfg.commands
@@ -114,7 +114,8 @@ def test_promotion_demotion_and_leaving_an_eligible_tile(map_env):
     e._store_actions(e.actions)
     assert e.maneuver_active[:2].tolist() == [True, False]
     e._resample_commands(ids)
-    assert e.commands[0, 0] == 0 and e.commands[0, 2].abs() >= .25
+    min_yaw = .25 if e.experiment_key == "g12_v2" else .20
+    assert e.commands[0, 0] == 0 and e.commands[0, 2].abs() >= min_yaw
     assert e.commands[1, 0].abs() > .2
     e.root_states[ids, :2] = -1.
     e._resample_commands(ids)
@@ -122,7 +123,7 @@ def test_promotion_demotion_and_leaving_an_eligible_tile(map_env):
     assert (e.commands[ids, 0].abs() > .2).all()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2", "g12_v8"], indirect=True)
 def test_random_commands_without_curriculum_still_respect_terrain(map_env, monkeypatch):
     e = map_env
     e.cfg.commands.curriculum = False
@@ -143,7 +144,7 @@ def test_random_commands_without_curriculum_still_respect_terrain(map_env, monke
     assert not e.commands[ids % 3 == 2, :3].any()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2", "g12_v8"], indirect=True)
 def test_dedicated_ratios_exclude_stairs_and_platforms_but_preserve_stair_strafing(mixed):
     mixed.num_envs = 32768
     mixed.cfg.terrain.mesh_type = "plane"
@@ -188,11 +189,40 @@ def test_dedicated_ratios_exclude_stairs_and_platforms_but_preserve_stair_strafi
     changed = (sampled != baseline).any(dim=1)
     vx, vy, yaw = sampled[changed, :3].unbind(dim=1)
     assert (vx == 0.).all() and ((vy == 0.) ^ (yaw == 0.)).all()
-    for axis, floor, lo, hi in ((yaw, .25, -1.4, .7), (vy, .2, -.4, .8)):
+    yaw_min, lateral_min = (.25, .20) if mixed.experiment_key == "g12_v2" else (.20, .10)
+    for axis, floor, lo, hi in ((yaw, yaw_min, -1.4, .7), (vy, lateral_min, -.4, .8)):
         speeds = axis[axis != 0.]
         assert len(speeds) / eligible.sum().item() == pytest.approx(.10, abs=.012)
         assert (speeds.abs() >= floor).all() and (speeds >= lo).all() and (speeds <= hi).all()
+        assert speeds.abs().min() < floor + .02
         assert (speeds > 0.).float().mean().item() == pytest.approx(.5, abs=.05)
+
+
+@pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2", "g12_v8"], indirect=True)
+def test_low_speed_random_commands_and_reserved_draws(mixed, monkeypatch):
+    e = mixed
+    e.cfg.terrain.mesh_type = "plane"
+    e.high_platform_mask.zero_()
+    e.cfg.commands.standing_env_ratio = 0.
+    e.cfg.commands.curriculum = False
+    ids = torch.arange(3)
+    draws = iter(([0., .15, 0.], [-.10, 0., .099], [0., .25, 0.]))
+    robot_cls = next(cls for cls in type(e).__mro__ if cls.__name__ == "NezhaRobot")
+    def rand_float(lo, hi, shape, device):
+        return torch.tensor(next(draws), device=device).reshape(shape)
+    monkeypatch.setitem(robot_cls._resample_commands.__globals__, "torch_rand_float", rand_float)
+    e._resample_commands(ids)
+    legacy = e.experiment_key == "g12_v2"
+    expected = torch.tensor([[0., -.10], [.15, 0.], [0., 0.]])
+    torch.testing.assert_close(e.commands[:, :2], torch.zeros_like(expected) if legacy else expected)
+    turn, active = e._maneuver_commands()
+    assert turn.tolist() == [False, legacy, False]
+    assert active.tolist() == [not legacy, legacy, False]
+    e.cfg.commands.turn_in_place_ratio = e.cfg.commands.lateral_ratio = .5
+    e._sample_maneuver_commands(ids, torch.tensor([.25, .75, 0.]))
+    assert e.commands[0, 2].item() == pytest.approx(.25 if legacy else .20)
+    assert e.commands[1, 1].item() == pytest.approx(.20 if legacy else .10)
+    assert e._maneuver_commands()[1].all()
 
 
 def test_one_sided_bounds_and_all_standing_without_stair_course(env):

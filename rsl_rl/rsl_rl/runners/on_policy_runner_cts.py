@@ -11,14 +11,14 @@ from collections import deque
 import torch
 import numpy as np
 
-from rsl_rl.algorithms.moe_cts import MoECTS
+from rsl_rl.algorithms.moe_cts import TASK_NAMES, MoECTS
 from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
 from rsl_rl.utils.cts_checkpoint import (
     ARCHITECTURE, FORMAT_VERSION, load_cts_checkpoint, normalize_policy_config,
     resolve_map_encoder_checkpoint,
 )
 from rsl_rl.utils.cts_initialization import (
-    transfer_skill_inputs, validate_initialization_source,
+    expand_critic_outputs, transfer_skill_inputs, validate_initialization_source,
 )
 
 
@@ -97,7 +97,10 @@ class MoECTSOnPolicyRunner:
         self.writer = None
         self.wandb_run = None
         self._terrain_teacher_slots = None
-        if any(term["name"] == "skill_id" for term in self.observation_config["privileged_terms"]):
+        self._log_maneuver_groups = (policy.critic_task_count == 3
+                                     or getattr(env, "maneuver_overrides", None) is not None)
+        if (self._log_maneuver_groups
+                or any(term["name"] == "skill_id" for term in self.observation_config["privileged_terms"])):
             self._terrain_teacher_slots = torch.zeros(env.num_envs, dtype=torch.bool)
             self._terrain_teacher_slots[self.alg.teacher_env_idxs.cpu()] = True
         self.env.reset()
@@ -164,10 +167,21 @@ class MoECTSOnPolicyRunner:
     def _platform_mask(self):
         mask = getattr(self.env, "high_platform_mask", None)
         if mask is None:
+            if self.policy_config["critic_task_count"] == 3:
+                raise ValueError("Three task values require an environment high_platform_mask")
             if self.policy_config["critic_task_count"] == 2:
                 raise ValueError("The two task values require an environment high_platform_mask")
             return None
         return mask.to(self.device)
+
+    def _critic_inputs(self, platform):
+        task_count = self.policy_config["critic_task_count"]
+        if task_count == 3:
+            # Commands may change inside step(), including on the last step of a rollout.
+            if not hasattr(self.env, "get_critic_task_ids"):
+                raise ValueError("Three task values require environment get_critic_task_ids()")
+            return {"task_ids": self.env.get_critic_task_ids().to(self.device)}
+        return {"platform_mask": platform if task_count == 2 else None}
 
     def _learn(self, count, init_at_random_ep_len):
         if init_at_random_ep_len:
@@ -183,15 +197,23 @@ class MoECTSOnPolicyRunner:
         is_teacher[self.alg.teacher_env_idxs] = True
         role_groups = (("teacher", is_teacher), ("student", ~is_teacher))
         group_names = ["teacher", "student"]
-        task_values = self.policy_config["critic_task_count"] == 2
-        value_masks = None
+        task_count = self.policy_config["critic_task_count"]
+        value_labels = None
+        step_rewards = None
         if self._platform_mask() is not None:
+            # Episode totals remain grouped by terrain. Only step labels split maneuvers.
             group_names.extend(("ordinary", "high_platform"))
             if self.log_task_value_diagnostics and self.log_dir is not None:
-                value_masks = self.alg.storage.platform_mask
-                if value_masks is None:
+                value_labels = (self.alg.storage.task_ids if task_count == 3
+                                else self.alg.storage.platform_mask)
+                if self._log_maneuver_groups:
+                    step_rewards = torch.empty_like(self.alg.storage.rewards[..., 0])
+                    if task_count == 2:
+                        # Diagnostic groups must never overwrite PPO's binary platform mask.
+                        value_labels = torch.empty_like(step_rewards, dtype=torch.long)
+                if value_labels is None:
                     # Single-value PPO does not consume task labels. Keep them only for these metrics.
-                    value_masks = torch.empty_like(self.alg.storage.values[..., 0], dtype=torch.bool)
+                    value_labels = torch.empty_like(self.alg.storage.values[..., 0], dtype=torch.bool)
             # Training can start with a randomized episode clock or mid-episode.
             # Include task totals only when we observed that episode from reset.
             full_episode = (self.env.episode_length_buf == 0).to(self.device)
@@ -206,21 +228,27 @@ class MoECTSOnPolicyRunner:
             with torch.inference_mode():
                 for step in range(self.num_steps_per_env):
                     platform = self._platform_mask()
-                    if value_masks is not None and not task_values:
-                        value_masks[step].copy_(platform[self.alg.env_order])
+                    if value_labels is not None and task_count == 1:
+                        value_labels[step].copy_(platform[self.alg.env_order])
+                    if step_rewards is not None and task_count == 2:
+                        groups = self.env.get_reward_task_ids().to(self.device)
+                        value_labels[step].copy_(groups[self.alg.env_order])
                     done_groups = role_groups
                     if platform is not None:
                         # Snapshot labels before step() can assign a new terrain.
                         full_platform = full_episode & platform
                         done_groups += (("ordinary", full_episode & ~platform),
                                         ("high_platform", full_platform))
-                    actions = self.alg.act(obs, critic_obs, platform if task_values else None)
+                    actions = self.alg.act(obs, critic_obs, **self._critic_inputs(platform))
                     result = self.env.step(actions)
                     obs, critic_obs, rewards, dones, infos = result[:5]
                     obs = obs.to(self.device)
                     critic_obs = critic_obs.to(self.device)
                     rewards = rewards.to(self.device)
                     dones = dones.to(self.device)
+                    if step_rewards is not None:
+                        # Preserve the environment reward before PPO adds timeout values.
+                        step_rewards[step].copy_(rewards.reshape(-1)[self.alg.env_order])
                     # CTS distils the stored same-time observation. Terminal
                     # privileged observations (Gym's two extra return fields)
                     # must never replace the next episode's current observation.
@@ -251,8 +279,9 @@ class MoECTSOnPolicyRunner:
                     lengths_by_env[done_mask] = 0
                     if "episode" in infos:
                         episodes.append(infos["episode"])
-                self.alg.compute_returns(obs, critic_obs, self._platform_mask() if task_values else None)
-                value_metrics = (self._task_value_metrics(value_masks) if value_masks is not None else {})
+                self.alg.compute_returns(obs, critic_obs, **self._critic_inputs(self._platform_mask()))
+                value_metrics = (self._task_value_metrics(value_labels, step_rewards)
+                                 if value_labels is not None else {})
             collected = time.perf_counter() - start
             start = time.perf_counter()
             losses = self.alg.update()
@@ -267,16 +296,19 @@ class MoECTSOnPolicyRunner:
         if self.log_dir is not None:
             self.save(os.path.join(self.log_dir, "model_{}.pt".format(self.current_learning_iteration)))
 
-    def _task_value_metrics(self, platform_mask):
+    def _task_value_metrics(self, labels, step_rewards=None):
         """Compare pre-update rollout values with unnormalized GAE targets, by reward task."""
         storage = self.alg.storage
         metrics = {}
-        for name, mask in (("ordinary", ~platform_mask), ("high_platform", platform_mask)):
+        for index, name in enumerate(TASK_NAMES if self._log_maneuver_groups else TASK_NAMES[:2]):
+            mask = labels == index
             prefix = "Value/" + name + "/"
             targets = storage.returns[..., 0][mask]
             metrics[prefix + "samples"] = targets.numel()
             if not targets.numel():
                 continue
+            if step_rewards is not None:
+                metrics["Reward/" + name + "/step_mean"] = step_rewards[mask].mean().item()
             raw_advantages = targets - storage.values[..., 0][mask]
             target_std, target_mean = torch.std_mean(targets, unbiased=False)
             adv_std, adv_mean = torch.std_mean(raw_advantages, unbiased=False)
@@ -504,11 +536,7 @@ class MoECTSOnPolicyRunner:
         if replace_critic:
             source = {key: value for key, value in source.items() if not key.startswith("critic.")}
         elif checkpoint["policy_config"]["critic_task_count"] < self.policy_config["critic_task_count"]:
-            # Grouped Conv1d outputs are laid out [expert, task]. Duplicate
-            # each expert's G7 scalar, keeping both initial values identical.
-            for name in ("weight", "bias"):
-                key = "critic.moe.experts.experts." + name
-                source[key] = source[key].repeat_interleave(2, dim=0)
+            expand_critic_outputs(source, checkpoint["policy_config"], self.policy_config)
         unexpected = set(source) - set(current)
         missing = set(current) - set(source)
         allowed = {key for key in current if key.startswith("actor.residual.")

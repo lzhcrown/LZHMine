@@ -87,8 +87,12 @@ class StairCourse:
         e = self.env
         cfg = e.cfg.terrain
         threshold = e.cfg.rewards.reward_command_threshold
-        speed = e.commands[:, :2].norm(dim=1)
-        moving = e.commands[:, :3].norm(dim=1) > threshold
+        # The callback may have sampled the next command before grading this step.
+        commands = getattr(e, "_executed_commands", e.commands)
+        speed = commands[:, :2].norm(dim=1)
+        moving = commands[:, :3].norm(dim=1) > threshold
+        if getattr(e, "maneuver_active", None) is not None:
+            moving = e._include_maneuver_motion(moving)
         self.requested_distance.add_(speed * e.dt)
         self.moving_time.add_(moving * e.dt)
 
@@ -120,7 +124,7 @@ class StairCourse:
 
         # Promotion requires the whole body and wheels to pass the milestone.
         milestone = self.wheel_best.amin(1)
-        body_gain = (e.root_states[:, 2] - e.env_origins[:, 2] - e.commands[:, 4]) * self.direction
+        body_gain = (e.root_states[:, 2] - e.env_origins[:, 2] - commands[:, 4]) * self.direction
         body_radius = (e.root_states[:, :2] - e.env_origins[:, :2]).abs().amax(1)
         complete = (active & supported & (steps.amin(1) >= milestone)
                     & (body_gain >= milestone * self.height - .10)

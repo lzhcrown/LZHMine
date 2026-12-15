@@ -12,7 +12,7 @@ from experiments.g12_v4.config import set_target_height
 from legged_gym.terrains.wf import terrain_level_count
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_cts_checkpoint
-from test_cts_experiments import actual_config_module, config_dict
+from test_cts_experiments import MANEUVER_THRESHOLDS, actual_config_module, config_dict
 from test_cts_initialization import all_moe_config
 from test_cts_runner import FakeVectorEnv, cpu_task_registry, runner_config
 
@@ -175,6 +175,65 @@ def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
     assert [terrain_level_count(target.terrain, kind) for kind in kinds] == counts
     assert getattr(target.rewards.scales, "hip_action_smoothness", None) == hip_scale
     assert target.rewards.platform_scales == saved["rewards"]["platform_scales"]
+
+
+def configure_previous_v1(cfg):
+    get_experiment("g12_v1").configure_environment(cfg)
+    for field in MANEUVER_THRESHOLDS:
+        delattr(cfg.commands, field)
+    del cfg.rewards.maneuver_overrides
+    cfg.rewards.maneuver_contact_loss_scale = .25
+    cfg.rewards.platform_scales.update(action_rate=-.015, smoothness=-.015)
+    vars(cfg.rewards.scales).update(
+        lin_vel_z=-.8, action_rate=-.01, smoothness=-.01, wheel_vel_penalty=-.02,
+        maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03, maneuver_step=.04)
+
+
+@pytest.mark.parametrize(("key", "revision"), [
+    ("g12_v1", "v3_slope_maneuver_ordinary_smoothing_0p01"),
+    ("g12_v1", "v8_matched_rewards_dual_critic"),
+    ("g12_v1", "v8_matched_dual_step_0p15"),
+    ("g12_v1", "dual_maneuver_smoothing_0p015"),
+    ("g12_v8", "v1_three_task_maneuver_critic"),
+    ("g12_v8", "v1_three_task_step_0p15"),
+    ("g12_v8", "three_task_maneuver_smoothing_0p015"),
+])
+def test_earlier_maneuver_settings_can_be_replayed_but_not_resumed(
+        actual_config_module, cpu_task_registry, key, revision):
+    group = get_experiment(key)
+    target = clone_config(actual_config_module.NezhaMoECTSCfg())
+    group.configure_environment(target)
+    saved = config_dict(cpu_task_registry, target)
+    for field in MANEUVER_THRESHOLDS:
+        del saved["commands"][field]
+    if revision == "v3_slope_maneuver_ordinary_smoothing_0p01":
+        previous = clone_config(actual_config_module.NezhaMoECTSCfg())
+        configure_previous_v1(previous)
+        saved = config_dict(cpu_task_registry, previous)
+    elif revision not in ("dual_maneuver_smoothing_0p015", "three_task_maneuver_smoothing_0p015"):
+        rewards = saved["rewards"]
+        rewards["scales"].update(action_rate=-.015, smoothness=-.015)
+        rewards["platform_scales"].update(action_rate=-.015, smoothness=-.015)
+        costs = rewards["maneuver_scales"] if key == "g12_v8" else rewards["maneuver_overrides"]
+        costs.update(action_rate=-.01, smoothness=-.01)
+        if revision in ("v8_matched_rewards_dual_critic", "v1_three_task_maneuver_critic"):
+            rewards["maneuver_contact_loss_scale"] = .25
+            rewards["scales"]["wheel_vel_penalty"] = -.02
+            maneuver = rewards["maneuver_scales"] if key == "g12_v8" else rewards["scales"]
+            maneuver.update(wheel_vel_penalty=-.02, maneuver_orientation=-.10,
+                            maneuver_ang_vel_xy=-.05, maneuver_step=.10)
+    cpu_task_registry.restore_environment_config(target, saved)
+    assert not any(hasattr(target.commands, field) for field in MANEUVER_THRESHOLDS)
+    assert hasattr(target.rewards, "maneuver_overrides") == ("maneuver_overrides" in saved["rewards"])
+    assert config_dict(cpu_task_registry, target) == saved
+
+    config = all_moe_config()
+    config["policy"].update(group.POLICY)
+    config["runner"].update(group.RUNNER)
+    runner = dict(group.RUNNER, experiment_revision=revision)
+    checkpoint = {"policy_config": config["policy"], "train_config": {"runner": runner}, "environment_config": saved}
+    with pytest.raises(ValueError, match="earlier revision"):
+        cpu_task_registry._validate_experiment_checkpoint(train_namespace(config, "unused.pt"), checkpoint)
 
 
 def configure_archived_v2(cfg):

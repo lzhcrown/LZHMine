@@ -42,9 +42,10 @@ from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
                                   RECOVERY_EXPERIMENT_KEYS, G12_W1W2_REVISIONS,
-                                  MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT,
+                                  MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
+                                  PLATFORM_V4_EXPERIMENT,
                                   PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
-                                  PLATFORM_V7_EXPERIMENT, clone_config,
+                                  PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, clone_config,
                                   validate_experiment_revision)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
@@ -153,7 +154,8 @@ class TaskRegistry:
             rewards = getattr(env_cfg, "rewards", None)
             for field in ("wheel_stop_penalty_all_speeds", "wheel_stop_speed_threshold",
                           "maneuver_swing_time_s", "maneuver_clearance_m", "maneuver_step_cooldown_s",
-                          "maneuver_min_swing_distance_m", "maneuver_contact_loss_scale", "maneuver_gait"):
+                          "maneuver_min_swing_distance_m", "maneuver_contact_loss_scale", "maneuver_gait",
+                          "maneuver_scales", "maneuver_overrides"):
                 if field not in saved_rewards and hasattr(rewards, field):
                     delattr(rewards, field)
             scales = getattr(rewards, "scales", None)
@@ -164,7 +166,8 @@ class TaskRegistry:
                     delattr(scales, field)
         if not warm_start and "commands" in saved:
             for field in ("turn_in_place_ratio", "lateral_ratio", "maneuver_flat_rough_only",
-                          "maneuver_terrain_types"):
+                          "maneuver_terrain_types", "maneuver_turn_max_speed", "maneuver_turn_min_yaw",
+                          "maneuver_lateral_min_speed"):
                 if field not in saved["commands"] and hasattr(env_cfg.commands, field):
                     delattr(env_cfg.commands, field)
         if ("platform_scales" in saved_rewards and "platform_reward_profile" not in saved_rewards
@@ -334,8 +337,8 @@ class TaskRegistry:
             env, class_to_dict(train_cfg), log_dir, device=args.rl_device,
             map_encoder_checkpoint=getattr(args, "map_encoder_checkpoint", None), resume_path=resume_path,
             log_task_value_diagnostics=getattr(train_cfg.runner, "experiment_key", None) in (
-                PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
-                PLATFORM_V6_EXPERIMENT, PLATFORM_V7_EXPERIMENT),
+                PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+                PLATFORM_V6_EXPERIMENT, PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

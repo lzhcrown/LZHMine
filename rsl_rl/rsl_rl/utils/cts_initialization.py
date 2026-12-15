@@ -22,6 +22,22 @@ def base_policy_config(config):
             if key not in WARM_START_TARGET_KEYS}
 
 
+def expand_critic_outputs(source, source_policy, target_policy):
+    """Initialize each new task from the ordinary output of the same MoE expert."""
+    old = source_policy["critic_task_count"]
+    new = target_policy["critic_task_count"]
+    if new == old:
+        return
+    if new < old:
+        raise ValueError("Initialization cannot discard a trained task value head")
+    # Keep platform at index 1. A dual critic becomes [ordinary, platform, ordinary].
+    indices = list(range(old)) + [0] * (new - old)
+    for suffix in ("weight", "bias"):
+        key = "critic.moe.experts.experts." + suffix
+        per_expert = source[key].unflatten(0, (source_policy["critic_expert_num"], old))
+        source[key] = per_expert[:, indices].flatten(0, 1)
+
+
 def _inference_schema(schema):
     """Compare input encodings independently of sensor noise and the requested clearance."""
     terms = [dict(term, noise=0.) if term["name"] in ("joint_pos", "joint_vel") else term

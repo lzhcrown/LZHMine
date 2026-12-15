@@ -12,6 +12,8 @@ from test_w1w2_training import env
 
 
 pytestmark = pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
+STEP_REWARD = {"g12_v1": .15, "g12_v2": .04}
+SWING_CONTACT_SCALE = {"g12_v1": .20, "g12_v2": .25}
 
 
 @pytest.fixture
@@ -69,21 +71,25 @@ def test_direction_contact_confirmation_tracking_and_cooldown(course, wheel, shi
     tick(e)
     swing(e, wheel=wheel)
     assert e.maneuver_steps.relief.all()
-    # The first airborne frame is filtered. Five more frames incur 25% of the usual cost.
-    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), -.2 * .25 * 5 * e.dt))
+    # The first airborne frame is filtered. Only the five qualified frames get relief.
+    contact_cost = -.2 * SWING_CONTACT_SCALE[e.experiment_key] * 5 * e.dt
+    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), contact_cost))
     land(e, wheel, shift)
     assert not e.maneuver_steps.score.any()
     tick(e, resample=True)
     # A full-speed turn, full-speed strafe and half-speed turn. Event scale is independent of dt.
-    torch.testing.assert_close(e.rew_buf, torch.tensor([.04, .04, .02]))
+    expected = STEP_REWARD[e.experiment_key] * torch.tensor([1., 1., .5])
+    torch.testing.assert_close(e.rew_buf, expected)
     assert not e.maneuver_steps.relief.any()
     e.commands[:, :3] = torch.tensor([[0., 0., 1.], [0., -.5, 0.], [0., 0., -1.]])
     tick(e)
     swing(e, wheel=wheel)
     assert not e.maneuver_steps.relief.any()
+    # A second swing during cooldown incurs the full contact cost.
+    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), contact_cost - .02))
     land(e, wheel, shift)
     tick(e)
-    torch.testing.assert_close(e.episode_sums["maneuver_step"], torch.tensor([.04, .04, .02]))
+    torch.testing.assert_close(e.episode_sums["maneuver_step"], expected)
 
 
 @pytest.mark.parametrize("frames,clearance", [(5, .02), (12, .05)])
@@ -101,7 +107,8 @@ def test_inclusive_bounds_and_body_frame_on_native_map(course, frames, clearance
     e.feet_pos[:, 0, 0] += torch.tensor([-.02, .02, .02])
     land(e, shift=(0., 0., 0.))
     tick(e)
-    torch.testing.assert_close(e.episode_sums["maneuver_step"], torch.tensor([.04, .04, .02]))
+    expected = STEP_REWARD[e.experiment_key] * torch.tensor([1., 1., .5])
+    torch.testing.assert_close(e.episode_sums["maneuver_step"], expected)
 
 
 def test_identical_strafing_step_gets_ordinary_stair_cost_and_slope_maneuver_rewards(course, mixed_map_builder):
@@ -128,8 +135,10 @@ def test_identical_strafing_step_gets_ordinary_stair_cost_and_slope_maneuver_rew
     land(e, shift=(.04, .04, .04))
     tick(e)
     sums = e.episode_sums
-    torch.testing.assert_close(sums["maneuver_step"], torch.tensor([.04, 0., .04]))
-    torch.testing.assert_close(sums["wheel_contact_loss"], torch.tensor([-.005, -.02, -.005]))
+    expected = STEP_REWARD[e.experiment_key] * torch.tensor([1., 0., 1.])
+    torch.testing.assert_close(sums["maneuver_step"], expected)
+    scale = SWING_CONTACT_SCALE[e.experiment_key]
+    torch.testing.assert_close(sums["wheel_contact_loss"], -.02 * torch.tensor([scale, 1., scale]))
     for name in ("maneuver_orientation", "maneuver_ang_vel_xy"):
         assert sums[name][0] < 0 and sums[name][1] == 0 and sums[name][2] < 0
     if e.experiment_key == "g12_v2":
@@ -182,6 +191,8 @@ def test_invalid_swing_never_pays(course, invalid):
     if invalid in ("second_wheel", "already_airborne", "overlong", "too_low", "too_high",
                    "height_drop_only", "unstable"):
         assert not e.maneuver_steps.relief.any()
+    if invalid in ("too_low", "too_high", "height_drop_only", "unstable"):
+        torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), -.02))
     if invalid == "second_wheel":
         torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), -.04))
         e.contact_forces[:, 1, 2] = 50.
@@ -212,7 +223,8 @@ def test_partial_reset_after_inference_separates_environments(course):
     assert not e.maneuver_steps.counts[:2].any()
     with torch.inference_mode():
         tick(e)
-    torch.testing.assert_close(e.episode_sums["maneuver_step"], torch.tensor([0., 0., .02]))
+    expected = STEP_REWARD[e.experiment_key] * torch.tensor([0., 0., .5])
+    torch.testing.assert_close(e.episode_sums["maneuver_step"], expected)
 
 
 def test_ordinary_contact_cost_uses_command_at_action_time(course):
@@ -220,7 +232,8 @@ def test_ordinary_contact_cost_uses_command_at_action_time(course):
     tick(e)
     swing(e, n=5)
     tick(e, resample=True)
-    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), -.005))
+    expected = torch.full((3,), -.02 * SWING_CONTACT_SCALE[e.experiment_key])
+    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], expected)
     tick(e)
     assert not e.maneuver_steps.relief.any()
-    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.full((3,), -.005))
+    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], expected)

@@ -16,6 +16,7 @@ class RolloutStorageCTS:
             self.observations = None
             self.critic_observations = None
             self.platform_mask = None
+            self.task_ids = None
             self.actions = None
             self.rewards = None
             self.dones = None
@@ -29,11 +30,13 @@ class RolloutStorageCTS:
 
     def __init__(self, num_envs, teacher_num_envs, num_transitions_per_env,
                  obs_shape, critic_obs_shape, actions_shape, device="cpu",
-                 collect_temporal_pairs=False, store_platform_mask=False):
+                 collect_temporal_pairs=False, store_platform_mask=False, store_task_ids=False):
         if not 0 < teacher_num_envs < num_envs:
             raise ValueError("CTS storage requires both teacher and student environments")
         if num_transitions_per_env < 1:
             raise ValueError("Rollout length must be positive")
+        if store_platform_mask and store_task_ids:
+            raise ValueError("Use either a platform mask or task IDs for CTS value routing")
         self.num_envs = num_envs
         self.teacher_num_envs = teacher_num_envs
         self.student_num_envs = num_envs - teacher_num_envs
@@ -49,6 +52,7 @@ class RolloutStorageCTS:
         self.dones = torch.zeros(*shape, 1, device=device, dtype=torch.bool)
         self.values = torch.zeros_like(self.rewards)
         self.platform_mask = torch.zeros(*shape, dtype=torch.bool, device=device) if store_platform_mask else None
+        self.task_ids = torch.zeros(*shape, dtype=torch.long, device=device) if store_task_ids else None
         self.returns = torch.zeros_like(self.rewards)
         self.advantages = torch.zeros_like(self.rewards)
         self.actions_log_prob = torch.zeros_like(self.rewards)
@@ -78,6 +82,8 @@ class RolloutStorageCTS:
             target[self.step].copy_(source.detach())
         if self.platform_mask is not None:
             self.platform_mask[self.step].copy_(transition.platform_mask)
+        if self.task_ids is not None:
+            self.task_ids[self.step].copy_(transition.task_ids)
         self.step += 1
 
     add_transition = add_transitions
@@ -168,6 +174,8 @@ class RolloutStorageCTS:
         }
         if self.platform_mask is not None:
             fields["platform_mask"] = self.platform_mask
+        if self.task_ids is not None:
+            fields["task_ids"] = self.task_ids
         for _ in range(num_epochs):
             teachers = self._permuted_slices(teacher_count, num_mini_batches)
             students = self._permuted_slices(student_count, num_mini_batches)

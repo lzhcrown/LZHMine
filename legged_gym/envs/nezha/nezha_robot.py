@@ -171,16 +171,23 @@ class NezhaRobot(LeggedRobot):
             # The base class registers these terms and converts their coefficients to step units.
             self.reward_scales = self.cfg.rewards.platform_scales.copy()
         super()._prepare_reward_function()
-        for name in self.platform_scales:
-            if name not in self.reward_scales:
-                self.episode_sums[name] = torch.zeros_like(self.rew_buf)
-                if name != "termination":
-                    self.reward_names.append(name)
-                    self.reward_functions.append(getattr(self, "_reward_" + name))
+        self._register_extra_terms(self.platform_scales)
         if self.platform_scales and not self._uses_dreamwaq_highplatform_rewards:
             self.episode_sums["platform_positive_clip"] = torch.zeros_like(self.rew_buf)
         if self.wf_curriculum is not None:
             self.wf_curriculum.update_reward_curriculum()
+
+    def _register_extra_terms(self, scales):
+        # A stateful reward (e.g. wheel contact history) must run only once per step.
+        for name in scales:
+            if name not in self.episode_sums:
+                self.episode_sums[name] = torch.zeros_like(self.rew_buf)
+                if name != "termination":
+                    self.reward_names.append(name)
+                    self.reward_functions.append(getattr(self, "_reward_" + name))
+
+    def _nonplatform_scale(self, name):
+        return self.reward_scales.get(name, 0.0)
 
     def check_termination(self):
         fail = torch.any(
@@ -231,7 +238,7 @@ class NezhaRobot(LeggedRobot):
             self.reward_names, self.reward_functions
         ):
             raw = reward_function()
-            reward = raw * self.reward_scales.get(name, 0.0)
+            reward = raw * self._nonplatform_scale(name)
             if not shared:
                 if self.clip_ordinary_reward_terms:
                     reward = torch.clip(reward, -clip, clip)
@@ -251,8 +258,8 @@ class NezhaRobot(LeggedRobot):
             if self._uses_dreamwaq_highplatform_rewards:
                 clipped = torch.where(self.high_platform_mask, self.rew_buf, clipped)
             self.rew_buf[:] = clipped
-        if "termination" in self.reward_scales or "termination" in self.platform_scales:
-            rate = self.reward_scales.get("termination", 0.0)
+        if "termination" in self.episode_sums:
+            rate = self._nonplatform_scale("termination")
             if self.platform_scales and not shared:
                 rate = torch.where(self.high_platform_mask, self.platform_scales.get("termination", 0.0), rate)
             reward = self._reward_termination() * rate
@@ -427,6 +434,9 @@ class NezhaRobot(LeggedRobot):
                 (len(env_ids), 1),
                 device=self.device,
             ).squeeze(1)
+        self._filter_sampled_commands(env_ids)
+
+    def _filter_sampled_commands(self, env_ids):
         self.commands[env_ids, :2] *= (
             torch.norm(self.commands[env_ids, :2], dim=1) > 0.2
         ).unsqueeze(1)

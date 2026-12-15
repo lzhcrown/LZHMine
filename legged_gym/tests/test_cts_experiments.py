@@ -38,6 +38,9 @@ GROUPS = {
     "g7_all_moe": ("moe", "moe", "moe"),
 }
 VALUE_CONTROL_GROUPS = ("g12_v4", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT)
+MANEUVER_THRESHOLDS = dict(
+    maneuver_turn_max_speed=.10, maneuver_turn_min_yaw=.20, maneuver_lateral_min_speed=.10,
+)
 STRUCTURE_FIELDS = (
     "student_encoder_type", "expert_num", "actor_type", "actor_expert_num",
     "critic_type", "critic_expert_num",
@@ -188,7 +191,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
         "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
-        "g12_v7", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+        "g12_v7", "g12_v8", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -201,6 +204,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     v5_task = get_experiment("g12_v5").TASK_NAME
     v6_task = get_experiment("g12_v6").TASK_NAME
     v7_task = get_experiment("g12_v7").TASK_NAME
+    v8_task = get_experiment("g12_v8").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
@@ -212,8 +216,9 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v5_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v6_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v7_task) is MixedEnv
+    assert cpu_task_registry.get_task_class(v8_task) is MixedEnv
     specialized_tasks = {native_task, recovery_task, method1_task, platform_task, mixed_task, stop_task, height_task,
-                         single_task, v5_task, v6_task, v7_task}
+                         single_task, v5_task, v6_task, v7_task, v8_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
@@ -292,26 +297,49 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         action_rate=-.015, smoothness=-.015, collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
     assert config_dict(cpu_task_registry, v3_env) == expected_v3
     expected_v1 = copy.deepcopy(expected_v3)
-    expected_v1["commands"].update(turn_in_place_ratio=.10, lateral_ratio=.10,
-                                   maneuver_terrain_types=["smooth_slope", "rough_slope", "gravel", "rubble"])
+    expected_v1["commands"].update(
+        turn_in_place_ratio=.10, lateral_ratio=.10,
+        maneuver_terrain_types=["smooth_slope", "rough_slope", "gravel", "rubble"], **MANEUVER_THRESHOLDS)
     expected_v1["rewards"].update(
         wheel_stop_penalty_all_speeds=False, maneuver_swing_time_s=[.10, .24],
         maneuver_clearance_m=[.02, .05], maneuver_min_swing_distance_m=.02,
-        maneuver_step_cooldown_s=.30, maneuver_contact_loss_scale=.25)
+        maneuver_step_cooldown_s=.30, maneuver_contact_loss_scale=.20,
+        maneuver_overrides=dict(lin_vel_z=-.8, action_rate=-.015, smoothness=-.015))
     expected_v1["rewards"]["scales"].update(
-        action_rate=-.01, smoothness=-.01,
-        lin_vel_z=-.8, wheel_vel_penalty=-.02, maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03,
-        maneuver_step=.04)
-    expected_v1["rewards"]["platform_scales"].update(collision_trunk=-1.8, collision_hip=-1.8)
+        lin_vel_z=-.5, action_rate=-.01, smoothness=-.01, wheel_vel_penalty=-.03,
+        maneuver_orientation=-.20, maneuver_ang_vel_xy=-.08, maneuver_step=.15)
+    expected_v1["rewards"]["platform_scales"].update(
+        action_rate=-.01, smoothness=-.01, collision_trunk=-1.8, collision_hip=-1.8)
     assert config_dict(cpu_task_registry, platform_env) == expected_v1
-    assert platform_train.runner.experiment_revision == "v3_slope_maneuver_ordinary_smoothing_0p01"
+    assert platform_train.runner.experiment_revision == "dual_maneuver_thresholds_0p10"
     expected_v2 = copy.deepcopy(expected_v1)
-    expected_v2["rewards"]["scales"].update(maneuver_foot_height=.12, maneuver_contact_timing=.08)
+    for field in MANEUVER_THRESHOLDS:
+        del expected_v2["commands"][field]
+    del expected_v2["rewards"]["maneuver_overrides"]
+    expected_v2["rewards"]["platform_scales"].update(action_rate=-.015, smoothness=-.015)
+    expected_v2["rewards"]["maneuver_contact_loss_scale"] = .25
+    expected_v2["rewards"]["scales"].update(
+        lin_vel_z=-.8, action_rate=-.01, smoothness=-.01, wheel_vel_penalty=-.02, maneuver_orientation=-.05,
+        maneuver_ang_vel_xy=-.03, maneuver_step=.04, maneuver_foot_height=.12, maneuver_contact_timing=.08)
     expected_v2["rewards"]["maneuver_gait"] = dict(
         frequency_hz=1.25, swing_time_s=.16, height_m=.035, height_sigma_m=.015,
         initial_scale=.5, ramp_steps=24000)
     assert config_dict(cpu_task_registry, mixed_env) == expected_v2
     assert mixed_train.runner.experiment_revision == "v1_genesis_maneuver_gait"
+    v8_env, v8_train = cpu_task_registry.get_cfgs(v8_task)
+    expected_v8 = copy.deepcopy(expected_v1)
+    # V1 keeps conditional rewards under the ordinary value. V8 materializes
+    # the same effective coefficients in a separate maneuver table.
+    rewards = expected_v8["rewards"]
+    maneuver = rewards["maneuver_scales"] = dict(rewards["scales"], **rewards.pop("maneuver_overrides"))
+    for term in ("maneuver_orientation", "maneuver_ang_vel_xy", "maneuver_step"):
+        del rewards["scales"][term]
+    del maneuver["supported_stair_progress"], maneuver["stair_stall"]
+    assert config_dict(cpu_task_registry, v8_env) == expected_v8
+    assert v8_train.runner.experiment_revision == "three_task_maneuver_thresholds_0p10"
+    assert config_dict(cpu_task_registry, v8_train.policy) == dict(
+        config_dict(cpu_task_registry, platform_train.policy), critic_task_count=3)
+    assert config_dict(cpu_task_registry, v8_train.algorithm) == config_dict(cpu_task_registry, platform_train.algorithm)
     assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
     assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
@@ -323,7 +351,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train),
                      ("g12_v2", mixed_train), ("g12_v3", v3_train), ("g12_v4", v4_train),
                      ("g12_v5", v5_train), ("g12_v6", v6_train), ("g12_v7", v7_train),
-                     (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
+                     ("g12_v8", v8_train), (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
@@ -505,6 +533,13 @@ def test_mixed_and_archived_entry_points_require_their_own_revision(key):
     ("g12_v1", "v3_maneuver_step_wheel_0p02"),
     ("g12_v1", "v3_flat_rough_maneuver_wheel_0p02"),
     ("g12_v1", "v3_slope_maneuver_stair_lateral"),
+    ("g12_v1", "v3_slope_maneuver_ordinary_smoothing_0p01"),
+    ("g12_v1", "v8_matched_rewards_dual_critic"),
+    ("g12_v1", "v8_matched_dual_step_0p15"),
+    ("g12_v1", "dual_maneuver_smoothing_0p015"),
+    ("g12_v8", "v1_three_task_maneuver_critic"),
+    ("g12_v8", "v1_three_task_step_0p15"),
+    ("g12_v8", "three_task_maneuver_smoothing_0p015"),
     ("g12_v4", "m20_posture_height_0p53"),
     ("g12_v5", "m20_posture_height_0p53_run_still_0p06"),
     ("g12_v5", "v4_stairs12_gravel8_rubble8"),

@@ -11,6 +11,10 @@ from torch import nn, optim
 from rsl_rl.storage.rollout_storage_cts import RolloutStorageCTS
 
 
+# The first two indices match the legacy boolean platform mask.
+TASK_NAMES = ("ordinary", "high_platform", "maneuver")
+
+
 class MoECTS:
     def __init__(
         self, actor_critic, num_envs, num_learning_epochs=5, num_mini_batches=4,
@@ -85,6 +89,7 @@ class MoECTS:
             actor_obs_shape, critic_obs_shape, action_shape, self.device,
             collect_temporal_pairs=self.temporal_loss_coef > 0,
             store_platform_mask=self.actor_critic.critic_task_count == 2,
+            store_task_ids=self.actor_critic.critic_task_count == 3,
         )
 
     def train_mode(self):
@@ -93,10 +98,20 @@ class MoECTS:
     def test_mode(self):
         self.actor_critic.eval()
 
+    def _validate_task_ids(self, platform_mask, task_ids):
+        if self.actor_critic.critic_task_count == 3:
+            if (platform_mask is not None or not isinstance(task_ids, torch.Tensor)
+                    or task_ids.dtype != torch.long or task_ids.shape != (self.num_envs,)
+                    or task_ids.device != self.env_order.device):
+                raise ValueError("Three task values require one long task ID per environment and no platform mask")
+        elif task_ids is not None:
+            raise ValueError("Explicit task IDs require a three-value critic")
+
     @torch.no_grad()
-    def act(self, obs, critic_obs, platform_mask=None):
+    def act(self, obs, critic_obs, platform_mask=None, task_ids=None):
         if self.transition.actions is not None:
             raise RuntimeError("Process the preceding environment step before requesting another action")
+        self._validate_task_ids(platform_mask, task_ids)
         results = []
         for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False)):
             history, privileged = obs[indices], critic_obs[indices]
@@ -104,7 +119,8 @@ class MoECTS:
             actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher,
                                            platform_mask=labels if is_teacher else None)
             results.append((
-                actions, self.actor_critic.evaluate(history, privileged, is_teacher, labels),
+                actions, self.actor_critic.evaluate(history, privileged, is_teacher, labels,
+                                                    task_ids=task_ids[indices] if task_ids is not None else None),
                 self.actor_critic.get_actions_log_prob(actions),
                 self.actor_critic.action_mean, self.actor_critic.action_std,
             ))
@@ -116,6 +132,9 @@ class MoECTS:
         self.transition.critic_observations = critic_obs[self.env_order]
         if platform_mask is not None:
             self.transition.platform_mask = platform_mask[self.env_order]
+        if task_ids is not None:
+            # A new command can change the value head even without an episode reset.
+            self.transition.task_ids = task_ids[self.env_order]
         actions = torch.empty_like(self.transition.actions)
         actions[self.env_order] = self.transition.actions
         return actions
@@ -136,10 +155,12 @@ class MoECTS:
         self.actor_critic.reset(dones)
 
     @torch.no_grad()
-    def compute_returns(self, obs, critic_obs, platform_mask=None):
+    def compute_returns(self, obs, critic_obs, platform_mask=None, task_ids=None):
+        self._validate_task_ids(platform_mask, task_ids)
         last_values = torch.cat([
             self.actor_critic.evaluate(obs[indices], critic_obs[indices], is_teacher,
-                                       platform_mask[indices] if platform_mask is not None else None)
+                                       platform_mask[indices] if platform_mask is not None else None,
+                                       task_ids=task_ids[indices] if task_ids is not None else None)
             for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False))
         ], dim=0)
         self.storage.compute_returns(last_values, self.gamma, self.lam,
@@ -152,11 +173,12 @@ class MoECTS:
             obs = batch["observations"][selection]
             privileged = batch["critic_observations"][selection]
             labels = batch["platform_mask"][selection] if "platform_mask" in batch else None
+            task_ids = batch["task_ids"][selection] if "task_ids" in batch else None
             self.actor_critic.act(obs, privileged, is_teacher=is_teacher,
                                   platform_mask=labels if is_teacher else None)
             results.append((
                 self.actor_critic.get_actions_log_prob(batch["actions"][selection]),
-                self.actor_critic.evaluate(obs, privileged, is_teacher, labels),
+                self.actor_critic.evaluate(obs, privileged, is_teacher, labels, task_ids=task_ids),
                 self.actor_critic.action_mean, self.actor_critic.action_std,
                 self.actor_critic.entropy,
                 self.actor_critic.actor_gate_weights,
@@ -222,9 +244,11 @@ class MoECTS:
             totals.update(temporal=0.0, temporal_valid_pairs=0.0)
         ppo_updates = student_updates = 0
         task_value_errors = None
-        if self.actor_critic.critic_type == "task_mlp":
-            task_value_errors = torch.zeros(2, device=self.device)
-            task_value_counts = torch.zeros(2, device=self.device, dtype=torch.long)
+        num_tasks = self.actor_critic.critic_task_count
+        if self.actor_critic.critic_type == "task_mlp" or num_tasks == 3:
+            task_value_errors = torch.zeros(num_tasks, device=self.device)
+            task_value_counts = torch.zeros(num_tasks, device=self.device, dtype=torch.long)
+            task_indices = torch.arange(num_tasks, device=self.device)[:, None]
         task_routing = self.actor_critic.actor_type == "task_moe"
         if task_routing:
             # Per true task: samples, correct argmax predictions, sum of platform weights.
@@ -270,8 +294,8 @@ class MoECTS:
                 value_errors = torch.maximum(value_errors, (clipped_values - batch["returns"]).square())
             value_loss = value_errors.mean()
             if task_value_errors is not None:
-                platform = batch["platform_mask"]
-                task_masks = torch.stack((~platform, platform))
+                labels = batch["task_ids"] if num_tasks == 3 else batch["platform_mask"]
+                task_masks = task_indices == labels
                 task_value_errors += (task_masks * value_errors.detach().flatten()).sum(dim=1)
                 task_value_counts += task_masks.sum(dim=1)
             entropy_mean = entropy.mean()
@@ -349,10 +373,9 @@ class MoECTS:
         for key in ("value", "surrogate", "teacher_surrogate", "student_surrogate", "entropy"):
             totals[key] /= ppo_updates
         if task_value_errors is not None:
-            for name, error, count in zip(("value_ordinary", "value_high_platform"),
-                                          task_value_errors.tolist(), task_value_counts.tolist()):
+            for name, error, count in zip(TASK_NAMES, task_value_errors.tolist(), task_value_counts.tolist()):
                 if count:
-                    totals[name] = error / count
+                    totals["value_" + name] = error / count
         if task_routing:
             totals["actor_student_task_gate_nll"] = (gate_loss_sum / student_gate_stats[:, 0].sum()).item()
             for name, (count, correct, weight) in zip(("ordinary", "high_platform"), student_gate_stats.tolist()):

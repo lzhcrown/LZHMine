@@ -111,7 +111,8 @@ class ManeuverSteps:
         lift = torch.minimum(clearance, z - self.takeoff_z)
         self.peak.copy_(torch.maximum(self.peak, lift) * airborne)
         speed = torch.where(turn, env.base_ang_vel[:, 2], env.base_lin_vel[:, 1])
-        tracking = speed * target.sign() / target.abs().clamp_min(.2)
+        # Active targets are nonzero. Guard inactive rows without clipping slow strafes.
+        tracking = speed * target.sign() / target.abs().clamp_min(1e-6)
         self.progress.add_(tracking[:, None].clamp(-1., 1.)).mul_(airborne)
         qualified = (airborne & (self.frames <= self.max_frames) & (self.peak >= self.low - tol)
                      & (self.peak <= self.high + tol))

@@ -1,6 +1,6 @@
 """G12 v1 with Genesis-inspired swing height and contact timing during maneuvers."""
 
-from experiments.g12_v1.config import POLICY, RUNNER as V1_RUNNER, configure_environment as configure_v1
+from experiments.g12_v1.config import POLICY, RUNNER as V1_RUNNER, configure_maneuver_course
 from experiments.registry import PLATFORM_V2_EXPERIMENT
 
 
@@ -17,12 +17,21 @@ RUNNER = {
     "wandb_group": KEY,
     "wandb_tags": ["nezha", "cts", KEY, "w1w2", REVISION],
     "wandb_notes": "G12 v1 with four-beat sinusoidal swing height and contact timing for turns in place "
-                   "and lateral motion on flat, uneven and sloped ground. Stair and platform rewards match v1.",
+                   "and lateral motion on flat, uneven and sloped ground. Retains the original v1 reward weights.",
 }
 
 
 def configure_environment(cfg):
-    configure_v1(cfg)
+    configure_maneuver_course(cfg)
+    # Keep the original Genesis experiment independent of the v1/v8 ablation.
+    cfg.rewards.scales.wheel_vel_penalty = -0.02
+    cfg.rewards.maneuver_contact_loss_scale = 0.25
+    cfg.rewards.scales.lin_vel_z = -0.8
+    cfg.rewards.scales.action_rate = -0.01
+    cfg.rewards.scales.smoothness = -0.01
+    cfg.rewards.scales.maneuver_orientation = -0.05
+    cfg.rewards.scales.maneuver_ang_vel_xy = -0.03
+    cfg.rewards.scales.maneuver_step = 0.04
     # Rates per second, with a combined ceiling equal to one wheel's ordinary contact cost.
     cfg.rewards.scales.maneuver_foot_height = 0.12
     cfg.rewards.scales.maneuver_contact_timing = 0.08

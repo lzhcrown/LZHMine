@@ -509,17 +509,21 @@ def test_terrain_metrics_skip_unsupported_type_mappings(terrain_mode):
     assert runner._terrain_metrics() == {}
 
 
-@pytest.mark.parametrize("privileged_only", [False, True])
-def test_skill_terrain_metrics_compare_roles_on_the_same_terrain(privileged_only):
+@pytest.mark.parametrize("mode", ["shared_skill", "privileged_skill", "three_values"])
+def test_terrain_metrics_compare_roles_on_the_same_terrain(mode):
     env = FakeVectorEnv()
-    env.observation_config = add_skill_id(env.observation_config, privileged_only=privileged_only)
+    cfg = runner_config()
+    if mode == "three_values":
+        cfg["policy"].update(critic_type="moe", critic_expert_num=8, critic_task_count=3)
+    else:
+        env.observation_config = add_skill_id(env.observation_config, privileged_only=mode == "privileged_skill")
     env.num_one_step_obs, env.num_obs, env.num_privileged_obs = observation_dimensions(env.observation_config)
     env.cfg = SimpleNamespace(terrain=SimpleNamespace(curriculum=True))
     env.terrain = SimpleNamespace(column_types=["stairs_up", "platform_block", "stairs_up", "platform_pit"])
     # Student slots 0 and 4 are on stairs and block. Both stair columns are pooled.
     env.terrain_types = torch.tensor([2, 0, 0, 1, 1, 2, 1, 3])
     env.terrain_levels = torch.tensor([9, 4, 6, 8, 1, 5, 6, 3])
-    runner = MoECTSOnPolicyRunner(env, runner_config())
+    runner = MoECTSOnPolicyRunner(env, cfg)
     metrics = runner._terrain_metrics()
     assert metrics["Terrain/stairs_up/level_mean"] == 6
     assert metrics["Terrain/stairs_up/teacher_level_mean"] == 5

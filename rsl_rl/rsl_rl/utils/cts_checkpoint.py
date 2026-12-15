@@ -23,12 +23,18 @@ STRUCTURE_KEYS = (
 )
 
 
+def validate_critic_task_count(task_count, critic_type):
+    if type(task_count) is not int or task_count not in (1, 2, 3):
+        raise ValueError("critic_task_count must be 1, 2 or 3")
+    if task_count == 3 and critic_type != "moe":
+        raise ValueError("critic_task_count=3 requires a MoE critic")
+
+
 def normalize_policy_config(policy_config):
     """Make all CTS module types explicit, preserving legacy checkpoint defaults."""
     policy = copy.deepcopy(policy_config)
     task_count = policy.setdefault("critic_task_count", 1)
-    if type(task_count) is not int or task_count not in (1, 2):
-        raise ValueError("critic_task_count must be 1 or 2")
+    validate_critic_task_count(task_count, policy.get("critic_type", "mlp"))
     for key in ("teacher_map_attention", "teacher_frozen_terrain", "student_frozen_terrain"):
         if not isinstance(policy.setdefault(key, False), bool):
             raise ValueError(key + " must be a boolean")
@@ -183,6 +189,13 @@ def validate_cts_checkpoint(checkpoint):
         if has_moe != (policy[type_key] == "moe"):
             raise ValueError("Checkpoint {} disagrees with saved weights".format(type_key))
     state = checkpoint["model_state_dict"]
+    if policy["critic_type"] == "moe":
+        # Grouped Conv1d packs every task output of one expert into adjacent rows.
+        rows = policy["critic_expert_num"] * policy["critic_task_count"]
+        for suffix in ("weight", "bias"):
+            tensor = state.get("critic.moe.experts.experts." + suffix)
+            if not isinstance(tensor, torch.Tensor) or tensor.shape[:1] != (rows,):
+                raise ValueError("Checkpoint critic_task_count or critic_expert_num disagrees with saved weights")
     task_heads = {key.split(".", 3)[2] for key in state if key.startswith("critic.heads.")}
     expected_heads = {"0", "1"} if policy["critic_type"] == "task_mlp" else set()
     if task_heads != expected_heads:

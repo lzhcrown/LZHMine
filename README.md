@@ -130,18 +130,20 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 ### G12 v1 原地转向与横移换步
 
-[新版 g12_v1](experiments/g12_v1/config.py) 基于 [g12_v3](experiments/g12_v3/config.py)，沿用 21 列混合地形、0.53 m 目标净高、58 维单帧观测、232 维历史观测、296 维特权观测和双价值 MoE-CTS 策略。详见[机动奖励与采样说明](experiments/g12_v1/README.md)。
+[新版 g12_v1](experiments/g12_v1/config.py) 基于 [g12_v3](experiments/g12_v3/config.py)，沿用 21 列混合地形、0.53 m 目标净高、58 维单帧观测、232 维历史观测、296 维特权观测和双价值 MoE-CTS 策略。新 v1 与 v8 的有效奖励一致。转向与横移在 v1 中由常规价值输出估计，在 v8 中由第三个输出估计。原地转向要求平移指令模长 ≤ 0.10 m/s 且偏航角速度指令绝对值 ≥ 0.20 rad/s。横移要求横向速度指令绝对值 ≥ 0.10 m/s 且不小于纵向速度指令绝对值。详见[两组的配对训练说明](experiments/g12_v1/README.md#v1-与-v8-配对训练)。
 
 | 地形和动作 | 字段 | v3 | 新 v1 |
 |---|---|---:|---:|
-| 常规 | `action_rate` 和 `smoothness` | 各 −0.015 | 各 −0.01 |
-| 常规 | `lin_vel_z` | −0.5 | −0.8 |
-| 常规 | `wheel_vel_penalty` | −0.03 | −0.02 |
-| 常规 | `wheel_stop_penalty_all_speeds` | 开 | 关 |
+| 常规（含楼梯）与高台 | `action_rate` 和 `smoothness` | 各 −0.015 | 各 −0.01 |
+| 常规，含楼梯 | `lin_vel_z` | −0.5 | −0.5 |
+| 符合专项条件时 | `lin_vel_z` | −0.5 | −0.8 |
+| 符合专项条件时 | `action_rate` 和 `smoothness` | 各 −0.015 | 各 −0.015 |
+| 常规和专项 | `wheel_vel_penalty` | −0.03 | −0.03 |
+| 常规和专项 | `wheel_stop_penalty_all_speeds` | 开 | 关 |
 | 高台 | `collision_trunk` 和 `collision_hip`，每个接触刚体 | −2.0 | −1.8 |
-| 平地、不平路面和斜坡的原地转向与横移 | `maneuver_step` | 无 | 每次有效落地最高 +0.04 |
-| 同上 | `orientation` 和 `ang_vel_xy` 叠加后 | −0.5 和 −0.1 | −0.55 和 −0.13 |
-| 同上，符合条件的单轮短摆 | `wheel_contact_loss`，地形缓解前 | −0.2 | −0.05 |
+| 平地、不平路面和斜坡的原地转向与横移 | `maneuver_step` | 无 | 每次有效落地最高 +0.15 |
+| 同上 | `orientation` 和 `ang_vel_xy` 叠加后 | −0.5 和 −0.1 | −0.70 和 −0.18 |
+| 同上，符合条件的单轮短摆 | `wheel_contact_loss`，地形缓解前 | −0.2 | −0.04 |
 
 平地、不平路面和各级斜坡保留 15% 静止指令，其余运动指令中各分配 10% 给原地转向和纯横移。上下楼梯沿用原有方向采样，运动指令中 25% 为纯横移，使用常规奖励，不采样原地转向。高台保持前进或静止。三项专项奖励和短摆减罚仅在平地、不平路面和斜坡上满足动作条件时启用。高台大腿和小腿碰撞权重仍为 −1.5，高台 `lin_vel_z` 仍为 −2.0。
 
@@ -157,7 +159,7 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 .venv/bin/python experiments/g12_v1/train.py --init_from /path/to/g12_v3/model_20000.pt --headless --num_envs 4096 --max_iterations 5000 --seed 10
 ```
 
-训练日志位于 `logs/nezha_moe_cts/g12_v1/`。新版检查点标识为 `v3_slope_maneuver_ordinary_smoothing_0p01`，`--resume` 要求相同实验键和修订。旧版无修订号的 WF 检查点及上一版混合地形检查点可指定路径回放和导出，各版本共用默认导出路径 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`。只回放时请使用 `--no_export`。以下示例回放新版策略的 50 cm 凸台。
+训练日志位于 `logs/nezha_moe_cts/g12_v1/`。新版检查点标识为 `dual_maneuver_thresholds_0p10`，`--resume` 要求相同实验键和修订。旧版无修订号的 WF 检查点及上一版混合地形检查点可指定路径回放和导出，各版本共用默认导出路径 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`。只回放时请使用 `--no_export`。以下示例回放新版策略的 50 cm 凸台。
 
 ```bash
 .venv/bin/python experiments/g12_v1/play.py \
@@ -171,7 +173,7 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 ### G12 v2 原地转向和横移的四拍换步
 
-[`g12_v2`](experiments/g12_v2/config.py) 直接继承 `g12_v1`。平地、不平路面和斜坡的原地转向、横移保留 v1 的姿态约束、单轮短摆减罚和有效落地奖励，另加两项参考 Wheel Quadruped Genesis 的步态奖励。楼梯仍采样横移，按 v1 常规奖励计分。详见[适用条件、计分和微调方法](experiments/g12_v2/README.md)。
+[`g12_v2`](experiments/g12_v2/config.py) 保留旧 v1 的权重。本节中的 v1 指修订 `v3_slope_maneuver_ordinary_smoothing_0p01`。平地、不平路面和斜坡的原地转向、横移保留 v1 的姿态约束、单轮短摆减罚和有效落地奖励，另加两项参考 Wheel Quadruped Genesis 的步态奖励。楼梯仍采样横移，按 v1 常规奖励计分。详见[适用条件、计分和微调方法](experiments/g12_v2/README.md)。
 
 | 新增奖励 | 起始权重 | 24,000 个控制步后 | 计分条件 |
 |---|---:|---:|---|
@@ -271,7 +273,7 @@ tensorboard --logdir_spec A:logs/nezha_moe_cts/g12_v4_single_value,B:logs/nezha_
 
 [`g12_v6`](experiments/g12_v6/config.py) 继承 v5 的地形课程、0.53 m 目标净高和动作平滑设置。v6 在常规地形将 `wheel_vel_penalty` 设为 −0.02，横移或原地转向时给八个大腿、小腿动作通道额外施加 −0.006 的二阶平滑惩罚。该项 `thigh_calf_action_smoothness` 从复位后的第三个控制步开始计入。凸台和凹台上的躯干、髋部、大腿和小腿碰撞按每个接触刚体 −1.5 计分。v7 沿用 v6 的动作平滑和碰撞设置。
 
-| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v5、g12_v1、g12_v2 | g12_v6、g12_v7 |
+| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v5、g12_v2 | g12_v6、g12_v7 |
 |---|---:|---:|
 | 髋外展 | −0.020 | −0.020 |
 | 大腿、小腿 | −0.010 | −0.016 |
@@ -293,6 +295,16 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 
 ```bash
 .venv/bin/python experiments/g12_v7/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+### G12 v8 常规、高台与转向横移三任务 Critic
+
+[`g12_v8`](experiments/g12_v8/config.py) 直接继承 `g12_v1`。共享 MoE Critic 增加转向与横移价值输出。每个控制步只选一套奖励和对应的价值，楼梯横移仍归常规任务。学生观测和 Actor 保持不变。[三套权重、任务判据与训练指标](experiments/g12_v8/README.md)
+
+从头训练时可与新版 v1 使用相同的多个种子和训练预算。若要对齐门控参数的初始值，建议[从同一双输出检查点分别启动两组](experiments/g12_v1/README.md#v1-与-v8-配对训练)。
+
+```bash
+.venv/bin/python experiments/g12_v8/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
 ### G0–G6 与 G12 v4 的网络结构对照

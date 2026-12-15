@@ -25,9 +25,15 @@ class W1W2Rewards:
     def _leg_posture_error(self):
         return self.dof_pos[:, self.LEG_JOINT_IDS] - self.default_dof_pos[:, self.LEG_JOINT_IDS]
 
+    def _include_maneuver_motion(self, moving):
+        # A qualifying 0.10 m/s strafe lies exactly on the ordinary motion threshold.
+        if getattr(self, "maneuver_active", None) is not None and hasattr(self.cfg.commands, "maneuver_lateral_min_speed"):
+            return moving | self.maneuver_active
+        return moving
+
     def _moving_mask(self, body_speed_threshold):
         commanded = self.commands[:, :3].norm(dim=1) > self.cfg.rewards.reward_command_threshold
-        return commanded | (self.base_lin_vel[:, :2].norm(dim=1) > body_speed_threshold)
+        return self._include_maneuver_motion(commanded) | (self.base_lin_vel[:, :2].norm(dim=1) > body_speed_threshold)
 
     def _stand_still_weight(self):
         standing = self.commands[:, :3].norm(dim=1) < self.cfg.rewards.reward_command_threshold
@@ -47,7 +53,7 @@ class W1W2Rewards:
         upright = -self.projected_gravity[:, 2] > 0.7
         # Nezha's DOFs repeat hip, thigh, calf, wheel in FL/FR/RL/RR order.
         hip_error = (self.dof_pos[:, ::4] - self.default_dof_pos[:, ::4]).abs().sum(dim=1)
-        return hip_error * (moving & upright) * self._terrain_posture_factor()
+        return hip_error * (self._include_maneuver_motion(moving) & upright) * self._terrain_posture_factor()
 
     def _reward_wheel_speed(self):
         speeds = self.dof_vel[:, self.wheel_indices].abs()
@@ -65,7 +71,7 @@ class W1W2Rewards:
         body_speed = self.base_lin_vel[:, :2].norm(dim=1)
         moving = ((command_norm > cfg.reward_command_threshold)
                   | (body_speed > cfg.wheel_vel_velocity_threshold))
-        rolling_cost = torch.where(moving, airborne_speed, total_speed)
+        rolling_cost = torch.where(self._include_maneuver_motion(moving), airborne_speed, total_speed)
         if getattr(cfg, "wheel_stop_penalty_all_speeds", False):
             return torch.where(command_norm == 0, total_speed, rolling_cost)
         # Replay the earlier v3 stop rule only when the checkpoint supplies its threshold.
@@ -81,7 +87,7 @@ class W1W2Rewards:
         self.last_contacts.copy_(contact)
         steps = getattr(self, "maneuver_steps", None)
         command_norm = self.wheel_command_norm if steps is not None else self.commands[:, :3].norm(dim=1)
-        moving = command_norm > self.cfg.rewards.reward_command_threshold
+        moving = self._include_maneuver_motion(command_norm > self.cfg.rewards.reward_command_threshold)
         factor = torch.where(airborne_count == 1, self._terrain_posture_factor(), 1.0)
         if steps is not None:
             factor = torch.where(steps.relief, factor * self.cfg.rewards.maneuver_contact_loss_scale, factor)

@@ -1,6 +1,6 @@
 # G12 v2 原地转向和横移的四拍换步
 
-[当前配置](config.py) 的修订号为 `v1_genesis_maneuver_gait`。它直接继承 [g12_v1](../g12_v1/README.md) 的地形、指令采样、常规及高台奖励、网络、观测和 PPO 设置。在满足专项条件的控制步上，v2 额外奖励抬轮轨迹和接触时序。步态相位仅用于训练计分，部署时无需额外输入。
+[当前配置](config.py) 的修订号为 `v1_genesis_maneuver_gait`。本文的 v1 指修订 `v3_slope_maneuver_ordinary_smoothing_0p01`。v2 保持该版的地形、指令采样、常规及高台奖励、网络、观测和 PPO 设置。[新版 v1](../g12_v1/README.md) 的对照权重仅用于 v1 与 v8。在满足专项条件的控制步上，v2 额外奖励抬轮轨迹和接触时序。步态相位仅用于训练计分，部署时无需额外输入。
 
 ## 与 Wheel Quadruped Genesis 的对应关系
 

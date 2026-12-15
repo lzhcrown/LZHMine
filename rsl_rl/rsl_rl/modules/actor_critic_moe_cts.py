@@ -12,6 +12,7 @@ from typing import Optional
 import torch
 from torch import nn
 from torch.distributions import Normal
+from rsl_rl.utils.cts_checkpoint import validate_critic_task_count
 from rsl_rl.utils.cts_observations import validate_teacher_task_scan
 
 from .frozen_terrain_encoder import (
@@ -155,8 +156,7 @@ class ActorCriticMoECTS(nn.Module):
         self.actor_expert_num = int(actor_expert_num) if actor_type != "mlp" else 0
         self.critic_type = critic_type
         self.critic_expert_num = int(critic_expert_num) if critic_type == "moe" else 0
-        if type(critic_task_count) is not int or critic_task_count not in (1, 2):
-            raise ValueError("critic_task_count must be 1 or 2")
+        validate_critic_task_count(critic_task_count, critic_type)
         if critic_type == "task_mlp" and (critic_task_count != 2 or critic_expert_num != 0):
             raise ValueError("task_mlp requires critic_task_count=2 and critic_expert_num=0")
         if actor_type == "task_moe":
@@ -318,7 +318,14 @@ class ActorCriticMoECTS(nn.Module):
             coarse, correction = mean, torch.zeros_like(mean)
         return mean, student_weights, actor_weights, coarse, correction
 
-    def evaluate(self, observations, critic_obs, is_teacher=False, platform_mask=None):
+    def evaluate(self, observations, critic_obs, is_teacher=False, platform_mask=None, task_ids=None):
+        if self.critic_task_count == 3:
+            if (platform_mask is not None or not isinstance(task_ids, torch.Tensor)
+                    or task_ids.dtype != torch.long or task_ids.shape != (critic_obs.shape[0],)
+                    or task_ids.device != critic_obs.device):
+                raise ValueError("Three task values require one long task ID per sample, without a platform mask")
+        elif task_ids is not None:
+            raise ValueError("Explicit task IDs require critic_task_count=3")
         # The value function cannot train either latent encoder.
         with torch.no_grad():
             if is_teacher:
@@ -333,6 +340,9 @@ class ActorCriticMoECTS(nn.Module):
             if self.critic_type == "task_mlp":
                 return self.critic(inputs, platform_mask)
             value = self.critic(inputs)
+        if self.critic_task_count == 3:
+            # Ordinary, platform, maneuver. Gather checks bounds without a GPU round trip.
+            return value.gather(1, task_ids[:, None])
         if self.critic_task_count == 2:
             if (platform_mask is None or platform_mask.dtype != torch.bool
                     or platform_mask.shape != (value.shape[0],)):

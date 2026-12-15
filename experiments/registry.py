@@ -23,12 +23,15 @@ PLATFORM_V4_SINGLE_VALUE_EXPERIMENT = "g12_v4_single_value"
 PLATFORM_V5_EXPERIMENT = "g12_v5"
 PLATFORM_V6_EXPERIMENT = "g12_v6"
 PLATFORM_V7_EXPERIMENT = "g12_v7"
+PLATFORM_V8_EXPERIMENT = "g12_v8"
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V1_EXPERIMENT: (
         "v3_lin_vel_z_0p8_platform_trunk_hip_1p8", "v3_maneuver_step_wheel_0p02",
         "v3_flat_rough_maneuver_wheel_0p02", "v3_slope_maneuver_stair_lateral",
-        "v3_slope_maneuver_ordinary_smoothing_0p01",
+        "v3_slope_maneuver_ordinary_smoothing_0p01", "v8_matched_rewards_dual_critic",
+        "v8_matched_dual_step_0p15", "dual_maneuver_smoothing_0p015",
+        "dual_maneuver_thresholds_0p10",
     ),
     PLATFORM_V2_EXPERIMENT: (
         "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
@@ -47,6 +50,10 @@ G12_W1W2_REVISIONS = {
     ),
     PLATFORM_V6_EXPERIMENT: ("v5_thigh_calf_smoothness_wheel_0p02",),
     PLATFORM_V7_EXPERIMENT: ("v6_maneuver_tilt_high_freq",),
+    PLATFORM_V8_EXPERIMENT: (
+        "v1_three_task_maneuver_critic", "v1_three_task_step_0p15", "three_task_maneuver_smoothing_0p015",
+        "three_task_maneuver_thresholds_0p10",
+    ),
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,

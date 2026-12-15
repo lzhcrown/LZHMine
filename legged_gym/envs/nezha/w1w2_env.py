@@ -69,13 +69,12 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         fast = ids[ids < self.num_envs * .2]
         commands[fast, 0] = commands.new_empty(len(fast)).uniform_(*speeds["lin_vel_x"])
         commands[fast, 1] *= commands[fast, 0].abs() < 1.
-        commands[ids, :2] *= (commands[ids, :2].norm(dim=1) > .2)[:, None]
         commands[ids, 4] = commands.new_empty(size).uniform_(*speeds["range_height"])
         draw = torch.rand(size, device=self.device)
         standing = draw < self.cfg.commands.standing_env_ratio
         commands[ids[standing], :3] = 0.
         commands[ids[standing], 4] = self.cfg.rewards.base_height_target
-        allowed = self._restrict_maneuver_commands(ids)
+        allowed = self._filter_sampled_commands(ids)
         self._sample_maneuver_commands(ids, draw, allowed)
         course = self.stair_course
         if course is None:
@@ -115,19 +114,26 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             return torch.zeros_like(allowed)
         return allowed & self.stair_course.maneuver_allowed(ids)
 
-    def _restrict_maneuver_commands(self, ids):
-        """Also filter the ordinary random draw, even with both reserved ratios set to zero."""
+    def _filter_sampled_commands(self, ids):
+        """Apply the same dead band and terrain restrictions with or without curriculum."""
         if not self._uses_maneuver_terrain_mask:
-            return None
+            return super()._filter_sampled_commands(ids)
         allowed = self._maneuver_terrain_mask(ids)
         velocities = self.commands[ids, :3]
+        speed = velocities[:, :2].norm(dim=1)
+        translate = speed > .2
+        minimum = getattr(self.cfg.commands, "maneuver_lateral_min_speed", None)
+        if minimum is not None:
+            # Keep low-speed strafes and avoid turning a travelling command into pure yaw.
+            translate |= allowed & (speed >= minimum)
+        velocities[:, :2] *= translate[:, None]
         vx, vy, yaw = velocities.unbind(1)
         # A travelling stair command may include lateral speed without activating
         # maneuver rewards. This also applies to random draws with curriculum off.
         keep = allowed
         if self.stair_course is not None and not getattr(self.cfg.commands, "maneuver_flat_rough_only", False):
             stair = self.stair_course.is_stair[ids] & ~self.high_platform_mask[ids]
-            keep = allowed | (stair & (velocities[:, :2].norm(dim=1) > .2))
+            keep = allowed | (stair & (speed > .2))
         # Keep stops and travelling turns. Replace low-speed turns and sideways draws
         # with longitudinal motion outside the 0.2 m/s translation dead band.
         redirect = ~keep & (vx.abs() <= .2) & ((vy != 0.) | (yaw != 0.))
@@ -155,8 +161,8 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             moving.masked_fill_(self.stair_course.is_stair[ids], -1.)
         velocities = self.commands[ids, :3]
         for start, ratio, axis, name, minimum in (
-            (0., turn, 2, "ang_vel_yaw", .25),
-            (turn, lateral, 1, "lin_vel_y", .20),
+            (0., turn, 2, "ang_vel_yaw", getattr(cfg, "maneuver_turn_min_yaw", .25)),
+            (turn, lateral, 1, "lin_vel_y", getattr(cfg, "maneuver_lateral_min_speed", .20)),
         ):
             if not ratio:
                 continue
@@ -186,6 +192,25 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             due &= ~self.stair_course.is_stair
         return due
 
+    def _maneuver_commands(self):
+        """Classify the live command, including ordinary draws that meet the thresholds."""
+        cfg = self.cfg.commands
+        vx, vy, yaw_rate = self.commands[:, :3].abs().unbind(dim=1)
+        lateral = (vy >= getattr(cfg, "maneuver_lateral_min_speed", .20)) & (vy >= vx)
+        turn = ((self.commands[:, :2].norm(dim=1) <= getattr(cfg, "maneuver_turn_max_speed", .15))
+                & (yaw_rate >= getattr(cfg, "maneuver_turn_min_yaw", .25)))
+        # At the shared boundary, use yaw for the step target and count the sample once.
+        return turn, lateral | turn
+
+    def _active_maneuvers(self, command):
+        if self._uses_maneuver_terrain_mask:
+            return command & self._maneuver_terrain_mask(slice(None))
+        # Archived maneuver checkpoints excluded only stairs and platforms.
+        active = command & ~self.high_platform_mask
+        if self.stair_course is not None:
+            active &= ~self.stair_course.is_stair
+        return active
+
     def _store_actions(self, actions):
         super()._store_actions(actions)
         rewards = self.cfg.rewards
@@ -195,20 +220,11 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
                 or getattr(rewards, "wheel_stop_speed_threshold", None) is not None):
             # Resampling can change the command between this action and its reward.
             self.wheel_command_norm = self.commands[:, :3].norm(dim=1)
-        if not self._maneuver_rewards.isdisjoint(self.reward_scales):
+        if restricted or not self._maneuver_rewards.isdisjoint(self.reward_scales):
             # Reward the command the policy saw, even if the callback resamples it this step.
-            vx, vy, yaw_rate = self.commands[:, :3].abs().unbind(dim=1)
-            lateral = (vy >= 0.20) & (vy >= vx)
-            self.turning_in_place_command = (self.commands[:, :2].norm(dim=1) <= 0.15) & (yaw_rate >= 0.25)
-            self.maneuver_command = lateral | self.turning_in_place_command
+            self.turning_in_place_command, self.maneuver_command = self._maneuver_commands()
             if dedicated:
-                if restricted:
-                    self.maneuver_active = self.maneuver_command & self._maneuver_terrain_mask(slice(None))
-                else:
-                    # Archived maneuver checkpoints excluded only stairs and platforms.
-                    self.maneuver_active = self.maneuver_command & ~self.high_platform_mask
-                    if self.stair_course is not None:
-                        self.maneuver_active &= ~self.stair_course.is_stair
+                self.maneuver_active = self._active_maneuvers(self.maneuver_command)
                 self.maneuver_target = torch.where(
                     self.turning_in_place_command, self.commands[:, 2], self.commands[:, 1])
 
