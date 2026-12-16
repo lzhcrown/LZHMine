@@ -173,7 +173,7 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 ### G12 v2 在 v8 三任务架构中使用 Genesis 专项奖励
 
-[新版 v2](experiments/g12_v2/config.py) 继承 [v8](experiments/g12_v8/config.py) 的观测、控制、指令、地形课程、共享 Actor、三路价值输出及 PPO。仅当任务编号为 2 时，完整切换到 Wheel Quadruped Genesis 的 25 项奖励。原地转向和横移共用此表。楼梯横移走常规分支，凸台与凹台走高台分支。
+[新版 v2](experiments/g12_v2/config.py) 继承 [v8](experiments/g12_v8/config.py) 的观测、控制、指令、地形课程、共享 Actor、三路价值输出及 PPO。专项选择与 [v7](experiments/g12_v7/config.py) 一致。在允许专项的地形上，运动指令中专门采样的 10% 纯转向和 10% 纯横移使用 Wheel Quadruped Genesis 的 25 项奖励及第三路价值。其余 80% 随机运动指令始终走常规分支，即使速度恰好满足转向或横移条件。楼梯横移走常规分支，凸台与凹台走高台分支。
 
 新版按 Nezha 的 URDF 轮位、实际离地高度、换步方向与净高指令计分。专项保留 Genesis 原始单步尺度，满课程时理论上界为 7.22，允许负分。常规和高台的稠密奖励上界分别维持 0.13 和 0.09，楼梯落阶进度另计。默认共享训练配置沿用 v8，增加 `--genesis_training` 会在全部任务上启用迁移后的 PPO 和域随机化。见[全部权重、实测判据和训练选项](experiments/g12_v2/README.md)。
 
@@ -187,7 +187,7 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 高台的侧向和偏航指令均为零。若机器人执行前进指令时在台沿受阻，运动腿姿项仍然生效。
 
-新版 v2 的检查点标记为 `v8_genesis_nezha_raw`。旧版检查点可按其保存的配置回放，迁移到新版使用 `--init_from`。以下命令只改变专项奖励，保留 v8 的训练配置。
+新版 v2 的检查点标记为 `v8_genesis_nezha_raw_reserved`。旧版检查点可按保存的配置回放，迁移到新版使用 `--init_from`。以下命令可与相同种子、相同预算的新版 v7 对照，比较两套专项奖励。
 
 ```bash
 .venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
@@ -266,9 +266,9 @@ tensorboard --logdir_spec A:logs/nezha_moe_cts/g12_v4_single_value,B:logs/nezha_
 
 ### G12 v6 基于 v5 的腿部平滑与高台碰撞对照
 
-[`g12_v6`](experiments/g12_v6/config.py) 继承 v5 的地形课程、0.53 m 目标净高和动作平滑设置。v6 在常规地形将 `wheel_vel_penalty` 设为 −0.02，横移或原地转向时给八个大腿、小腿动作通道额外施加 −0.006 的二阶平滑惩罚。该项 `thigh_calf_action_smoothness` 从复位后的第三个控制步开始计入。凸台和凹台上的躯干、髋部、大腿和小腿碰撞按每个接触刚体 −1.5 计分。v7 沿用 v6 的动作平滑和碰撞设置。
+[`g12_v6`](experiments/g12_v6/config.py) 继承 v5 的地形课程、0.53 m 目标净高和动作平滑设置。v6 在常规地形将 `wheel_vel_penalty` 设为 −0.02，横移或原地转向时给八个大腿、小腿动作通道额外施加 −0.006 的二阶平滑惩罚。该项 `thigh_calf_action_smoothness` 从复位后的第三个控制步开始计入。凸台和凹台上的躯干、髋部、大腿和小腿碰撞按每个接触刚体 −1.5 计分。旧版 v7 沿用 v6 的动作平滑和碰撞设置。
 
-| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v5、旧版 g12_v2（四拍换步） | g12_v6、g12_v7 |
+| 常规横移或原地转向时各通道的二阶平滑总权重 | g12_v5、旧版 g12_v2（四拍换步） | g12_v6、旧版 g12_v7 |
 |---|---:|---:|
 | 髋外展 | −0.020 | −0.020 |
 | 大腿、小腿 | −0.010 | −0.016 |
@@ -280,17 +280,32 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 .venv/bin/python experiments/g12_v6/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-### G12 v7 横移和原地转向时抑制机身高频摇摆
+### G12 v7 与 v8 对照专项奖励的覆盖范围
 
-[`g12_v7`](experiments/g12_v7/config.py) 在 v6 的常规地形奖励中增加 `maneuver_tilt_high_freq`。原有 `ang_vel_xy` 权重仍为 −0.1。新项按本控制步执行动作时的指令判断，沿用四髋平滑项的横移和原地转向条件。常规地形包括楼梯和斜坡，凸台和凹台的奖励保持不变。
+[新版 g12_v7](experiments/g12_v7/config.py) 继承 [g12_v8](experiments/g12_v8/config.py) 的三套奖励及权重、三路 Critic、共享 Actor、观测、指令采样、地形课程和 PPO。唯一实验变量是 `commands.maneuver_reserved_only = True`。修订号为 `v8_reserved_maneuvers`。
 
-每个控制步对机身坐标系下的横滚、俯仰角速度做一阶高通滤波，将两轴滤波结果的平方和乘以 −0.2 和控制周期。截止频率 `maneuver_tilt_cutoff_hz` 暂设为 3 Hz，低频变化受抑制，偏航角速度不参与。滤波器在直行时也持续更新，每个环境复位后的首个样本只用于初始化。
+在允许专项的平地、斜坡、碎石和乱石地块上，保留 15% 静止指令。下表比例均以剩余的运动指令抽样次数为分母。任务编号同时选择[奖励和价值输出](experiments/g12_v8/README.md#权重与计分)。
 
-用与 v6 相同的训练预算做对照。可在 TensorBoard 查看 `Episode/rew_maneuver_tilt_high_freq`，并在同一组指令下比较横滚、俯仰角速度、横移速度跟踪、转向速度跟踪和楼梯通过率。台阶接触冲击也可能触发该项。
+| 指令来源 | v7 | v8 |
+|---|---|---|
+| 专门采样的 10% 纯原地转向 | 专项 2 | 专项 2 |
+| 专门采样的 10% 纯横移 | 专项 2 | 专项 2 |
+| 其余 80% 随机运动指令 | 全部常规 0 | 满足转向或横移条件时用专项 2，其余常规 0 |
+| 楼梯所有指令，含楼梯单独采样的横移 | 常规 0 | 常规 0 |
+| 凹台和凸台所有指令 | 高台 1 | 高台 1 |
+
+[采样器](legged_gym/envs/nezha/w1w2_env.py)按环境记录本次预留抽样的速度，重采样时仅更新相关环境。执行动作时仍检查分配地块与机身中心所在地块。随机指令即使与专项速度完全相同，也不触发专项附加项、单轮离地减罚或第三路价值。常规表自带的 `hip_action_smoothness` 仍按动作条件生效。采样来源不进入观测，部署接口不变。旧版 v7 的 3 Hz 高频倾斜惩罚只在回放旧配置时保留。
+
+建议用相同种子和训练预算分别启动两组。训练日志位于 `logs/nezha_moe_cts/g12_v7/` 和 `logs/nezha_moe_cts/g12_v8/`。
 
 ```bash
 .venv/bin/python experiments/g12_v7/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+.venv/bin/python experiments/g12_v8/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
+
+用 TensorBoard 的 `Value/maneuver/samples` 观察每轮进入专项价值输出的步数。20% 仅指允许专项的地块上运动指令的预留采样概率。整批训练步数还受地形比例、静止指令和回合提前结束影响。对照时同时观察学生的楼梯、凹台和凸台平均等级，用相同指令回放转向及横移，比较速度误差和机身摆动。
+
+旧版双价值检查点 `v6_maneuver_tilt_high_freq` 可按保存的配置回放和导出。切换至新版使用 `--init_from`，第三路价值从常规价值复制初始化。`--resume` 仅适用于新版同修订检查点。参见[采样与计分测试](legged_gym/tests/test_g12_v7_reserved.py)。
 
 ### G12 v8 常规、高台与转向横移三任务 Critic
 

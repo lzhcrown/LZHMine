@@ -1,4 +1,4 @@
-"""G12 v8 with Wheel Quadruped Genesis rewards for the maneuver value only."""
+"""G12 v8 with Genesis rewards and the third value reserved for dedicated draws."""
 
 from experiments.g12_v8.config import POLICY, RUNNER as V8_RUNNER, configure_environment as configure_v8
 from experiments.registry import PLATFORM_V2_EXPERIMENT
@@ -7,7 +7,7 @@ from experiments.registry import PLATFORM_V2_EXPERIMENT
 KEY = PLATFORM_V2_EXPERIMENT
 TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
-REVISION = "v8_genesis_nezha_raw"
+REVISION = "v8_genesis_nezha_raw_reserved"
 RUNNER = {
     **V8_RUNNER,
     "experiment_key": KEY,
@@ -16,13 +16,14 @@ RUNNER = {
     "run_name": KEY,
     "wandb_group": KEY,
     "wandb_tags": ["nezha", "cts", KEY, "w1w2", REVISION],
-    "wandb_notes": "G12 v8 with the raw Genesis per-step mixer on Nezha turns and strafes. "
-                   "Ordinary, stair and high-platform steps retain their v8 rewards.",
+    "wandb_notes": "Raw Genesis rewards only on reserved in-place turns and strafes. Random draws "
+                   "use the ordinary reward and value. Stairs and platforms retain their v8 rules.",
 }
 
 
 def configure_environment(cfg):
     configure_v8(cfg)
+    cfg.commands.maneuver_reserved_only = True
     # EmberLuo/wheel_quadruped_genesis@79a5ea6, REWARD_ENTRIES and wheel_legged.yaml.
     # These are positive magnitudes. Only the mixer subtracts the energy group.
     layers = {

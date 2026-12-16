@@ -139,12 +139,16 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         if not len(ids):
             return
         if not self.cfg.commands.curriculum:
+            if self._reserved_velocity is not None:
+                self._reserved_velocity[ids] = 0.
             NezhaRobot._resample_commands(self, ids)
             self.commands[ids, 4] = self.cfg.rewards.base_height_target
             return
         mask = self.high_platform_mask[ids]
         super()._resample_commands(ids[~mask])
         platform = ids[mask]
+        if self._reserved_velocity is not None:
+            self._reserved_velocity[platform] = 0.
         settings = self.cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]
         speed = self.commands.new_empty(len(platform)).uniform_(*settings["lin_vel_x"])
         speed.masked_fill_(torch.rand_like(speed) < settings["standing_probability"], 0.)

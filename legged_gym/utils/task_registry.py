@@ -168,7 +168,7 @@ class TaskRegistry:
         if not warm_start and "commands" in saved:
             for field in ("turn_in_place_ratio", "lateral_ratio", "maneuver_flat_rough_only",
                           "maneuver_terrain_types", "maneuver_turn_max_speed", "maneuver_turn_min_yaw",
-                          "maneuver_lateral_min_speed"):
+                          "maneuver_lateral_min_speed", "maneuver_reserved_only"):
                 if field not in saved["commands"] and hasattr(env_cfg.commands, field):
                     delattr(env_cfg.commands, field)
         if ("platform_scales" in saved_rewards and "platform_reward_profile" not in saved_rewards

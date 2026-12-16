@@ -22,27 +22,43 @@ def course(mixed):
     return make_course(mixed)
 
 
-def test_v8_is_unchanged_outside_maneuvers(mixed, actual_config_module):
+def reserve(e, axis, speed, ids=None):
+    """Force the real dedicated sampler to emit the requested pure command."""
+    ids = torch.arange(e.num_envs) if ids is None else ids
+    name, draw = ("ang_vel_yaw", .20) if axis == 2 else ("lin_vel_y", .28)
+    e.command_ranges[name] = [speed, speed]
+    e._sample_maneuver_commands(ids, torch.full((len(ids),), draw), e._maneuver_terrain_mask(ids))
+
+
+def test_v7_and_v2_use_identical_ordinary_and_platform_rewards(mixed, actual_config_module):
     baseline = deepcopy(mixed)
-    baseline.experiment_key = "g12_v8"
+    baseline.experiment_key = "g12_v7"
     baseline.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment("g12_v8").configure_environment(baseline.cfg)
+    get_experiment("g12_v7").configure_environment(baseline.cfg)
     before_rng = torch.random.get_rng_state()
-    v2, v8 = make_course(mixed), make_course(baseline)
-    assert v2.reward_scales == v8.reward_scales
-    assert v2.platform_scales == v8.platform_scales
+    v2, v7 = make_course(mixed), make_course(baseline)
+    assert v2.reward_scales == v7.reward_scales
+    assert v2.platform_scales == v7.platform_scales
     assert len(v2.maneuver_scales) == 25
     assert not set(v2.maneuver_scales) & {"maneuver_step", "termination", "action_rate", "wheel_contact_loss"}
     assert not any(k.startswith("maneuver_") for k in v2.reward_names)
     assert get_experiment("g12_v2").POLICY == get_experiment("g12_v8").POLICY
     # Slot 0 changes tasks, slot 1 is a stair and slot 2 is a platform.
+    ids = torch.arange(v2.num_envs)
     for i, (cmd, task) in enumerate([
-        ((.5, 0., .2), 0), ((0., .1, 0.), 2), ((0., 0., -.2), 2),
-        ((.11, 0., .2), 0), ((0., .2, .4), 2), ((0., 0., 0.), 0)
+        ((.5, 0., .2), 0), ((0., .1, 0.), 2), ((0., .1, 0.), 0),
+        ((.11, 0., .2), 0), ((0., 0., -.2), 2), ((0., 0., -.2), 0),
+        ((0., .2, .4), 0), ((0., 0., 0.), 0),
     ]):
         snapshots = {k: v.clone() for k, v in v2.episode_sums.items()}
-        for e in (v2, v8):
+        for e in (v2, v7):
             e.commands[:, :3] = torch.tensor(cmd)
+            if task:
+                axis = 2 if cmd[2] else 1
+                reserve(e, axis, cmd[axis])
+            else:
+                # Ordinary draws can reproduce a previously reserved command exactly.
+                e._sample_maneuver_commands(ids, torch.full((3,), .7), e._maneuver_terrain_mask(ids))
             assert e.get_critic_task_ids().tolist() == [task, 0, 1]
             e.root_states[:, 7:9] = e.base_lin_vel[:, :2] = e.commands[:, :2]
             e.base_ang_vel[:, 2] = cmd[2]
@@ -55,18 +71,18 @@ def test_v8_is_unchanged_outside_maneuvers(mixed, actual_config_module):
             e.reset_buf[:] = i == 4
             tick(e, resample=True)
         ordinary = slice(1, None) if task else slice(None)
-        torch.testing.assert_close(v2.rew_buf[ordinary], v8.rew_buf[ordinary], atol=0., rtol=0.)
+        torch.testing.assert_close(v2.rew_buf[ordinary], v7.rew_buf[ordinary], atol=0., rtol=0.)
         for key, values in v2.episode_sums.items():
             if key.startswith("genesis_"):
                 torch.testing.assert_close(values[ordinary], snapshots[key][ordinary], atol=0., rtol=0.)
             else:
-                torch.testing.assert_close(values[1:], v8.episode_sums[key][1:], atol=0., rtol=0.)
+                torch.testing.assert_close(values[1:], v7.episode_sums[key][1:], atol=0., rtol=0.)
                 if task:
                     assert values[0] == snapshots[key][0], key
         if task:
             torch.testing.assert_close(v2.rew_buf[0],
                                        (v2.episode_sums["genesis_total"] - snapshots["genesis_total"])[0])
-        torch.testing.assert_close(v2.genesis_maneuver.tracking_sum[:2], v8.episode_sums["tracking_lin_vel"][:2])
+        torch.testing.assert_close(v2.genesis_maneuver.tracking_sum[:2], v7.episode_sums["tracking_lin_vel"][:2])
     assert torch.equal(torch.random.get_rng_state(), before_rng)
 
 
@@ -87,6 +103,7 @@ def test_command_promotion_uses_v8_signal_but_logs_only_earned_rewards(course):
 
 def restore_normalized(cfg):
     """Rebuild the previous v8_genesis_nezha snapshot for replay checks."""
+    del cfg.commands.maneuver_reserved_only
     params = cfg.rewards.genesis_maneuver
     for key in ("output_scale", "survival_bonus", "gait_height_sigma", "gait_contact_sigma",
                 "gait_same_sigma", "gait_anti_sigma", "obstacle_thr", "obstacle_kappa", "stumble_sigma"):
@@ -97,6 +114,7 @@ def restore_normalized(cfg):
 
 def restore_reference(cfg):
     # Parameters saved in the unscaled v8_genesis_maneuver snapshots.
+    del cfg.commands.maneuver_reserved_only
     params = cfg.rewards.genesis_maneuver
     cfg.rewards.genesis_maneuver = dict(
         **{k: params[k] for k in ("source_revision", "layers", "mix_weights", "middle_weights")},
@@ -253,7 +271,9 @@ def test_historical_stationary_vs_following_the_same_yaw_command(mixed, actual_c
 
 @pytest.fixture
 def nezha(course):
-    return setup_nezha(course)
+    e = setup_nezha(course)
+    reserve(e, 2, .4)
+    return e
 
 
 @pytest.fixture
@@ -351,8 +371,7 @@ def test_raw_genesis_group_caps_survival_and_stage_boundaries(nezha, step, style
 @pytest.mark.parametrize("axis,target", [(2, .4), (2, -.2), (1, .1), (1, -.5)])
 def test_correct_motion_beats_stalling_and_reversing(nezha, axis, target):
     e = nezha
-    e.commands[:, :3] = 0.
-    e.commands[:, axis] = target
+    reserve(e, axis, target)
     e.base_ang_vel.zero_()
     actual = torch.tensor([0., target, -target])
     if axis == 2:
@@ -390,7 +409,7 @@ def test_sensor_frames_geometry_limits_and_no_wheel_angle_dependency(nezha):
     e.root_states[:, :2] = torch.tensor([25., -17.])
     e.feet_pos[:, :, 0] = 25. - g.stance[:, 1]
     e.feet_pos[:, :, 1] = -17. + g.stance[:, 0]
-    e.commands[:, :3] = torch.tensor([0., .5, 0.])
+    reserve(e, 1, .5)
     e.base_ang_vel.zero_()
     e.base_lin_vel[:, 1] = .5
     e.root_states[:, 7] = -.5
@@ -416,7 +435,7 @@ def test_rollout_tracks_errors_even_when_genesis_task_is_capped(nezha):
     assert e.rew_buf[0] == e.rew_buf[1] > e.rew_buf[2]
     torch.testing.assert_close(e.rew_buf[:2], torch.full((2,), 5.96))
     e.genesis_maneuver.reset(torch.tensor([0, 1]), {})
-    e.commands[:, :3] = torch.tensor([0., -.5, 0.])
+    reserve(e, 1, -.5)
     e.high_platform_mask[2] = True
     e.stair_course.is_stair[1] = True
     e.base_lin_vel[0, 1] = -.25
@@ -428,7 +447,7 @@ def test_rollout_tracks_errors_even_when_genesis_task_is_capped(nezha):
         "Maneuver/ang_vel_xy_rms": .25, "Maneuver/task_cap_fraction": .5,
     })
     assert e.pop_rollout_metrics() == {}
-    e.commands[0, 2] = -.4
+    reserve(e, 2, -.4, torch.tensor([0]))
     tick(e)
     metrics = e.pop_rollout_metrics()
     assert "Maneuver/lateral_mae" not in metrics
@@ -437,7 +456,7 @@ def test_rollout_tracks_errors_even_when_genesis_task_is_capped(nezha):
 
 def test_raw_lateral_progress_on_a_banked_surface(nezha):
     e = nezha
-    e.commands[:, :3] = torch.tensor([0., .5, 0.])
+    reserve(e, 1, .5)
     e.base_ang_vel.zero_()
     # Rotate a horizontal 0.5 m/s velocity into a body rolled by 30 degrees.
     a = math.pi / 6
@@ -497,7 +516,8 @@ def test_raw_nezha_mirror_and_stance_across_all_wheels(nezha):
 @pytest.mark.parametrize("target", [.4, -.4])
 def test_real_diagonal_swing_and_confirmed_landing(nezha, target):
     e, g = nezha, nezha.genesis_maneuver
-    e.commands[:, 2] = e.base_ang_vel[:, 2] = target
+    reserve(e, 2, target)
+    e.base_ang_vel[:, 2] = target
     tick(e)
     flat = e.rew_buf.clone()
     pair = [0, 3]
@@ -536,7 +556,7 @@ def test_phase_contact_and_history_reset_independently(nezha):
         e.stair_course.wheel_clearance[:, 0] = .02
         tick(e)
         assert (g.gait.clock >= 0.).all()
-        e.commands[0, 2] = -.4
+        reserve(e, 2, -.4, torch.tensor([0]))
         e.commands[1, 2] = 0.
         tick(e)
         assert g.gait.frames[:, 0].tolist() == [0, 0, 2]
@@ -553,8 +573,7 @@ def test_phase_contact_and_history_reset_independently(nezha):
 def test_mean_step_reward_over_one_diagonal_lift(nezha, axis, speed, expected):
     """Synthetic 13-frame check of the ordering reported in the experiment notes."""
     e = nezha
-    e.commands[:, :3] = 0.
-    e.commands[:, axis] = speed
+    reserve(e, axis, speed)
     e.base_ang_vel.zero_()
     actual = e.base_ang_vel if axis == 2 else e.base_lin_vel
     actual[1:, axis] = speed

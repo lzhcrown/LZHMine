@@ -12,7 +12,8 @@ from test_cts_runner import cpu_task_registry
 from test_w1w2_training import env
 
 
-MANEUVER_CASES = ("g12_v1", "g12_v2", "g12_v8", ARCHIVED_V2)
+RESERVED_CASES = ("g12_v2", "g12_v7")
+MANEUVER_CASES = ("g12_v1", *RESERVED_CASES, "g12_v8", ARCHIVED_V2)
 
 
 @pytest.fixture
@@ -42,6 +43,12 @@ def test_final_commands_and_rewards_follow_the_current_surface(map_env, ratio):
     allowed = (e.terrain_types < 2) | (e.terrain_types == 15) | (e.terrain_types == 16)
     assert allowed.sum() == 80
     torch.testing.assert_close(e._maneuver_terrain_mask(slice(None)), allowed)
+    # Fixed commands have no dedicated draw, even when they meet the speed limits.
+    for command in ((0., 0., 1.), (0., -.4, 0.)):
+        e.commands[:, :3] = torch.tensor(command)
+        e._store_actions(e.actions)
+        expected = torch.zeros_like(allowed) if e.experiment_key in RESERVED_CASES else allowed
+        torch.testing.assert_close(e.maneuver_active, expected)
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(25)
         for _ in range(16):
@@ -53,15 +60,12 @@ def test_final_commands_and_rewards_follow_the_current_surface(map_env, ratio):
             assert not e.commands[e.high_platform_mask, 1:3].any()
             e._store_actions(e.actions)
             assert not e.maneuver_active[~allowed].any()
+            if ratio == 0. and e.experiment_key in RESERVED_CASES:
+                assert not e.maneuver_active.any()
             if ratio == .5:
                 assert not e.commands[allowed, 0].any()
                 slope = (e.terrain_types < 2) & (e.terrain_levels > 0)
                 assert e.commands[slope, 1].any() and e.commands[slope, 2].any()
-    # Force both command types everywhere, bypassing the sampler, to test reward gating.
-    for command in ((0., 0., 1.), (0., -.4, 0.)):
-        e.commands[:, :3] = torch.tensor(command)
-        e._store_actions(e.actions)
-        torch.testing.assert_close(e.maneuver_active, allowed)
 
 
 @pytest.mark.parametrize("mixed", MANEUVER_CASES, indirect=True)
@@ -82,7 +86,7 @@ def test_stair_and_platform_draws_match_v3_for_identical_seed(map_env, mixed_map
 
 
 @pytest.mark.parametrize("mixed", ["g12_v2"], indirect=True)
-def test_v2_and_v8_draw_identical_commands_and_select_the_same_tasks(map_env, mixed_map_builder):
+def test_v2_and_v7_draw_identical_commands_and_select_the_same_tasks(map_env, mixed_map_builder):
     e = map_env
     ids = torch.arange(e.num_envs)
 
@@ -95,12 +99,12 @@ def test_v2_and_v8_draw_identical_commands_and_select_the_same_tasks(map_env, mi
             return e.commands.clone(), e.get_reward_task_ids()
 
     v2_commands, v2_tasks = draw()
-    e.cfg, e.terrain, _ = mixed_map_builder("g12_v8")
+    e.cfg, e.terrain, _ = mixed_map_builder("g12_v7")
     e.stair_course = StairCourse(e)
-    v8_commands, v8_tasks = draw()
+    v7_commands, v7_tasks = draw()
     assert v2_tasks.unique().tolist() == [0, 1, 2]
-    assert torch.equal(v2_commands, v8_commands)
-    assert torch.equal(v2_tasks, v8_tasks)
+    assert torch.equal(v2_commands, v7_commands)
+    assert torch.equal(v2_tasks, v7_tasks)
 
 
 @pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)

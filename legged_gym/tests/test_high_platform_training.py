@@ -83,7 +83,7 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
     ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
     ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
     ("g12_v1", "g12_v1"), ("g12_v2", "g12_v1"), ("g12_v8", "g12_v1"), ("g12_v8", "g12_v3"),
-    ("g12_v2", "g12_v2"), ("g12_v2", "g12_v8"),
+    ("g12_v2", "g12_v2"), ("g12_v2", "g12_v7"), ("g12_v2", "g12_v8"), ("g12_v7", "g12_v8"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -138,8 +138,8 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key == "g12_v2" and source_key in ("g12_v2", "g12_v8"):
-        # v8 is a different experiment even though its parameter shapes match.
+    if key == "g12_v2" and source_key in ("g12_v2", "g12_v7", "g12_v8"):
+        # v7 and v8 are separate experiments even though their parameter shapes match.
         with pytest.raises(ValueError, match="earlier revision|same experiment_key"):
             cpu_task_registry._validate_experiment_checkpoint(
                 train_cfg, torch.load(path, map_location="cpu", weights_only=False))
@@ -182,8 +182,12 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert restored.rewards.scales.thigh_calf_action_smoothness == -.006
         assert restored.rewards.scales.hip_action_smoothness == -.01
         assert restored.rewards.platform_scales == dict(source_cfg.rewards.platform_scales, collision=-1.5)
+    if key == "g12_v7":
+        assert not getattr(source_cfg.commands, "maneuver_reserved_only", False)
+        assert restored.commands.maneuver_reserved_only is True
+        assert not hasattr(restored.rewards.scales, "maneuver_tilt_high_freq")
     if key == "g12_v2":
-        assert train_cfg.runner.experiment_revision == "v8_genesis_nezha_raw"
+        assert train_cfg.runner.experiment_revision == "v8_genesis_nezha_raw_reserved"
         assert restored.rewards.genesis_maneuver and restored.rewards.maneuver_scales
         assert not hasattr(restored.rewards, "maneuver_gait")
         assert not hasattr(restored.rewards, "maneuver_overrides")
@@ -191,7 +195,8 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert restored.rewards.scales.stand_still != source_cfg.rewards.scales.stand_still
         v8 = clone_config(actual_config_module.NezhaMoECTSCfg())
         get_experiment("g12_v8").configure_environment(v8)
-        assert config_dict(cpu_task_registry, restored.commands) == config_dict(cpu_task_registry, v8.commands)
+        assert config_dict(cpu_task_registry, restored.commands) == dict(
+            config_dict(cpu_task_registry, v8.commands), maneuver_reserved_only=True)
         assert vars(restored.rewards.scales) == vars(v8.rewards.scales)
         assert restored.rewards.platform_scales == v8.rewards.platform_scales
     if key == PLATFORM_V1_EXPERIMENT:
@@ -229,8 +234,8 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             cpu_task_registry, getattr(env_cfg, section))
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    assert target.policy_config["critic_task_count"] == {"g7_v2": 1, "g12_v2": 3, "g12_v8": 3}.get(key, 2)
-    if key in ("g12_v1", "g12_v2", "g12_v8"):
+    assert target.policy_config["critic_task_count"] == {"g7_v2": 1, "g12_v2": 3, "g12_v7": 3, "g12_v8": 3}.get(key, 2)
+    if key in ("g12_v1", "g12_v2", "g12_v7", "g12_v8"):
         assert target.log_task_value_diagnostics
         # All shared parameters, including the expert gate, start at the same values.
         weights = target.alg.actor_critic.state_dict()
@@ -269,12 +274,14 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         # Same-revision resume restores both the reward table and its parameters.
         env_cfg.rewards.genesis_maneuver.clear()
         env_cfg.rewards.maneuver_scales.clear()
-    if key == "g12_v8":
+    if key in ("g12_v2", "g12_v7"):
+        env_cfg.commands.maneuver_reserved_only = False
+    if key in ("g12_v7", "g12_v8"):
         env_cfg.rewards.maneuver_scales["maneuver_step"] += .01
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, env_cfg, train_cfg)
     args = restore_args("resume", saved)
     resumed_env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key in ("g12_v1", "g12_v2", "g12_v8"):
+    if key in ("g12_v1", "g12_v2", "g12_v7", "g12_v8"):
         assert config_dict(cpu_task_registry, resumed_env.cfg.commands) == config_dict(
             cpu_task_registry, restored.commands)
         assert config_dict(cpu_task_registry, resumed_env.cfg.rewards) == config_dict(

@@ -2,19 +2,21 @@
 
 [专项配置](config.py) · [全局训练选项](training.py) · [计分实现](../../legged_gym/terrains/genesis_maneuver.py) · [步态判据](../../legged_gym/terrains/genesis_gait.py) · [任务选择](../../legged_gym/envs/nezha/mixed_course_env.py)
 
-修订号 `v8_genesis_nezha_raw`。基于 [g12_v8](../g12_v8/README.md)，保留 21 列地形、指令采样、控制、共享 MoE Actor、三路 Critic 和教师学生蒸馏。任务 2 默认使用适配后的 Genesis 奖励。加 `--genesis_training` 可同时启用迁移后的 PPO 与域随机化，这两者会影响全部任务。无需安装 Genesis。
+修订号 `v8_genesis_nezha_raw_reserved`。基于 [g12_v8](../g12_v8/README.md)，保留 21 列地形、指令采样、控制、共享 MoE Actor、三路 Critic 和教师学生蒸馏。与 [g12_v7](../g12_v7/config.py) 一样，启用 `commands.maneuver_reserved_only = True`。任务 2 使用适配后的 Genesis 奖励。加 `--genesis_training` 可同时启用迁移后的 PPO 与域随机化，这两者会影响全部任务。无需安装 Genesis。
 
 | 任务编号 | 当前控制步的条件 | 计分和价值输出 |
 |---|---|---|
-| 0 | 楼梯所有指令，含横移。其他普通地形上未命中专项的指令 | v8 常规 24 项，常规价值 |
+| 0 | 楼梯所有指令，含横移。其他普通地形上的静止指令和全部普通随机指令，以及离开允许地块的专项指令 | v8 常规 24 项，常规价值 |
 | 1 | 凹台、凸台 | v8 高台 20 项，高台价值 |
-| 2 | 平地、各级光滑或粗糙斜坡、碎石或乱石地块，且符合下述动作判据 | Genesis 25 项，专项价值 |
+| 2 | 平地、各级光滑或粗糙斜坡、碎石或乱石地块，且指令来自预留的纯转向或纯横移采样 | Genesis 25 项，专项价值 |
 
-执行动作时分配地块和机身中心所在地块都要允许专项。原地转向要求平移指令模长 ≤ 0.10 m/s 且偏航角速度指令绝对值 ≥ 0.20 rad/s。横移要求横向速度指令绝对值 ≥ 0.10 m/s 且不小于纵向速度指令绝对值。两条件同时成立时，按原地转向计一次。专项地形保留 15% 静止指令，运动指令中各预留 10% 给纯转向、纯横移。其他随机指令也按上述条件选择分支。
+允许专项的地块保留 15% 静止指令。其余运动指令中，10% 预留给纯原地转向，10% 预留给纯横移，80% 为一般随机采样。预留转向的偏航角速度绝对值至少为 0.20 rad/s，预留横移的横向速度绝对值至少为 0.10 m/s。执行动作时，分配地块和机身中心所在地块都要允许专项。
+
+[采样器](../../legged_gym/envs/nezha/w1w2_env.py)记录每个环境的指令来源。普通随机指令即使与预留指令的速度完全相同，也只用常规奖励和常规价值。常规表内按指令触发的 `hip_action_smoothness` 仍保留。重采样不会影响上一条指令已执行动作的计分。采样来源只用于训练分支选择，无需修改学生输入或部署接口。
 
 ## 训练方法
 
-从零训练时，以下命令只替换转向和横移专项奖励，其他配置沿用 v8。
+以下命令从零训练，默认与新版 v7 使用相同的采样和任务分配，专项奖励替换为 Genesis。
 
 ```bash
 .venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
@@ -28,8 +30,8 @@ tensorboard --logdir logs/nezha_moe_cts/g12_v2/
 ```
 
 - `--init_from` 保留已学习的动作标准差和训练时钟，重建优化器。使用成熟 v8 检查点通常会直接进入满权重阶段。两路价值的旧 v2 初始化第三路时复制常规价值，v8 会保留三路参数。
-- `--resume` 仅续训本修订，自动恢复存档中的训练选项、环境、优化器和课程。切换训练选项需使用 `--init_from`。旧版 `v8_genesis_nezha`、`v8_genesis_maneuver` 和更早的双价值检查点仍可按原配置回放、评估和导出。
-- 对照实验可用同一 v8 检查点、相同环境数和种子，分别跑 v8、默认 v2、带 `--genesis_training` 的 v2。前两者比较专项奖励，后两者比较 PPO 与域随机化的合并影响。
+- `--resume` 仅续训本修订，自动恢复存档中的训练选项、环境、优化器和课程。切换训练选项需使用 `--init_from`。旧版 `v8_genesis_nezha_raw`、`v8_genesis_nezha`、`v8_genesis_maneuver` 和更早的双价值检查点仍可按原配置回放、评估和导出。
+- 对照实验可用相同的初始化、环境数、预算和种子。新版 v7 与默认 v2 比较专项奖励，v7 与 v8 比较专项触发范围，默认 v2 与带 `--genesis_training` 的 v2 比较全局 PPO 与域随机化的合并影响。
 
 ## 单步奖励尺度
 
@@ -142,7 +144,7 @@ r = 3 × (T + 0.6 k S + 0.8 k A − 0.3 k E) + 0.02
 | `Maneuver/ang_vel_xy_rms` | 全部专项样本，横滚与俯仰角速度向量模长的均方根，rad/s |
 | `Maneuver/task_cap_fraction` | 全部专项样本中任务组达到 1 的比例，范围 0–1 |
 
-这四项按专项实际步数统计，不受回合重置影响。缺少对应样本时跳过该指标。
+这四项仅统计实际进入专项的控制步，不计普通随机指令中的转向和横移。缺少对应样本时跳过该指标。`Value/maneuver/samples` 统计整个批次的专项步数。预留的 20% 以允许专项地形上的运动指令抽样次数为分母，整批控制步中专项所占的比例还会受到地形分布、静止指令和回合长度影响。
 
 - 按 `ordinary`、`high_platform`、`maneuver` 查看 `Reward/<任务>/step_mean`、`step_std`、`zero_fraction`。这些指标按该任务的真实采样步数计算，在超时价值补偿前采集。
 - 联合观察 `Value/<任务>/samples`、`raw_advantage_std`、`return_std` 和 `Loss/value_<任务>`，三路独立价值仍共享策略更新。楼梯事件可能放大常规方差。

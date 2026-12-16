@@ -20,6 +20,7 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
     grade_before_resampling = True
     refresh_kinematics_after_callback = False
     _tilt_rate_state = None
+    _reserved_velocity = None
     compute_reward = LeggedRobot.compute_reward
     update_command_curriculum = LeggedRobot.update_command_curriculum
     _push_robots = LeggedRobot._push_robots
@@ -151,6 +152,8 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         if not (0. <= turn and 0. <= lateral and turn + lateral <= 1.):
             raise ValueError("turn_in_place_ratio and lateral_ratio must be nonnegative and sum to at most 1")
         if not (turn or lateral) or cfg.standing_env_ratio == 1.:
+            if self._reserved_velocity is not None:
+                self._reserved_velocity[ids] = 0.
             return
         # MixedCourse already excludes platforms. Reuse the standing draw so the
         # original random commands and subsequent stair/platform draws stay intact.
@@ -160,6 +163,15 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         elif self.stair_course is not None:
             moving.masked_fill_(self.stair_course.is_stair[ids], -1.)
         velocities = self.commands[ids, :3]
+        reserved = None
+        if getattr(cfg, "maneuver_reserved_only", False):
+            # Record the actual draw, including when a random command happens to
+            # equal a reserved one. No additional random numbers or policy inputs.
+            reserved = torch.zeros_like(draw, dtype=torch.bool)
+            if self._reserved_velocity is None:
+                # A rollout can allocate this buffer before a reset outside inference mode.
+                with torch.inference_mode(False):
+                    self._reserved_velocity = torch.zeros_like(self.commands[:, :3])
         for start, ratio, axis, name, minimum in (
             (0., turn, 2, "ang_vel_yaw", getattr(cfg, "maneuver_turn_min_yaw", .25)),
             (turn, lateral, 1, "lin_vel_y", getattr(cfg, "maneuver_lateral_min_speed", .20)),
@@ -167,6 +179,8 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             if not ratio:
                 continue
             mask = (moving >= start) & (moving < start + ratio)
+            if reserved is not None:
+                reserved |= mask
             # The draw within each reserved interval is uniform. Split it in
             # half for equal odds of both signs, even with asymmetric limits.
             u = ((moving - start) / ratio).clamp_(0., 1.)
@@ -185,6 +199,10 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
             velocities.masked_fill_(mask[:, None], 0.)
             velocities[:, axis] = torch.where(mask, speed.clamp_(lo, hi), velocities[:, axis])
         self.commands[ids, :3] = velocities
+        if reserved is not None:
+            # Only nonzero pure commands are reserved. A zero row denotes an
+            # ordinary draw. Saving the velocity also excludes manual overrides.
+            self._reserved_velocity[ids] = torch.where(reserved[:, None], velocities, 0.)
 
     def _commands_due(self):
         due = self.episode_length_buf % int(self.cfg.commands.resampling_time / self.dt) == 0
@@ -203,6 +221,11 @@ class W1W2NezhaEnv(W1W2Rewards, NezhaMoECTSEnv):
         return turn, lateral | turn
 
     def _active_maneuvers(self, command):
+        if getattr(self.cfg.commands, "maneuver_reserved_only", False):
+            if self._reserved_velocity is None:
+                return torch.zeros_like(command)
+            # Leave the command predicate intact for ordinary hip smoothing.
+            command = command & (self.commands[:, :3] == self._reserved_velocity).all(dim=1)
         if self._uses_maneuver_terrain_mask:
             return command & self._maneuver_terrain_mask(slice(None))
         # Archived maneuver checkpoints excluded only stairs and platforms.

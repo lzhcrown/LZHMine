@@ -24,12 +24,16 @@ PLATFORM_V5_EXPERIMENT = "g12_v5"
 PLATFORM_V6_EXPERIMENT = "g12_v6"
 PLATFORM_V7_EXPERIMENT = "g12_v7"
 PLATFORM_V8_EXPERIMENT = "g12_v8"
-# Older v2 runs share the student layout with the new experiment but have two value outputs.
+# Older v2 and v7 runs share the current student layout but have two value outputs.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
     "v6_turn_orientation_maneuver_ang_vel_xy", "v1_genesis_maneuver_gait",
 )
+G12_ARCHIVED_DUAL_REVISIONS = {
+    PLATFORM_V2_EXPERIMENT: G12_V2_DUAL_REVISIONS,
+    PLATFORM_V7_EXPERIMENT: ("v6_maneuver_tilt_high_freq",),
+}
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V1_EXPERIMENT: (
@@ -41,6 +45,7 @@ G12_W1W2_REVISIONS = {
     ),
     PLATFORM_V2_EXPERIMENT: (
         *G12_V2_DUAL_REVISIONS, "v8_genesis_maneuver", "v8_genesis_nezha", "v8_genesis_nezha_raw",
+        "v8_genesis_nezha_raw_reserved",
     ),
     PLATFORM_V3_EXPERIMENT: (
         "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",
@@ -53,7 +58,7 @@ G12_W1W2_REVISIONS = {
         "v4_hip_action_smoothness_rates_0p01", "v4_platform_smoothness_hip_0p01",
     ),
     PLATFORM_V6_EXPERIMENT: ("v5_thigh_calf_smoothness_wheel_0p02",),
-    PLATFORM_V7_EXPERIMENT: ("v6_maneuver_tilt_high_freq",),
+    PLATFORM_V7_EXPERIMENT: (*G12_ARCHIVED_DUAL_REVISIONS[PLATFORM_V7_EXPERIMENT], "v8_reserved_maneuvers"),
     PLATFORM_V8_EXPERIMENT: (
         "v1_three_task_maneuver_critic", "v1_three_task_step_0p15", "three_task_maneuver_smoothing_0p015",
         "three_task_maneuver_thresholds_0p10",
@@ -74,6 +79,7 @@ ARCHIVED_PLATFORM_EXPERIMENTS = {
     # Unversioned checkpoints used the older WF environment and observation schema.
     PLATFORM_V4_EXPERIMENT: (PLATFORM_V4_EXPERIMENT, (None,)),
     PLATFORM_V5_EXPERIMENT: (PLATFORM_V5_EXPERIMENT, (None,)),
+    PLATFORM_V7_EXPERIMENT: (PLATFORM_V7_EXPERIMENT, G12_ARCHIVED_DUAL_REVISIONS[PLATFORM_V7_EXPERIMENT]),
 }
 
 

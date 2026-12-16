@@ -13,7 +13,7 @@ import torch
 from experiments.registry import clone_config, get_experiment
 from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
 from legged_gym.terrains.wf import PLATFORM_TYPES
-from test_cts_checkpoint_restoration import configure_previous_v2
+from test_cts_checkpoint_restoration import configure_previous_v2, configure_previous_v7
 from test_cts_experiments import actual_config_module
 from test_dreamwaq_cts_training_rules import load_classes
 from test_platform_rewards import robot
@@ -24,7 +24,8 @@ ORDINARY_COLUMNS = (["smooth_slope", "rough_slope"] + ["stairs_up"] * 7 + ["stai
                     + ["gravel", "rubble"])
 MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
 ARCHIVED_V2 = "v1_genesis_maneuver_gait"
-THREE_TASKS = ("g12_v2", "g12_v8")
+ARCHIVED_V7 = "v6_maneuver_tilt_high_freq"
+THREE_TASKS = ("g12_v2", "g12_v7", "g12_v8")
 POSTURE_SCALES = {
     "g12_v1": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v2": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
@@ -35,6 +36,7 @@ POSTURE_SCALES = {
     "g12_v5": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v6": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v7": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    ARCHIVED_V7: dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v8": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
 TARGET_HEIGHT = dict.fromkeys(POSTURE_SCALES, .53)
@@ -43,6 +45,8 @@ TARGET_HEIGHT = dict.fromkeys(POSTURE_SCALES, .53)
 def configure_course(cfg, key):
     if key == ARCHIVED_V2:
         configure_previous_v2(cfg)
+    elif key == ARCHIVED_V7:
+        configure_previous_v7(cfg)
     else:
         get_experiment(key).configure_environment(cfg)
 
@@ -178,14 +182,14 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     env = mixed
     expected_ordinary_scales = vars(ordinary.scales).copy()
     platform_scales = platform_v1_reward_scales()
-    if mixed.experiment_key in ("g12_v5", "g12_v6", "g12_v7"):
+    if mixed.experiment_key in ("g12_v5", "g12_v6", ARCHIVED_V7):
         expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01)
         platform_scales["smoothness"] = -.01
     if mixed.experiment_key == ARCHIVED_V2:
         expected_ordinary_scales.update(maneuver_foot_height=.12, maneuver_contact_timing=.08)
-    if mixed.experiment_key == "g12_v7":
+    if mixed.experiment_key == ARCHIVED_V7:
         expected_ordinary_scales.update(maneuver_tilt_high_freq=-.2)
-    if mixed.experiment_key in ("g12_v6", "g12_v7"):
+    if mixed.experiment_key in ("g12_v6", ARCHIVED_V7):
         expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
         platform_scales["collision"] = -1.5
     elif mixed.experiment_key in ("g12_v1", ARCHIVED_V2, "g12_v3", *THREE_TASKS):
@@ -262,13 +266,13 @@ def test_vertical_speed_penalty_is_selected_by_terrain(mixed):
 
 @pytest.mark.parametrize(("mixed", "weight", "fast_stop"), [
     ("g12_v1", -.03, 1.), ("g12_v8", -.03, 1.), ("g12_v2", -.03, 1.), (ARCHIVED_V2, -.02, 1.),
-    ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
+    ("g12_v7", -.03, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
 ], indirect=["mixed"])
 def test_wheel_speed_cost_on_fast_stop_slow_stop_and_turn(mixed, weight, fast_stop):
     env = mixed
     if env.experiment_key in ("g12_v1", *THREE_TASKS):
         assert env.cfg.rewards.wheel_stop_penalty_all_speeds is False
-    if env.experiment_key == "g12_v8":
+    if env.experiment_key in ("g12_v7", "g12_v8"):
         assert env.cfg.rewards.maneuver_scales["wheel_vel_penalty"] == weight
     env.commands.zero_()
     env.commands[2, 2] = .5
@@ -346,7 +350,7 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
         }
         total_cost = [-2., 3 * upper_body - 3., -4.5]
     else:
-        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v6", "g12_v7") else [-2., -5., -3.]
+        total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v6", ARCHIVED_V7) else [-2., -5., -3.]
         expected = {"collision": total_cost}
     for name, cost in expected.items():
         torch.testing.assert_close(env.episode_sums[name] / env.dt, torch.tensor(cost))
@@ -409,6 +413,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     None, "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
     "v6_turn_orientation_maneuver_ang_vel_xy", ARCHIVED_V2, "v8_genesis_maneuver", "v8_genesis_nezha",
+    "v8_genesis_nezha_raw",
 ])
 def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
@@ -422,7 +427,7 @@ def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
         validate_experiment_revision(env_key, checkpoint)
     if old_revision is not None:
         validate_experiment_revision(env_key, checkpoint, allow_archived=True)
-    run["experiment_revision"] = "v8_genesis_nezha_raw"
+    run["experiment_revision"] = "v8_genesis_nezha_raw_reserved"
     validate_experiment_revision(env_key, checkpoint)
 
 
@@ -584,6 +589,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 @pytest.mark.parametrize(("mixed", "regional_costs", "smooth_ordinary", "smooth_platform", "rate_ordinary", "rate_platform"), [
     (ARCHIVED_V2, {"hip_action_smoothness": 16 * -.01}, -.01, -.015, -.01, -.015),
     ("g12_v2", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
+    ("g12_v7", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v8", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
@@ -740,7 +746,7 @@ def prepare_tilt_reward(env, commands):
     env._prepare_reward_function()
 
 
-@pytest.mark.parametrize("mixed", ["g12_v7"], indirect=True)
+@pytest.mark.parametrize("mixed", [ARCHIVED_V7], indirect=True)
 def test_tilt_reward_uses_executed_command_ordinary_terrain_and_per_env_resets(mixed):
     env = mixed
     prepare_tilt_reward(env, [
@@ -782,7 +788,7 @@ def test_tilt_reward_uses_executed_command_ordinary_terrain_and_per_env_resets(m
     assert abs(env.episode_sums["maneuver_tilt_high_freq"][2]) < 1e-10
 
 
-@pytest.mark.parametrize("mixed", ["g12_v7"], indirect=True)
+@pytest.mark.parametrize("mixed", [ARCHIVED_V7], indirect=True)
 def test_tilt_filter_rejects_slow_motion_and_passes_fast_oscillation(mixed):
     env = mixed
     prepare_tilt_reward(env, [(0., .4, 0.)] * 3)

@@ -199,6 +199,65 @@ def configure_previous_v2(cfg):
         initial_scale=.5, ramp_steps=24000)
 
 
+def configure_previous_v7(cfg):
+    """Recreate the archived dual-value v7 with the high-frequency tilt penalty."""
+    get_experiment("g12_v6").configure_environment(cfg)
+    cfg.rewards.scales.maneuver_tilt_high_freq = -.2
+    cfg.rewards.maneuver_tilt_cutoff_hz = 3.
+
+
+def test_v7_tilt_checkpoint_replays_original_settings_and_can_initialize_reserved_training(
+        actual_config_module, cpu_task_registry, monkeypatch, tmp_path):
+    import torch
+    from experiments.registry import validate_archived_checkpoint
+    from legged_gym.scripts.export_nezha_moe_cts import export
+    from test_high_platform_training import CpuPlatformEnv
+
+    group = get_experiment("g12_v7")
+    previous = clone_config(actual_config_module.NezhaMoECTSCfg())
+    configure_previous_v7(previous)
+    current = clone_config(actual_config_module.NezhaMoECTSCfg())
+    group.configure_environment(current)
+    settings = dict(runner_config(), seed=42)
+    settings["policy"].update(group.POLICY)
+    settings["runner"].update(group.RUNNER)
+    path = tmp_path / "tilt.pt"
+    target = train_namespace(settings, path)
+    settings["policy"]["critic_task_count"] = 2
+    settings["runner"]["experiment_revision"] = "v6_maneuver_tilt_high_freq"
+    source = MoECTSOnPolicyRunner(CpuPlatformEnv(previous), settings)
+    source.save(path)
+
+    checkpoint = load_cts_checkpoint(path)
+    validate_archived_checkpoint(group.KEY, checkpoint)
+    replay = copy.deepcopy(current)
+    cpu_task_registry.restore_environment_config(replay, checkpoint["environment_config"])
+    assert config_dict(cpu_task_registry, replay) == config_dict(cpu_task_registry, previous)
+    assert not hasattr(replay.commands, "maneuver_reserved_only")
+    assert replay.rewards.scales.maneuver_tilt_high_freq == -.2
+    student = tmp_path / "student.pt"
+    export(SimpleNamespace(checkpoint=path, output=student, run=None),
+           expected_policy=group.POLICY, experiment_key=group.KEY)
+    assert torch.jit.load(str(student)).get_critic_task_count() == 2
+
+    monkeypatch.setattr(sys.modules[type(cpu_task_registry).__module__], "parse_sim_params", lambda *_: None)
+    cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, current, target)
+    with pytest.raises(ValueError, match="earlier revision"):
+        cpu_task_registry.make_env(group.TASK_NAME, args=restore_args("resume", path))
+    args = restore_args("init_from", path)
+    env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
+    warm, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
+    assert warm.cfg["experiment_revision"] == "v8_reserved_maneuvers"
+    assert env.cfg.commands.maneuver_reserved_only
+    assert not hasattr(env.cfg.rewards.scales, "maneuver_tilt_high_freq")
+    assert warm.policy_config["critic_task_count"] == 3
+    for suffix in ("weight", "bias"):
+        key = "critic.moe.experts.experts." + suffix
+        old = source.alg.actor_critic.state_dict()[key].unflatten(0, (-1, 2))
+        new = warm.alg.actor_critic.state_dict()[key].unflatten(0, (-1, 3))
+        torch.testing.assert_close(new, old[:, [0, 1, 0]])
+
+
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v1", "v3_slope_maneuver_ordinary_smoothing_0p01"),
     ("g12_v1", "v8_matched_rewards_dual_critic"),
@@ -285,8 +344,13 @@ def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, c
     assert config_dict(cpu_task_registry, target) == saved
 
 
-def test_normalized_v2_snapshot_replays_and_exports_but_warm_starts_with_raw_rewards(
-        actual_config_module, cpu_task_registry, monkeypatch, tmp_path):
+@pytest.mark.parametrize(("revision", "adapter"), [
+    ("v8_genesis_nezha", "nezha"),
+    ("v8_genesis_nezha_raw", "nezha_raw"),
+])
+def test_v2_snapshot_replays_and_exports_but_warm_starts_with_reserved_maneuvers(
+        actual_config_module, cpu_task_registry, monkeypatch, tmp_path, revision, adapter):
+    import torch
     from legged_gym.scripts.export_nezha_moe_cts import export
     from test_cts_runner import assert_nested_equal
     from test_g12_v2_genesis import restore_normalized
@@ -296,22 +360,28 @@ def test_normalized_v2_snapshot_replays_and_exports_but_warm_starts_with_raw_rew
     current = clone_config(actual_config_module.NezhaMoECTSCfg())
     group.configure_environment(current)
     previous = copy.deepcopy(current)
-    restore_normalized(previous)
+    if adapter == "nezha":
+        restore_normalized(previous)
+    else:
+        del previous.commands.maneuver_reserved_only
     settings = dict(runner_config(), seed=42)
     settings["policy"].update(group.POLICY)
     settings["runner"].update(group.RUNNER)
-    path = tmp_path / "normalized.pt"
+    path = tmp_path / (revision + ".pt")
     target = train_namespace(settings, path)
-    settings["runner"]["experiment_revision"] = "v8_genesis_nezha"
+    settings["runner"]["experiment_revision"] = revision
     source = MoECTSOnPolicyRunner(CpuPlatformEnv(previous), settings)
     source.save(path)
 
     replay = copy.deepcopy(current)
     cpu_task_registry.restore_environment_config(replay, load_cts_checkpoint(path)["environment_config"])
-    assert replay.rewards.genesis_maneuver == previous.rewards.genesis_maneuver
-    assert replay.rewards.genesis_maneuver["adapter"] == "nezha"
-    export(SimpleNamespace(checkpoint=path, output=tmp_path / "student.pt", run=None),
+    assert config_dict(cpu_task_registry, replay) == config_dict(cpu_task_registry, previous)
+    assert not hasattr(replay.commands, "maneuver_reserved_only")
+    assert replay.rewards.genesis_maneuver["adapter"] == adapter
+    student = tmp_path / "student.pt"
+    export(SimpleNamespace(checkpoint=path, output=student, run=None),
            expected_policy=group.POLICY, experiment_key=group.KEY)
+    assert torch.jit.load(str(student)).get_critic_task_count() == 3
 
     monkeypatch.setattr(sys.modules[type(cpu_task_registry).__module__], "parse_sim_params", lambda *_: None)
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, current, target)
@@ -320,7 +390,8 @@ def test_normalized_v2_snapshot_replays_and_exports_but_warm_starts_with_raw_rew
     args = restore_args("init_from", path)
     env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
     warm, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    assert warm.cfg["experiment_revision"] == "v8_genesis_nezha_raw"
+    assert warm.cfg["experiment_revision"] == "v8_genesis_nezha_raw_reserved"
+    assert warm.env.cfg.commands.maneuver_reserved_only is True
     assert warm.env.cfg.rewards.genesis_maneuver == current.rewards.genesis_maneuver
     assert warm.env.cfg.rewards.genesis_maneuver["adapter"] == "nezha_raw"
     assert_nested_equal(warm.alg.actor_critic.state_dict(), source.alg.actor_critic.state_dict())

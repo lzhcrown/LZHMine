@@ -1,1 +1,1 @@
-"""Nezha mixed W1W2 and high-platform training."""
+"""G12 v8 comparison with the maneuver task restricted to dedicated samples."""
