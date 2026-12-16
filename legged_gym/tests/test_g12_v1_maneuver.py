@@ -6,14 +6,14 @@ import torch
 
 from legged_gym.terrains.w1w2_stair_course import StairCourse
 from test_cts_experiments import actual_config_module
-from test_g12_v2_course import mixed, mixed_map_builder
+from test_g12_v2_course import ARCHIVED_V2, mixed, mixed_map_builder
 from test_platform_rewards import robot
 from test_w1w2_training import env
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v1", "g12_v2"], indirect=True)
-STEP_REWARD = {"g12_v1": .15, "g12_v2": .04}
-SWING_CONTACT_SCALE = {"g12_v1": .20, "g12_v2": .25}
+pytestmark = pytest.mark.parametrize("mixed", ["g12_v1", ARCHIVED_V2], indirect=True)
+STEP_REWARD = {"g12_v1": .15, ARCHIVED_V2: .04}
+SWING_CONTACT_SCALE = {"g12_v1": .20, ARCHIVED_V2: .25}
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def course(mixed):
     e.reset_buf = torch.zeros(3, dtype=torch.bool)
     e.rew_buf = torch.zeros(3)
     terms = ("maneuver_step", "wheel_contact_loss", "maneuver_ang_vel_xy", "maneuver_orientation")
-    if e.experiment_key == "g12_v2":
+    if e.experiment_key == ARCHIVED_V2:
         terms += ("maneuver_foot_height", "maneuver_contact_timing")
     e.reward_scales = {key: getattr(e.cfg.rewards.scales, key) for key in terms}
     e.platform_scales = {"tracking_lin_vel": 3. * e.dt}
@@ -141,7 +141,7 @@ def test_identical_strafing_step_gets_ordinary_stair_cost_and_slope_maneuver_rew
     torch.testing.assert_close(sums["wheel_contact_loss"], -.02 * torch.tensor([scale, 1., scale]))
     for name in ("maneuver_orientation", "maneuver_ang_vel_xy"):
         assert sums[name][0] < 0 and sums[name][1] == 0 and sums[name][2] < 0
-    if e.experiment_key == "g12_v2":
+    if e.experiment_key == ARCHIVED_V2:
         assert sums["maneuver_foot_height"][0] > 0 and sums["maneuver_foot_height"][2] > 0
         assert sums["maneuver_foot_height"][1] == sums["maneuver_contact_timing"][1] == 0
 

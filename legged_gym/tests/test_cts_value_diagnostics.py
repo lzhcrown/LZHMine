@@ -35,6 +35,8 @@ def test_pre_update_task_value_statistics_use_pre_step_terrain_and_environment_o
             labels = (self.ids if task_count == 3 or dual_control else self.high_platform_mask).clone()
             result = super().step(actions)
             rewards = self.env_ids.float() + self.common_step_counter + labels * 10
+            rewards[self.env_ids % 4 == 0] = 0.
+            rewards[self.env_ids == 1] = -.016
             self.labels.append(labels)
             self.targets.append(rewards)
             self.ids.copy_((self.env_ids + self.common_step_counter) % 3)
@@ -67,9 +69,14 @@ def test_pre_update_task_value_statistics_use_pre_step_terrain_and_environment_o
         torch.testing.assert_close(runner.alg.storage.task_ids, labels[:, runner.alg.env_order])
     for i, name in enumerate(names):
         y = targets[labels == i]
+        std = y.std(unbiased=False).item()
         if task_count == 3 or dual_control:
             assert events.Scalars(f"Reward/{name}/step_mean")[0].value == pytest.approx(y.mean().item())
-        std = y.std(unbiased=False).item()
+            assert events.Scalars(f"Reward/{name}/step_std")[0].value == pytest.approx(std)
+            zeros = (y == 0).float().mean().item()
+            assert events.Scalars(f"Reward/{name}/zero_fraction")[0].value == pytest.approx(zeros)
+        else:
+            assert not any(tag.startswith(f"Reward/{name}/") for tag in events.Tags()["scalars"])
         for metric, expected in {
             "samples": y.numel(), "return_mean": y.mean().item(), "return_std": std,
             "raw_advantage_mean": y.mean().item(), "raw_advantage_std": std,
@@ -84,7 +91,10 @@ def test_task_value_statistics_omit_undefined_ratios_and_absent_tasks():
     storage.returns.fill_(1.0)
     storage.values.fill_(0.25)
     labels = torch.zeros_like(storage.returns[..., 0], dtype=torch.bool)
-    metrics = runner._task_value_metrics(labels)
+    metrics = runner._task_value_metrics(labels, torch.zeros_like(storage.returns[..., 0]))
+    assert metrics["Reward/ordinary/step_std"] == 0.
+    assert metrics["Reward/ordinary/zero_fraction"] == 1.
+    assert not any(key.startswith("Reward/high_platform/") for key in metrics)
     assert metrics["Value/ordinary/raw_advantage_mean"] == 0.75
     assert metrics["Value/ordinary/return_std"] == 0.0
     assert "Value/ordinary/explained_variance" not in metrics

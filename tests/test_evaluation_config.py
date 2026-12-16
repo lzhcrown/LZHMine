@@ -5,6 +5,7 @@ import tempfile
 
 import pytest
 
+from experiments.common import inference_experiment_config
 from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment, validate_experiment_revision
 from legged_gym.evaluation.config import parse_args, resolve_checkpoint, configure_evaluation, protocol_dict
 
@@ -42,15 +43,22 @@ def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iterati
     assert resolve_checkpoint(args, args.group) == path
 
 
-@pytest.mark.parametrize('revision', [
-    'w1w2_platform', 'v5_thigh_calf_smoothness_wheel_0p02', 'v6_turn_orientation_maneuver_ang_vel_xy',
+@pytest.mark.parametrize(('revision', 'value_heads'), [
+    ('w1w2_platform', 2), ('v5_thigh_calf_smoothness_wheel_0p02', 2),
+    ('v6_turn_orientation_maneuver_ang_vel_xy', 2), ('v1_genesis_maneuver_gait', 2),
+    ('v8_genesis_maneuver', 3), ('v8_genesis_nezha', 3),
 ])
-def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(revision):
+def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(revision, value_heads):
     runner = {'experiment_key': 'g12_v2', 'experiment_revision': revision}
     checkpoint = {'train_config': {'runner': runner}}
     with pytest.raises(ValueError, match='earlier revision'):
         validate_experiment_revision('g12_v2', checkpoint)
     validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
+    group = get_experiment('g12_v2')
+    task, archived_policy = inference_experiment_config('g12_v2', checkpoint)
+    assert task == group.TASK_NAME
+    assert archived_policy == dict(group.POLICY, critic_task_count=value_heads)
+    assert group.POLICY['critic_task_count'] == 3
     for other_group in ('g12_v3', 'g12_v6', 'g12_v8'):
         with pytest.raises(ValueError):
             validate_experiment_revision(other_group, checkpoint, allow_archived=True)

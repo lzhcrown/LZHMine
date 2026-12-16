@@ -1,7 +1,8 @@
 """Shared CTS experiment setup and entry points with lazy runtime imports."""
 
 from experiments.registry import (
-    G12_V4_ABLATION_KEYS, PLATFORM_V1_EXPERIMENT, export_path, get_experiment, validate_experiment_revision,
+    G12_V2_DUAL_REVISIONS, G12_V4_ABLATION_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
+    export_path, get_experiment, validate_experiment_revision,
 )
 from legged_gym.scripts._bootstrap import configure_runtime
 
@@ -18,6 +19,8 @@ def inference_experiment_config(key, checkpoint, expected_policy=None):
     if key == PLATFORM_V1_EXPERIMENT and revision is None:
         # Unversioned v1 used a WF map and two critic outputs, without a height command.
         return get_experiment("g7_all_moe").TASK_NAME, expected_policy
+    if key == PLATFORM_V2_EXPERIMENT and revision in G12_V2_DUAL_REVISIONS:
+        return experiment.TASK_NAME, dict(expected_policy, critic_task_count=2)
     if key in G12_V4_ABLATION_KEYS and revision is None:
         # G0–G6 originally shared the unmodified G7 WF environment and had one value output.
         return get_experiment("g7_all_moe").TASK_NAME, dict(expected_policy, critic_task_count=1)

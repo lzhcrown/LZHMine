@@ -307,14 +307,21 @@ class MoECTSOnPolicyRunner:
             metrics[prefix + "samples"] = targets.numel()
             if not targets.numel():
                 continue
-            if step_rewards is not None:
-                metrics["Reward/" + name + "/step_mean"] = step_rewards[mask].mean().item()
             raw_advantages = targets - storage.values[..., 0][mask]
             target_std, target_mean = torch.std_mean(targets, unbiased=False)
             adv_std, adv_mean = torch.std_mean(raw_advantages, unbiased=False)
             rmse = raw_advantages.square().mean().sqrt()
-            target_std, target_mean, adv_std, adv_mean, rmse = torch.stack(
-                (target_std, target_mean, adv_std, adv_mean, rmse)).tolist()
+            stats = [target_std, target_mean, adv_std, adv_mean, rmse]
+            if step_rewards is not None:
+                rewards = step_rewards[mask]
+                step_std, step_mean = torch.std_mean(rewards, unbiased=False)
+                stats.extend((step_mean, step_std, (rewards == 0).float().mean()))
+            # Transfer reward and value statistics together, once per populated task.
+            target_std, target_mean, adv_std, adv_mean, rmse, *reward_stats = torch.stack(stats).tolist()
+            if reward_stats:
+                reward_prefix = "Reward/" + name + "/"
+                for key, value in zip(("step_mean", "step_std", "zero_fraction"), reward_stats):
+                    metrics[reward_prefix + key] = value
             metrics[prefix + "return_mean"] = target_mean
             metrics[prefix + "return_std"] = target_std
             metrics[prefix + "raw_advantage_mean"] = adv_mean
@@ -350,6 +357,8 @@ class MoECTSOnPolicyRunner:
         metrics.update(self._platform_outcome_metrics(platform_outcomes))
         metrics.update(self._recovery_outcome_metrics(recovery_outcomes))
         metrics.update(self._terrain_metrics())
+        if hasattr(self.env, "pop_rollout_metrics"):
+            metrics.update(self.env.pop_rollout_metrics())
         metrics.update({
             "Perf/fps": self.num_steps_per_env * self.env.num_envs / max(collected + learned, 1e-8),
             "Perf/collection_seconds": collected,

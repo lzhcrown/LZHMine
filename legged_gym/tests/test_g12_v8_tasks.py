@@ -21,7 +21,10 @@ def prepare(e):
     e.platform_scales = {k: v * e.dt for k, v in e.cfg.rewards.platform_scales.items()}
     e._prepare_reward_function()
     assert len(e.reward_names) == len(set(e.reward_names))
-    assert e.maneuver_steps.gait is None
+    if e.experiment_key == "g12_v2":
+        assert e.maneuver_steps is None and e.genesis_maneuver is not None
+    else:
+        assert e.maneuver_steps.gait is None
 
 
 def test_live_tasks_on_all_columns_and_after_leaving_a_tile(map_env):
@@ -103,6 +106,8 @@ def make_course(e):
     e.measured_heights = torch.zeros(n, 187)
     e.feet_pos = torch.zeros(n, 4, 3)
     e.feet_pos[:, :, 2] = .11
+    e.dof_vel_limits = torch.tensor([12., 12., 8., 47.] * 4)
+    e.torque_limits = torch.tensor([150., 150., 225., 56.] * 4)
     e.wheel_indices = [3, 7, 11, 15]
     e.wheel_body_indices = torch.tensor([6, 10, 14, 16])
     e.trunk_body_index = 2

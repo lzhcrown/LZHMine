@@ -11,16 +11,22 @@ from legged_gym.terrains.wf import PLATFORM_TYPES
 
 
 class MixedCourseNezhaEnv(W1W2NezhaEnv):
-    # Each task floors the summed reward, with no cap on individual terms.
+    # Ordinary and platform totals use the G12 floor. Genesis replaces only active steps.
     maneuver_steps = None
     maneuver_scales = None
     maneuver_overrides = None
+    genesis_maneuver = None
     clip_ordinary_reward_terms = False
 
     def get_critic_task_ids(self):
         if self.maneuver_scales is None:
             raise ValueError("Three task values require a maneuver reward table")
         return self.get_reward_task_ids()
+
+    def pop_rollout_metrics(self):
+        if getattr(self.genesis_maneuver, "raw", False):
+            return self.genesis_maneuver.pop_rollout_metrics()
+        return {}
 
     def get_reward_task_ids(self):
         """Current reward groups, used only for diagnostics in the dual-value control."""
@@ -35,7 +41,11 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def _nonplatform_scale(self, name):
         ordinary = self.reward_scales.get(name, 0.)
-        if self.maneuver_scales is not None:
+        if self.genesis_maneuver is not None:
+            # The Genesis mixer owns the entire maneuver reward. Identically named
+            # terms in its registry have different formulas and units.
+            maneuver = 0.
+        elif self.maneuver_scales is not None:
             maneuver = self.maneuver_scales.get(name, 0.)
         elif self.maneuver_overrides is not None:
             maneuver = self.maneuver_overrides.get(name, ordinary)
@@ -57,6 +67,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         self.commands = self._executed_commands
         try:
             NezhaRobot.compute_reward(self)
+            if self.genesis_maneuver is not None:
+                self.genesis_maneuver.update(self)
         finally:
             self.commands = next_commands
 
@@ -64,6 +76,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         super().reset_idx(ids)
         if self.maneuver_steps is not None and len(ids):
             self.maneuver_steps.reset(ids, self.extras["episode"])
+        if self.genesis_maneuver is not None and len(ids):
+            self.genesis_maneuver.reset(ids, self.extras["episode"])
 
     @property
     def _uses_m20_posture(self):
@@ -141,11 +155,23 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
     def update_command_curriculum(self, ids):
         ordinary = ids[~self.high_platform_mask[ids]]
         if len(ordinary):
-            super().update_command_curriculum(ordinary)
+            if self.genesis_maneuver is None:
+                return super().update_command_curriculum(ordinary)
+            # The v8 command curriculum measures tracking on every non-platform
+            # step, including turns. Keep its measurement out of PPO and logging.
+            sums = self.episode_sums
+            self.episode_sums = dict(sums, tracking_lin_vel=self.genesis_maneuver.tracking_sum)
+            try:
+                super().update_command_curriculum(ordinary)
+            finally:
+                self.episode_sums = sums
 
     def _prepare_reward_function(self):
         maneuver = getattr(self.cfg.rewards, "maneuver_scales", None)
         overrides = getattr(self.cfg.rewards, "maneuver_overrides", None)
+        genesis = getattr(self.cfg.rewards, "genesis_maneuver", None)
+        if genesis is not None and maneuver is None:
+            raise ValueError("Genesis requires a dedicated maneuver reward table")
         if maneuver is not None and overrides is not None:
             raise ValueError("Use either a separate maneuver table or ordinary reward overrides")
         if overrides is not None:
@@ -155,7 +181,16 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
                 if name.startswith("maneuver_") and name in self.reward_scales:
                     self.reward_scales[name] = self.reward_scales.pop(name)
         super()._prepare_reward_function()
-        if maneuver is not None:
+        if genesis is not None:
+            from legged_gym.terrains.genesis_maneuver import GenesisManeuverRewards, ReferenceGenesisRewards
+            self.maneuver_scales = maneuver.copy()
+            if "adapter" not in genesis:  # v8_genesis_maneuver snapshot
+                self.genesis_maneuver = ReferenceGenesisRewards(self)
+            elif genesis["adapter"] in ("nezha", "nezha_raw"):
+                self.genesis_maneuver = GenesisManeuverRewards(self)
+            else:
+                raise ValueError("Unknown Genesis reward adapter")
+        elif maneuver is not None:
             self.maneuver_scales = {k: v * self.dt for k, v in maneuver.items() if v != 0.}
             self._register_extra_terms(self.maneuver_scales)
         if overrides is not None:

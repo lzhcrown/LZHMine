@@ -25,6 +25,9 @@ def train(args, task_name="nezha_cts_g1_student_moe"):
     env, env_cfg = task_registry.make_env(name=args.task, args=args)
     runner, cfg = task_registry.make_alg_runner(env, name=args.task, args=args)
     print("Experiment={} | Task={}".format(getattr(cfg.runner, "experiment_key", "legacy"), args.task))
+    if getattr(cfg.runner, "genesis_training", False):
+        print("Genesis training | PPO lr={} | Value coefficient={} | Nezha domain randomization".format(
+            runner.alg.learning_rate, runner.alg.value_loss_coef))
     if runner.alg.actor_critic.student_frozen_terrain:
         teacher_map = "frozen pretrained encoder" if runner.alg.actor_critic.teacher_frozen_terrain else "jointly trained attention"
         print("Student terrain=frozen pretrained encoder | Teacher terrain={} | Stage 1 source={}".format(
@@ -73,6 +76,9 @@ def training_args():
                  "When transferring a shared critic to independent task critics, both task critics start fresh."},
         {"name": "--from_scratch", "action": "store_true", "default": False,
          "help": "Start training from fresh parameters."},
+        {"name": "--genesis_training", "action": "store_true", "default": False,
+         "help": "G12 v2 only. Apply Genesis PPO and domain randomization to all training tasks. "
+                 "Resuming automatically restores the saved settings."},
     ])
     args.headless = args.headless or not args.viewer
     return args

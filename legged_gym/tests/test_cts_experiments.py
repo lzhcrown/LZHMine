@@ -312,20 +312,6 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         action_rate=-.01, smoothness=-.01, collision_trunk=-1.8, collision_hip=-1.8)
     assert config_dict(cpu_task_registry, platform_env) == expected_v1
     assert platform_train.runner.experiment_revision == "dual_maneuver_thresholds_0p10"
-    expected_v2 = copy.deepcopy(expected_v1)
-    for field in MANEUVER_THRESHOLDS:
-        del expected_v2["commands"][field]
-    del expected_v2["rewards"]["maneuver_overrides"]
-    expected_v2["rewards"]["platform_scales"].update(action_rate=-.015, smoothness=-.015)
-    expected_v2["rewards"]["maneuver_contact_loss_scale"] = .25
-    expected_v2["rewards"]["scales"].update(
-        lin_vel_z=-.8, action_rate=-.01, smoothness=-.01, wheel_vel_penalty=-.02, maneuver_orientation=-.05,
-        maneuver_ang_vel_xy=-.03, maneuver_step=.04, maneuver_foot_height=.12, maneuver_contact_timing=.08)
-    expected_v2["rewards"]["maneuver_gait"] = dict(
-        frequency_hz=1.25, swing_time_s=.16, height_m=.035, height_sigma_m=.015,
-        initial_scale=.5, ramp_steps=24000)
-    assert config_dict(cpu_task_registry, mixed_env) == expected_v2
-    assert mixed_train.runner.experiment_revision == "v1_genesis_maneuver_gait"
     v8_env, v8_train = cpu_task_registry.get_cfgs(v8_task)
     expected_v8 = copy.deepcopy(expected_v1)
     # V1 keeps conditional rewards under the ordinary value. V8 materializes
@@ -340,8 +326,17 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert config_dict(cpu_task_registry, v8_train.policy) == dict(
         config_dict(cpu_task_registry, platform_train.policy), critic_task_count=3)
     assert config_dict(cpu_task_registry, v8_train.algorithm) == config_dict(cpu_task_registry, platform_train.algorithm)
-    assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v3_train.policy)
-    assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v3_train.algorithm)
+    # Only the maneuver table and its implementation parameters differ from v8.
+    v2 = config_dict(cpu_task_registry, mixed_env)
+    genesis = v2["rewards"].pop("genesis_maneuver")
+    scales = v2["rewards"].pop("maneuver_scales")
+    assert set(scales) == {term for layer in genesis["layers"].values() for term in layer}
+    assert scales != maneuver
+    del expected_v8["rewards"]["maneuver_scales"]
+    assert v2 == expected_v8
+    assert mixed_train.runner.experiment_revision == "v8_genesis_nezha_raw"
+    assert config_dict(cpu_task_registry, mixed_train.policy) == config_dict(cpu_task_registry, v8_train.policy)
+    assert config_dict(cpu_task_registry, mixed_train.algorithm) == config_dict(cpu_task_registry, v8_train.algorithm)
     assert config_dict(cpu_task_registry, v3_train.policy) == config_dict(cpu_task_registry, platform_train.policy)
     assert config_dict(cpu_task_registry, v3_train.algorithm) == config_dict(cpu_task_registry, platform_train.algorithm)
     for kind in ("platform_pit", "platform_block"):
@@ -487,6 +482,7 @@ def test_latest_resolution_stays_inside_selected_experiment(
     ("g12_v2", "v4_thigh_calf_smoothness_wheel_0p02"),
     ("g12_v2", "v5_thigh_calf_smoothness_wheel_0p02"),
     ("g12_v2", "v6_turn_orientation_maneuver_ang_vel_xy"),
+    ("g12_v2", "v1_genesis_maneuver_gait"),
     ("g12_v3", "m20_posture"), ("g12_v3", "m20_posture_run_still_0p1"),
     ("g12_v3", "v5_stop_smoothing_0p15"), ("g12_v3", "v5_stop_all_speeds_0p04"),
     ("g12_v3", "v5_stop_platform_body_collision"),

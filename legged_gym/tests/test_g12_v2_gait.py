@@ -1,4 +1,4 @@
-"""CPU trajectories through the same action snapshot, step state and reward sum as training."""
+"""Replay CPU trajectories using the archived v2 four-beat gait and touchdown rewards."""
 import math
 from types import SimpleNamespace
 
@@ -7,9 +7,10 @@ import torch
 
 from legged_gym.terrains.maneuver_gait import ManeuverGait
 from test_g12_v1_maneuver import actual_config_module, course, env, mixed, robot, tick
+from test_g12_v2_course import ARCHIVED_V2
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v2"], indirect=True)
+pytestmark = pytest.mark.parametrize("mixed", [ARCHIVED_V2], indirect=True)
 HEIGHT = "maneuver_foot_height"
 TIMING = "maneuver_contact_timing"
 

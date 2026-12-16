@@ -189,6 +189,16 @@ def configure_previous_v1(cfg):
         maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03, maneuver_step=.04)
 
 
+def configure_previous_v2(cfg):
+    """Recreate the last dual-value v2 (v1_genesis_maneuver_gait) for replay tests."""
+    configure_previous_v1(cfg)
+    cfg.rewards.scales.maneuver_foot_height = .12
+    cfg.rewards.scales.maneuver_contact_timing = .08
+    cfg.rewards.maneuver_gait = dict(
+        frequency_hz=1.25, swing_time_s=.16, height_m=.035, height_sigma_m=.015,
+        initial_scale=.5, ramp_steps=24000)
+
+
 @pytest.mark.parametrize(("key", "revision"), [
     ("g12_v1", "v3_slope_maneuver_ordinary_smoothing_0p01"),
     ("g12_v1", "v8_matched_rewards_dual_critic"),
@@ -245,11 +255,13 @@ def configure_archived_v2(cfg):
 @pytest.mark.parametrize("revision", [
     "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
-    "v6_turn_orientation_maneuver_ang_vel_xy",
+    "v6_turn_orientation_maneuver_ang_vel_xy", "v1_genesis_maneuver_gait",
 ])
 def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, cpu_task_registry, revision):
     old = clone_config(actual_config_module.NezhaMoECTSCfg())
-    if revision == "m20_posture_1p2":
+    if revision == "v1_genesis_maneuver_gait":
+        configure_previous_v2(old)
+    elif revision == "m20_posture_1p2":
         configure_archived_v2(old)
     elif revision == "v6_turn_orientation_maneuver_ang_vel_xy":
         get_experiment("g12_v6").configure_environment(old)
@@ -265,12 +277,53 @@ def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, c
     saved = config_dict(cpu_task_registry, old)
     target = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment("g12_v2").configure_environment(target)
-    assert target.rewards.maneuver_gait
-    assert target.rewards.scales.maneuver_foot_height == .12
-    assert target.rewards.scales.maneuver_contact_timing == .08
-    assert target.rewards.scales.maneuver_step == .04
+    assert target.rewards.genesis_maneuver and target.rewards.maneuver_scales
+    assert not hasattr(target.rewards, "maneuver_gait")
     cpu_task_registry.restore_environment_config(target, saved)
+    assert not hasattr(target.rewards, "genesis_maneuver")
+    assert not hasattr(target.rewards, "maneuver_scales")
     assert config_dict(cpu_task_registry, target) == saved
+
+
+def test_normalized_v2_snapshot_replays_and_exports_but_warm_starts_with_raw_rewards(
+        actual_config_module, cpu_task_registry, monkeypatch, tmp_path):
+    from legged_gym.scripts.export_nezha_moe_cts import export
+    from test_cts_runner import assert_nested_equal
+    from test_g12_v2_genesis import restore_normalized
+    from test_high_platform_training import CpuPlatformEnv
+
+    group = get_experiment("g12_v2")
+    current = clone_config(actual_config_module.NezhaMoECTSCfg())
+    group.configure_environment(current)
+    previous = copy.deepcopy(current)
+    restore_normalized(previous)
+    settings = dict(runner_config(), seed=42)
+    settings["policy"].update(group.POLICY)
+    settings["runner"].update(group.RUNNER)
+    path = tmp_path / "normalized.pt"
+    target = train_namespace(settings, path)
+    settings["runner"]["experiment_revision"] = "v8_genesis_nezha"
+    source = MoECTSOnPolicyRunner(CpuPlatformEnv(previous), settings)
+    source.save(path)
+
+    replay = copy.deepcopy(current)
+    cpu_task_registry.restore_environment_config(replay, load_cts_checkpoint(path)["environment_config"])
+    assert replay.rewards.genesis_maneuver == previous.rewards.genesis_maneuver
+    assert replay.rewards.genesis_maneuver["adapter"] == "nezha"
+    export(SimpleNamespace(checkpoint=path, output=tmp_path / "student.pt", run=None),
+           expected_policy=group.POLICY, experiment_key=group.KEY)
+
+    monkeypatch.setattr(sys.modules[type(cpu_task_registry).__module__], "parse_sim_params", lambda *_: None)
+    cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, current, target)
+    with pytest.raises(ValueError, match="earlier revision"):
+        cpu_task_registry.make_env(group.TASK_NAME, args=restore_args("resume", path))
+    args = restore_args("init_from", path)
+    env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
+    warm, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
+    assert warm.cfg["experiment_revision"] == "v8_genesis_nezha_raw"
+    assert warm.env.cfg.rewards.genesis_maneuver == current.rewards.genesis_maneuver
+    assert warm.env.cfg.rewards.genesis_maneuver["adapter"] == "nezha_raw"
+    assert_nested_equal(warm.alg.actor_critic.state_dict(), source.alg.actor_critic.state_dict())
 
 
 @pytest.mark.parametrize("revision", ["posture", "threshold", "all_speeds", "body_collision"])
