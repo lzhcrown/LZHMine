@@ -189,6 +189,18 @@ def configure_previous_v1(cfg):
         maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03, maneuver_step=.04)
 
 
+@pytest.mark.parametrize(("source", "target"), [("g12_v8", "g12_v9"), ("g12_v9", "g12_v8")])
+def test_restore_environment_keeps_only_saved_task_tables(actual_config_module, cpu_task_registry, source, target):
+    saved_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment(source).configure_environment(saved_cfg)
+    saved = config_dict(cpu_task_registry, saved_cfg)
+    current = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment(target).configure_environment(current)
+    cpu_task_registry.restore_environment_config(current, saved)
+    assert config_dict(cpu_task_registry, current.rewards) == saved["rewards"]
+    assert config_dict(cpu_task_registry, current.commands) == saved["commands"]
+
+
 def configure_previous_v2(cfg):
     """Recreate the last dual-value v2 (v1_genesis_maneuver_gait) for replay tests."""
     configure_previous_v1(cfg)

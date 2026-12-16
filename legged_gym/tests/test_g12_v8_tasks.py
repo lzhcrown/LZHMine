@@ -23,6 +23,8 @@ def prepare(e):
     assert len(e.reward_names) == len(set(e.reward_names))
     if e.experiment_key == "g12_v2":
         assert e.maneuver_steps is None and e.genesis_maneuver is not None
+    elif e.experiment_key == "g12_v9":
+        assert e.maneuver_steps is None and e.legbot_rewards is not None
     else:
         assert e.maneuver_steps.gait is None
 

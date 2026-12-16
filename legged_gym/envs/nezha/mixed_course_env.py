@@ -11,36 +11,52 @@ from legged_gym.terrains.wf import PLATFORM_TYPES
 
 
 class MixedCourseNezhaEnv(W1W2NezhaEnv):
-    # Ordinary and platform totals use the G12 floor. Genesis replaces only active steps.
+    # The G12 floor applies before any separate Genesis or Legbot total.
     maneuver_steps = None
     maneuver_scales = None
     maneuver_overrides = None
     genesis_maneuver = None
+    legbot_rewards = None
+    legbot_commands = None
     clip_ordinary_reward_terms = False
 
     def get_critic_task_ids(self):
-        if self.maneuver_scales is None:
-            raise ValueError("Three task values require a maneuver reward table")
+        if self.maneuver_scales is None and self.legbot_rewards is None:
+            raise ValueError("Three task values require a third reward table")
         return self.get_reward_task_ids()
 
     def pop_rollout_metrics(self):
+        if self.legbot_rewards is not None:
+            return self.legbot_rewards.pop_rollout_metrics()
         if getattr(self.genesis_maneuver, "raw", False):
             return self.genesis_maneuver.pop_rollout_metrics()
         return {}
 
     def get_reward_task_ids(self):
-        """Current reward groups, used only for diagnostics in the dual-value control."""
+        """Select the pre-action reward group, also used by three-output critics."""
+        if self.legbot_rewards is not None:
+            return self.legbot_rewards.task_ids(self)
         _, command = self._maneuver_commands()
         # Retain the two historical value indices. The terrain mask excludes platforms.
         return self.high_platform_mask.long().masked_fill_(self._active_maneuvers(command), 2)
 
     def _store_actions(self, actions):
         super()._store_actions(actions)
-        if self.maneuver_scales is not None or self.maneuver_overrides is not None:
+        if self.legbot_rewards is not None:
+            self.legbot_rewards.active.copy_(self.get_reward_task_ids() == 2)
+        if self._uses_executed_commands:
             self._executed_commands.copy_(self.commands)
+
+    def _after_physics_substep(self):
+        super()._after_physics_substep()
+        if self.legbot_rewards is not None:
+            self.legbot_rewards.record_contacts(self)
 
     def _nonplatform_scale(self, name):
         ordinary = self.reward_scales.get(name, 0.)
+        if self.legbot_rewards is not None:
+            # The old ordinary table (including termination) now belongs to stairs.
+            return torch.where(self.legbot_rewards.active, 0., ordinary)
         if self.genesis_maneuver is not None:
             # The Genesis mixer owns the entire maneuver reward. Identically named
             # terms in its registry have different formulas and units.
@@ -59,7 +75,7 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         # One contact transition per control step, independent of reward order.
         if self.maneuver_steps is not None:
             self.maneuver_steps.update(self)
-        if self.maneuver_scales is None and self.maneuver_overrides is None:
+        if not self._uses_executed_commands:
             return NezhaRobot.compute_reward(self)
         # The physics callback may already have sampled the next command. Grade
         # tracking and posture against the command that selected this value head.
@@ -69,6 +85,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             NezhaRobot.compute_reward(self)
             if self.genesis_maneuver is not None:
                 self.genesis_maneuver.update(self)
+            if self.legbot_rewards is not None:
+                self.legbot_rewards.update(self)
         finally:
             self.commands = next_commands
 
@@ -78,6 +96,13 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             self.maneuver_steps.reset(ids, self.extras["episode"])
         if self.genesis_maneuver is not None and len(ids):
             self.genesis_maneuver.reset(ids, self.extras["episode"])
+        if self.legbot_rewards is not None and len(ids):
+            self.legbot_rewards.reset(ids)
+
+    @property
+    def _uses_executed_commands(self):
+        return (self.maneuver_scales is not None or self.maneuver_overrides is not None
+                or self.legbot_rewards is not None)
 
     @property
     def _uses_m20_posture(self):
@@ -100,6 +125,9 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def _init_buffers(self):
         super()._init_buffers()
+        if getattr(self.cfg.rewards, "legbot_scales", None) is not None and self.cfg.commands.curriculum:
+            from legged_gym.terrains.legbot_commands import LegbotCommands
+            self.legbot_commands = LegbotCommands(self)
         self.platform_term_indices = (self.platform_hip_indices if "collision_hip" in self.platform_scales
                                       else self._leg_body_indices("hip"))
         centers = getattr(getattr(self, "terrain", None), "tile_centers_xy", None)
@@ -131,9 +159,15 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         return yaws
 
     def _commands_due(self):
-        ordinary = super()._commands_due()
         platform = self.episode_length_buf.remainder(self.platform_resampling_steps) == 0
-        return torch.where(self.high_platform_mask, platform, ordinary)
+        if self.legbot_commands is not None:
+            return self.high_platform_mask & platform
+        return torch.where(self.high_platform_mask, platform, super()._commands_due())
+
+    def _update_wf_commands_after_reset(self):
+        super()._update_wf_commands_after_reset()
+        if self.legbot_commands is not None:
+            self.legbot_commands.step()
 
     def _resample_commands(self, ids):
         if not len(ids):
@@ -145,7 +179,15 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             self.commands[ids, 4] = self.cfg.rewards.base_height_target
             return
         mask = self.high_platform_mask[ids]
-        super()._resample_commands(ids[~mask])
+        ground = ids[~mask]
+        if self.legbot_commands is not None:
+            # The W1W2 callback requests only platforms mid-episode. Non-platform
+            # draws here occur at reset, after grading the previous episode.
+            stairs = (self.stair_course.is_stair[ground] if self.stair_course is not None
+                      else torch.zeros_like(ground, dtype=torch.bool))
+            self.legbot_commands.reset(ground[~stairs])
+            ground = ground[stairs]
+        super()._resample_commands(ground)
         platform = ids[mask]
         if self._reserved_velocity is not None:
             self._reserved_velocity[platform] = 0.
@@ -157,23 +199,32 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         self.commands[platform, 4] = self.cfg.rewards.platform_base_height_target
 
     def update_command_curriculum(self, ids):
+        if self.legbot_commands is not None and not self.legbot_commands.v3_speed:
+            # Archived v9 used an iteration-only schedule.
+            return
         ordinary = ids[~self.high_platform_mask[ids]]
         if len(ordinary):
-            if self.genesis_maneuver is None:
+            adapter = self.legbot_rewards or self.genesis_maneuver
+            if adapter is None:
                 return super().update_command_curriculum(ordinary)
-            # The v8 command curriculum measures tracking on every non-platform
-            # step, including turns. Keep its measurement out of PPO and logging.
+            # Match v3 on every non-platform step, including stairs. This
+            # tracking signal is independent of each task's PPO reward scale.
             sums = self.episode_sums
-            self.episode_sums = dict(sums, tracking_lin_vel=self.genesis_maneuver.tracking_sum)
+            self.episode_sums = dict(sums, tracking_lin_vel=adapter.tracking_sum)
             try:
                 super().update_command_curriculum(ordinary)
             finally:
                 self.episode_sums = sums
+            if self.legbot_commands is not None:
+                self.legbot_commands.update_command_ranges()
 
     def _prepare_reward_function(self):
         maneuver = getattr(self.cfg.rewards, "maneuver_scales", None)
         overrides = getattr(self.cfg.rewards, "maneuver_overrides", None)
         genesis = getattr(self.cfg.rewards, "genesis_maneuver", None)
+        legbot = getattr(self.cfg.rewards, "legbot_scales", None)
+        if legbot is not None and (maneuver is not None or overrides is not None):
+            raise ValueError("Legbot terrain tasks cannot use maneuver rewards")
         if genesis is not None and maneuver is None:
             raise ValueError("Genesis requires a dedicated maneuver reward table")
         if maneuver is not None and overrides is not None:
@@ -185,7 +236,10 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
                 if name.startswith("maneuver_") and name in self.reward_scales:
                     self.reward_scales[name] = self.reward_scales.pop(name)
         super()._prepare_reward_function()
-        if genesis is not None:
+        if legbot is not None:
+            from legged_gym.terrains.legbot_rewards import LegbotRewards
+            self.legbot_rewards = LegbotRewards(self)
+        elif genesis is not None:
             from legged_gym.terrains.genesis_maneuver import GenesisManeuverRewards, ReferenceGenesisRewards
             self.maneuver_scales = maneuver.copy()
             if "adapter" not in genesis:  # v8_genesis_maneuver snapshot
@@ -199,8 +253,9 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             self._register_extra_terms(self.maneuver_scales)
         if overrides is not None:
             self.maneuver_overrides = {k: v * self.dt for k, v in overrides.items()}
-        if maneuver is not None or overrides is not None:
+        if self._uses_executed_commands:
             self._executed_commands = self.commands.clone()
+        if maneuver is not None or overrides is not None:
             self.maneuver_active = torch.zeros_like(self.high_platform_mask)
         if any(term in self.reward_names for term in (
                 "maneuver_step", "maneuver_foot_height", "maneuver_contact_timing")):

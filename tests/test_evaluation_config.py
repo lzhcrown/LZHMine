@@ -33,6 +33,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
 
 @pytest.mark.parametrize(('group', 'iteration'), [
     ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
+    ('g12_v9', 20000),
 ])
 def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
     path = tmp_path / group / f'model_{iteration}.pt'
@@ -41,6 +42,20 @@ def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iterati
     args = parse_args(['--group', group, '--log-root', str(tmp_path), '--checkpoint', str(iteration),
                        '--terrain-types', 'stairs_convex_35cm,platform_100cm', '--viewer', '--no-record'])
     assert resolve_checkpoint(args, args.group) == path
+
+
+def test_v9_inference_keeps_terrain_tasks_separate_from_same_width_v8():
+    v8, v9 = get_experiment('g12_v8'), get_experiment('g12_v9')
+    assert v8.POLICY == v9.POLICY
+    checkpoint = {'train_config': {'runner': dict(v9.RUNNER)}}
+    assert inference_experiment_config(v9.KEY, checkpoint) == (v9.TASK_NAME, v9.POLICY)
+    checkpoint['train_config']['runner']['experiment_revision'] = 'legbot_terrain_tasks'
+    assert inference_experiment_config(v9.KEY, checkpoint) == (v9.TASK_NAME, v9.POLICY)
+    with pytest.raises(ValueError, match='checkpoint from'):
+        inference_experiment_config(v8.KEY, checkpoint)
+    checkpoint['train_config']['runner']['experiment_revision'] = v8.REVISION
+    with pytest.raises(ValueError, match='earlier revision'):
+        inference_experiment_config(v9.KEY, checkpoint)
 
 
 @pytest.mark.parametrize(('revision', 'value_heads'), [

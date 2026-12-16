@@ -272,7 +272,7 @@ class WFCurriculum:
         move_down = (distance < target * 0.5) & ~move_up
         return move_up, move_down
 
-    def resample(self, env_ids):
+    def resample(self, env_ids, *, fresh_episode=False):
         if len(env_ids) == 0:
             return
         env = self.env
@@ -300,8 +300,13 @@ class WFCurriculum:
         )
         self.time_left[env_ids] = self.resampling_time
         dynamic = env.cfg.commands.curriculum and self.cfg["dynamic_resample_commands"]
+        # G12 grades a completed episode before resetting its clock. Its timeout
+        # can be max_episode_length + 1. Use a full horizon for a new command.
+        elapsed = env.episode_length_buf[env_ids]
+        if fresh_episode:
+            elapsed = torch.zeros_like(elapsed)
         if dynamic:
-            remaining_steps = env.max_episode_length - env.episode_length_buf[env_ids] + 1
+            remaining_steps = env.max_episode_length - elapsed + 1
             if (remaining_steps == 0).any():
                 raise ValueError("Zero remaining episode length during WF command resampling")
             low_bound = torch.clamp(remaining_dist / ((remaining_steps + 1e-9) * env.dt), min=0.0)
@@ -348,7 +353,7 @@ class WFCurriculum:
         )
         if self.zero_command_prob > 0.0:
             next_time = torch.clamp(
-                env.max_episode_length_s - env.episode_length_buf[env_ids] * env.dt
+                env.max_episode_length_s - elapsed * env.dt
                 - remaining_dist / (0.8 * self.max_lin_vel + 1e-9),
                 min=0.0, max=self.resampling_time,
             )
@@ -364,4 +369,8 @@ class WFCurriculum:
                     positive, self.env_command_ranges["ang_vel_yaw"][yaw_ids, 1],
                     self.env_command_ranges["ang_vel_yaw"][yaw_ids, 0],
                 )
-        self.commands_xy_accumulation[env_ids] += env.commands[env_ids, :2]
+        self._finalize_commands(env_ids)
+
+    def _finalize_commands(self, env_ids):
+        """Accumulate the final requested XY velocity for the next dynamic draw."""
+        self.commands_xy_accumulation[env_ids] += self.env.commands[env_ids, :2]

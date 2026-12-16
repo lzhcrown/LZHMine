@@ -191,7 +191,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
         "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
-        "g12_v7", "g12_v8", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+        "g12_v7", "g12_v8", "g12_v9", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -205,6 +205,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     v6_task = get_experiment("g12_v6").TASK_NAME
     v7_task = get_experiment("g12_v7").TASK_NAME
     v8_task = get_experiment("g12_v8").TASK_NAME
+    v9_task = get_experiment("g12_v9").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
@@ -217,8 +218,9 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v6_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v7_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v8_task) is MixedEnv
+    assert cpu_task_registry.get_task_class(v9_task) is MixedEnv
     specialized_tasks = {native_task, recovery_task, method1_task, platform_task, mixed_task, stop_task, height_task,
-                         single_task, v5_task, v6_task, v7_task, v8_task}
+                         single_task, v5_task, v6_task, v7_task, v8_task, v9_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
@@ -318,6 +320,32 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert config_dict(cpu_task_registry, v8_train.policy) == dict(
         config_dict(cpu_task_registry, platform_train.policy), critic_task_count=3)
     assert config_dict(cpu_task_registry, v8_train.algorithm) == config_dict(cpu_task_registry, platform_train.algorithm)
+    v9_env, v9_train = cpu_task_registry.get_cfgs(v9_task)
+    assert v9_train.runner.experiment_revision == "legbot_v3_speed_curriculum"
+    assert v9_train.runner.critic_task_names == ["stairs", "high_platform", "ordinary"]
+    assert not hasattr(v8_train.runner, "critic_task_names")
+    v9 = config_dict(cpu_task_registry, v9_env)
+    assert v9["rewards"]["legbot_scales"] and v9["rewards"]["legbot"]
+    del v9["rewards"]["legbot_scales"], v9["rewards"]["legbot"]
+    # Only the ordinary velocity curriculum changes. Climbing keeps the v3
+    # sampler and v8 reward tables, and the network sees the same observations.
+    expected_v9 = copy.deepcopy(expected_v8)
+    expected_v9["rewards"] = {k: v for k, v in rewards.items() if not k.startswith("maneuver_")}
+    commands = v9.pop("commands")
+    expected_v9.pop("commands")
+    v3_commands = config_dict(cpu_task_registry, v3_env.commands)
+    for key in ("curriculum_profile", "ranges", "max_curriculum"):
+        assert commands[key] == v3_commands[key]
+    assert commands["wf_settings"]["command_range_curriculum"] == []
+    assert commands["resampling_time"] == 5.
+    assert commands["wf_settings"]["terrain_max_command_ranges"]["high_platform"] == (
+        v3_env.commands.wf_settings["terrain_max_command_ranges"]["high_platform"])
+    assert commands["platform_resampling_time"] == v3_env.commands.platform_resampling_time
+    assert "turn_in_place_ratio" not in commands and "lateral_ratio" not in commands
+    assert v9 == expected_v9
+    for section in ("policy", "algorithm"):
+        assert config_dict(cpu_task_registry, getattr(v9_train, section)) == config_dict(
+            cpu_task_registry, getattr(v8_train, section))
     # V7 changes only which sampled commands use the maneuver rewards and value.
     v7_env, v7_train = cpu_task_registry.get_cfgs(v7_task)
     expected_v7 = copy.deepcopy(expected_v8)
@@ -347,7 +375,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     for key, cfg in (("g7_v2", v2_train), ("g12_v1", platform_train),
                      ("g12_v2", mixed_train), ("g12_v3", v3_train), ("g12_v4", v4_train),
                      ("g12_v5", v5_train), ("g12_v6", v6_train), ("g12_v7", v7_train),
-                     ("g12_v8", v8_train), (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
+                     ("g12_v8", v8_train), ("g12_v9", v9_train), (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")

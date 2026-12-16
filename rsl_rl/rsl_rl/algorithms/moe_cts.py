@@ -11,8 +11,9 @@ from torch import nn, optim
 from rsl_rl.storage.rollout_storage_cts import RolloutStorageCTS
 
 
-# The first two indices match the legacy boolean platform mask.
+# Keep the original order for checkpoints and experiments without named outputs.
 TASK_NAMES = ("ordinary", "high_platform", "maneuver")
+TERRAIN_TASK_NAMES = ("stairs", "high_platform", "ordinary")
 
 
 class MoECTS:
@@ -25,6 +26,7 @@ class MoECTS:
         use_clipped_value_loss=True, schedule="adaptive", desired_kl=0.01,
         teacher_env_ratio=0.75, normalize_advantage_per_mini_batch=False,
         device="cpu", temporal_loss_coef=0.0, task_gate_supervision_coef=0.0,
+        critic_task_names=None,
     ):
         if num_envs < 2 or not 0 < teacher_env_ratio < 1:
             raise ValueError("CTS requires at least two environments and a teacher ratio in (0, 1)")
@@ -38,6 +40,12 @@ class MoECTS:
             raise ValueError("task_gate_supervision_coef must be finite and nonnegative")
         if task_gate_supervision_coef and actor_critic.actor_type != "task_moe":
             raise ValueError("task_gate_supervision_coef requires a task_moe Actor")
+        self.critic_task_names = TASK_NAMES[:actor_critic.critic_task_count]
+        if critic_task_names is not None:
+            if (actor_critic.critic_task_count != 3
+                    or tuple(critic_task_names) not in (TASK_NAMES, TERRAIN_TASK_NAMES)):
+                raise ValueError("critic_task_names must match a supported three-value task order")
+            self.critic_task_names = tuple(critic_task_names)
         self.actor_critic = actor_critic.to(device)
         self.policy = self.actor_critic
         self.device = device
@@ -373,7 +381,8 @@ class MoECTS:
         for key in ("value", "surrogate", "teacher_surrogate", "student_surrogate", "entropy"):
             totals[key] /= ppo_updates
         if task_value_errors is not None:
-            for name, error, count in zip(TASK_NAMES, task_value_errors.tolist(), task_value_counts.tolist()):
+            for name, error, count in zip(
+                    self.critic_task_names, task_value_errors.tolist(), task_value_counts.tolist()):
                 if count:
                     totals["value_" + name] = error / count
         if task_routing:

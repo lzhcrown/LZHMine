@@ -341,7 +341,7 @@ class ActorCriticMoECTS(nn.Module):
                 return self.critic(inputs, platform_mask)
             value = self.critic(inputs)
         if self.critic_task_count == 3:
-            # Ordinary, platform, maneuver. Gather checks bounds without a GPU round trip.
+            # The experiment defines the task order. Gather checks bounds without a GPU round trip.
             return value.gather(1, task_ids[:, None])
         if self.critic_task_count == 2:
             if (platform_mask is None or platform_mask.dtype != torch.bool

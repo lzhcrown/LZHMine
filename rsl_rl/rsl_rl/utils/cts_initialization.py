@@ -32,9 +32,15 @@ def expand_critic_outputs(source, source_policy, target_policy):
         raise ValueError("Initialization cannot discard a trained task value head")
     # Keep platform at index 1. A dual critic becomes [ordinary, platform, ordinary].
     indices = list(range(old)) + [0] * (new - old)
+    select_critic_outputs(source, source_policy, indices)
+
+
+def select_critic_outputs(source, source_policy, indices):
+    """Copy task outputs within each expert without touching the shared layers or gate."""
+    shape = (source_policy["critic_expert_num"], source_policy["critic_task_count"])
     for suffix in ("weight", "bias"):
         key = "critic.moe.experts.experts." + suffix
-        per_expert = source[key].unflatten(0, (source_policy["critic_expert_num"], old))
+        per_expert = source[key].unflatten(0, shape)
         source[key] = per_expert[:, indices].flatten(0, 1)
 
 

@@ -6,6 +6,7 @@ from argparse import Namespace
 
 import pytest
 import torch
+from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 from experiments.wf_platform import configure_environment as configure_wf_platform
 from experiments.registry import (
@@ -78,12 +79,38 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
         validate_checkpoint_policy({"policy_config": policy, "observation_config": schema}, policy)
 
 
+def test_v9_from_scratch_logs_three_terrain_values(
+        tmp_path, monkeypatch, actual_config_module, cpu_task_registry):
+    group = get_experiment("g12_v9")
+    env_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    group.configure_environment(env_cfg)
+    train_cfg = configure_experiment(actual_config_module.NezhaMoECTSCfgPPO(), group.KEY)
+    for name in ("actor", "critic", "teacher_encoder", "student_encoder"):
+        setattr(train_cfg.policy, name + "_hidden_dims", [16, 8])
+    train_cfg.runner.wandb_enabled = False
+    cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, env_cfg, train_cfg)
+    monkeypatch.setattr(sys.modules[type(cpu_task_registry).__module__], "parse_sim_params", lambda *_: None)
+    args = restore_args("from_scratch", None)
+    args.from_scratch = True
+    args.num_envs = CpuPlatformEnv.num_envs
+    env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
+    runner, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=str(tmp_path))
+    assert runner.initialization is None
+    runner.learn(1)
+    events = EventAccumulator(runner.log_dir).Reload()
+    for index, name in enumerate(("stairs", "high_platform", "ordinary")):
+        samples = (env.get_critic_task_ids() == index).sum().item() * runner.num_steps_per_env
+        assert events.Scalars(f"Value/{name}/samples")[-1].value == samples
+    assert "Value/maneuver/samples" not in events.Tags()["scalars"]
+
+
 @pytest.mark.parametrize(("key", "source_key"), [
     ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g12_v3"),
     ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
     ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
     ("g12_v1", "g12_v1"), ("g12_v2", "g12_v1"), ("g12_v8", "g12_v1"), ("g12_v8", "g12_v3"),
     ("g12_v2", "g12_v2"), ("g12_v2", "g12_v7"), ("g12_v2", "g12_v8"), ("g12_v7", "g12_v8"),
+    ("g12_v9", "g12_v8"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -138,8 +165,8 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key == "g12_v2" and source_key in ("g12_v2", "g12_v7", "g12_v8"):
-        # v7 and v8 are separate experiments even though their parameter shapes match.
+    if key in ("g12_v2", "g12_v9") and source_key in ("g12_v2", "g12_v7", "g12_v8"):
+        # Matching parameter shapes do not make task-specific checkpoints interchangeable.
         with pytest.raises(ValueError, match="earlier revision|same experiment_key"):
             cpu_task_registry._validate_experiment_checkpoint(
                 train_cfg, torch.load(path, map_location="cpu", weights_only=False))
@@ -234,15 +261,21 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             cpu_task_registry, getattr(env_cfg, section))
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    assert target.policy_config["critic_task_count"] == {"g7_v2": 1, "g12_v2": 3, "g12_v7": 3, "g12_v8": 3}.get(key, 2)
-    if key in ("g12_v1", "g12_v2", "g12_v7", "g12_v8"):
+    three_values = ("g12_v2", "g12_v7", "g12_v8", "g12_v9")
+    expected_counts = {"g7_v2": 1, **dict.fromkeys(three_values, 3)}
+    assert target.policy_config["critic_task_count"] == expected_counts.get(key, 2)
+    if key == "g12_v9":
+        assert target.initialization["critic_source_indices"] == [0, 1, 0]
+        assert target.cfg["critic_task_names"] == ["stairs", "high_platform", "ordinary"]
+    if key in ("g12_v1", *three_values):
         assert target.log_task_value_diagnostics
         # All shared parameters, including the expert gate, start at the same values.
         weights = target.alg.actor_critic.state_dict()
+        n_source = source.policy_config["critic_task_count"]
         for name, tensor in source.alg.actor_critic.state_dict().items():
-            if (source.policy_config["critic_task_count"] == 2 and target.policy_config["critic_task_count"] == 3
+            if (key in three_values and (n_source == 2 or key == "g12_v9")
                     and name.startswith("critic.moe.experts.experts.")):
-                tensor = tensor.unflatten(0, (-1, 2))[:, [0, 1, 0]].flatten(0, 1)
+                tensor = tensor.unflatten(0, (-1, n_source))[:, [0, 1, 0]].flatten(0, 1)
             assert torch.equal(weights[name], tensor), name
     probe = torch.randn(5, source.env.num_obs)
     torch.testing.assert_close(target.alg.actor_critic.act_inference(probe),
@@ -278,15 +311,21 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         env_cfg.commands.maneuver_reserved_only = False
     if key in ("g12_v7", "g12_v8"):
         env_cfg.rewards.maneuver_scales["maneuver_step"] += .01
+    if key == "g12_v9":
+        env_cfg.rewards.legbot.clear()
+        env_cfg.rewards.legbot_scales.clear()
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, env_cfg, train_cfg)
     args = restore_args("resume", saved)
     resumed_env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key in ("g12_v1", "g12_v2", "g12_v7", "g12_v8"):
+    if key in ("g12_v1", *three_values):
         assert config_dict(cpu_task_registry, resumed_env.cfg.commands) == config_dict(
             cpu_task_registry, restored.commands)
         assert config_dict(cpu_task_registry, resumed_env.cfg.rewards) == config_dict(
             cpu_task_registry, restored.rewards)
     resumed, _ = cpu_task_registry.make_alg_runner(resumed_env, group.TASK_NAME, args=args, log_root=None)
+    if key == "g12_v9":
+        assert resumed.cfg["critic_task_names"] == target.cfg["critic_task_names"]
+        assert resumed.initialization == target.initialization
     assert resumed.current_learning_iteration == target.current_learning_iteration
     torch.testing.assert_close(resumed.alg.actor_critic.act_inference(probe), target.alg.actor_critic.act_inference(probe))
     output = tmp_path / "student.pt"

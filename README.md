@@ -317,6 +317,14 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 .venv/bin/python experiments/g12_v8/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
+### G12 v9 楼梯、高台与 Legbot 常规地形
+
+[`g12_v9`](experiments/g12_v9/config.py) 按地块选择三路奖励和价值输出。上下楼梯使用 v8 的原常规奖励，高台使用 v8 高台奖励，两者都沿用 v3 指令采样，保留楼梯横移与随机方向。其余地块沿用 Legbot 的 16 项奖励和动态抽样，速度范围及升档条件与 v3 一致。高速组纵向从 ±2 逐步扩展到 ±3 m/s，低速组固定 ±1 m/s，横向和偏航上限分别为 1 m/s 和 2 rad/s。原地转向和横向运动随采样器生成，不再预留各 10% 的运动指令。[采样规则、奖励表、Nezha 适配及稳定性指标](experiments/g12_v9/README.md)
+
+```bash
+.venv/bin/python experiments/g12_v9/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
 ### G0–G6 与 G12 v4 的网络结构对照
 
 G0–G6 使用 G12 v4 的混合地图、课程升级条件、常规与高台奖励、速度和净高指令、控制器以及 PPO 与蒸馏配置。默认目标净高为 0.53 m，高台运动腿姿项 `run_still` 权重为 −0.07。每组保留原来的隐藏层宽度，每个 MoE 模块有 8 个专家。教师均为 MLP，Critic 均输出常规和高台两项价值，按样本所属任务选择。部署时，学生将 232 维本体与指令历史（58 维 × 4 帧）编码成 32 维潜变量。Actor 接收潜变量和当前 58 维观测，输出 16 个动作。[G12 v4 配置](experiments/g12_v4/config.py)

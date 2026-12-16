@@ -11,14 +11,14 @@ from collections import deque
 import torch
 import numpy as np
 
-from rsl_rl.algorithms.moe_cts import TASK_NAMES, MoECTS
+from rsl_rl.algorithms.moe_cts import TASK_NAMES, TERRAIN_TASK_NAMES, MoECTS
 from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
 from rsl_rl.utils.cts_checkpoint import (
     ARCHITECTURE, FORMAT_VERSION, load_cts_checkpoint, normalize_policy_config,
     resolve_map_encoder_checkpoint,
 )
 from rsl_rl.utils.cts_initialization import (
-    expand_critic_outputs, transfer_skill_inputs, validate_initialization_source,
+    expand_critic_outputs, select_critic_outputs, transfer_skill_inputs, validate_initialization_source,
 )
 
 
@@ -32,6 +32,12 @@ def _config_dict(value):
         return {key: _config_dict(getattr(value, key)) for key in dir(value)
                 if not key.startswith("_") and not callable(getattr(value, key))}
     return value
+
+
+def _saved_task_names(checkpoint):
+    # Three-output checkpoints predating named tasks always used the maneuver layout.
+    runner = checkpoint.get("train_config", {}).get("runner", {})
+    return tuple(runner.get("critic_task_names") or TASK_NAMES)
 
 
 class MoECTSOnPolicyRunner:
@@ -74,16 +80,26 @@ class MoECTSOnPolicyRunner:
                 policy.teacher_encoder.load_pretrained(map_encoder_checkpoint)
             self.initialization = {"map_encoder_checkpoint": map_encoder_checkpoint}
         policy.observation_config = copy.deepcopy(self.observation_config)
-        self.alg = MoECTS(policy, num_envs=env.num_envs, device=device, **self.train_cfg["algorithm"])
+        self.alg = MoECTS(policy, num_envs=env.num_envs, device=device,
+                          critic_task_names=self.cfg.get("critic_task_names"), **self.train_cfg["algorithm"])
         self.num_steps_per_env = int(self.cfg["num_steps_per_env"])
-        recovery = getattr(getattr(env, "cfg", None), "recovery", None)
+        env_cfg = getattr(env, "cfg", None)
+        recovery = getattr(env_cfg, "recovery", None)
         if recovery is not None:
             recovery.steps_per_iteration = self.num_steps_per_env
-        curriculum = getattr(env, "wf_curriculum", None)
-        if curriculum is not None:
-            curriculum.steps_per_iteration = self.num_steps_per_env
-            curriculum.cfg["num_steps_per_iter"] = self.num_steps_per_env
-            env.cfg.commands.wf_settings["num_steps_per_iter"] = self.num_steps_per_env
+        # A warm start can change the rollout length. Keep both schedules on
+        # the optimizer iteration clock, including a sampler created at reset.
+        legbot = getattr(env, "legbot_rewards", None)
+        if legbot is not None:
+            legbot.cfg["steps_per_iteration"] = self.num_steps_per_env
+        curricula = (getattr(env, "wf_curriculum", None), getattr(env, "legbot_commands", None))
+        for curriculum in curricula:
+            if curriculum is not None:
+                curriculum.steps_per_iteration = self.num_steps_per_env
+                curriculum.cfg["num_steps_per_iter"] = self.num_steps_per_env
+        settings = getattr(getattr(env_cfg, "commands", None), "wf_settings", None)
+        if settings is not None and (legbot is not None or any(c is not None for c in curricula)):
+            settings["num_steps_per_iter"] = self.num_steps_per_env
         self.save_interval = int(self.cfg.get("save_interval", 50))
         if self.num_steps_per_env < 1 or self.save_interval < 1:
             raise ValueError("Rollout length and save interval must be positive")
@@ -97,9 +113,14 @@ class MoECTSOnPolicyRunner:
         self.writer = None
         self.wandb_run = None
         self._terrain_teacher_slots = None
-        self._log_maneuver_groups = (policy.critic_task_count == 3
-                                     or getattr(env, "maneuver_overrides", None) is not None)
-        if (self._log_maneuver_groups
+        # Step-level maneuver diagnostics also exist for a binary critic. Only
+        # terrain-based tasks stay constant over a whole episode.
+        self._reward_task_names = TASK_NAMES[:2]
+        if policy.critic_task_count == 3:
+            self._reward_task_names = self.alg.critic_task_names
+        elif getattr(env, "maneuver_overrides", None) is not None:
+            self._reward_task_names = TASK_NAMES
+        if (len(self._reward_task_names) == 3
                 or any(term["name"] == "skill_id" for term in self.observation_config["privileged_terms"])):
             self._terrain_teacher_slots = torch.zeros(env.num_envs, dtype=torch.bool)
             self._terrain_teacher_slots[self.alg.teacher_env_idxs.cpu()] = True
@@ -201,12 +222,12 @@ class MoECTSOnPolicyRunner:
         value_labels = None
         step_rewards = None
         if self._platform_mask() is not None:
-            # Episode totals remain grouped by terrain. Only step labels split maneuvers.
-            group_names.extend(("ordinary", "high_platform"))
+            split_stairs = self._reward_task_names == TERRAIN_TASK_NAMES
+            group_names.extend(TERRAIN_TASK_NAMES if split_stairs else TASK_NAMES[:2])
             if self.log_task_value_diagnostics and self.log_dir is not None:
                 value_labels = (self.alg.storage.task_ids if task_count == 3
                                 else self.alg.storage.platform_mask)
-                if self._log_maneuver_groups:
+                if len(self._reward_task_names) == 3:
                     step_rewards = torch.empty_like(self.alg.storage.rewards[..., 0])
                     if task_count == 2:
                         # Diagnostic groups must never overwrite PPO's binary platform mask.
@@ -228,6 +249,7 @@ class MoECTSOnPolicyRunner:
             with torch.inference_mode():
                 for step in range(self.num_steps_per_env):
                     platform = self._platform_mask()
+                    critic_inputs = self._critic_inputs(platform)
                     if value_labels is not None and task_count == 1:
                         value_labels[step].copy_(platform[self.alg.env_order])
                     if step_rewards is not None and task_count == 2:
@@ -237,9 +259,15 @@ class MoECTSOnPolicyRunner:
                     if platform is not None:
                         # Snapshot labels before step() can assign a new terrain.
                         full_platform = full_episode & platform
-                        done_groups += (("ordinary", full_episode & ~platform),
-                                        ("high_platform", full_platform))
-                    actions = self.alg.act(obs, critic_obs, **self._critic_inputs(platform))
+                        if split_stairs:
+                            done_groups += tuple(
+                                (name, full_episode & (critic_inputs["task_ids"] == task))
+                                for task, name in enumerate(TERRAIN_TASK_NAMES)
+                            )
+                        else:
+                            done_groups += (("ordinary", full_episode & ~platform),
+                                            ("high_platform", full_platform))
+                    actions = self.alg.act(obs, critic_obs, **critic_inputs)
                     result = self.env.step(actions)
                     obs, critic_obs, rewards, dones, infos = result[:5]
                     obs = obs.to(self.device)
@@ -300,7 +328,7 @@ class MoECTSOnPolicyRunner:
         """Compare pre-update rollout values with unnormalized GAE targets, by reward task."""
         storage = self.alg.storage
         metrics = {}
-        for index, name in enumerate(TASK_NAMES if self._log_maneuver_groups else TASK_NAMES[:2]):
+        for index, name in enumerate(self._reward_task_names):
             mask = labels == index
             prefix = "Value/" + name + "/"
             targets = storage.returns[..., 0][mask]
@@ -516,6 +544,8 @@ class MoECTSOnPolicyRunner:
             raise ValueError("Policy configuration differs from checkpoint; restore it before constructing the runner")
         if checkpoint["observation_config"] != self.observation_config:
             raise ValueError("Observation configuration differs from checkpoint")
+        if self.policy_config["critic_task_count"] == 3 and _saved_task_names(checkpoint) != self.alg.critic_task_names:
+            raise ValueError("Critic task order differs from checkpoint; use --init_from to transfer weights")
         self.alg.actor_critic.load_state_dict(checkpoint["model_state_dict"], strict=True)
         if load_optimizer:
             self.alg.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
@@ -542,10 +572,16 @@ class MoECTSOnPolicyRunner:
         source = checkpoint["model_state_dict"].copy()
         transfer_skill_inputs(source, checkpoint, self.policy_config, self.observation_config)
         replace_critic = checkpoint["policy_config"]["critic_type"] != self.policy_config["critic_type"]
+        source_indices = None
         if replace_critic:
             source = {key: value for key, value in source.items() if not key.startswith("critic.")}
         elif checkpoint["policy_config"]["critic_task_count"] < self.policy_config["critic_task_count"]:
             expand_critic_outputs(source, checkpoint["policy_config"], self.policy_config)
+        elif self.alg.critic_task_names == TERRAIN_TASK_NAMES and _saved_task_names(checkpoint) == TASK_NAMES:
+            # Both stairs and ordinary terrain previously used value 0. The
+            # maneuver-only value is no longer a good prior for all ordinary terrain.
+            source_indices = [0, 1, 0]
+            select_critic_outputs(source, checkpoint["policy_config"], source_indices)
         unexpected = set(source) - set(current)
         missing = set(current) - set(source)
         allowed = {key for key in current if key.startswith("actor.residual.")
@@ -576,6 +612,8 @@ class MoECTSOnPolicyRunner:
         }
         if replace_critic:
             self.initialization["critic"] = "reinitialized_task_heads"
+        if source_indices is not None:
+            self.initialization["critic_source_indices"] = source_indices
         # Extra residual parameters must not change the random stream used to
         # reset the physical environments and collect the first rollout.
         seed = self.initialization["seed"]
