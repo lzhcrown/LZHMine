@@ -189,7 +189,11 @@ def configure_previous_v1(cfg):
         maneuver_orientation=-.05, maneuver_ang_vel_xy=-.03, maneuver_step=.04)
 
 
-@pytest.mark.parametrize(("source", "target"), [("g12_v8", "g12_v9"), ("g12_v9", "g12_v8")])
+@pytest.mark.parametrize(("source", "target"), [
+    ("g12_v8", "g12_v9"), ("g12_v9", "g12_v8"),
+    ("g12_v9", "g12_v11"), ("g12_v11", "g12_v9"),
+    ("g12_v4", "g12_v11"), ("g12_v11", "g12_v4"),
+])
 def test_restore_environment_keeps_only_saved_task_tables(actual_config_module, cpu_task_registry, source, target):
     saved_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment(source).configure_environment(saved_cfg)

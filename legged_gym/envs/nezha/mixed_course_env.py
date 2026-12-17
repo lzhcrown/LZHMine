@@ -11,11 +11,12 @@ from legged_gym.terrains.wf import PLATFORM_TYPES
 
 
 class MixedCourseNezhaEnv(W1W2NezhaEnv):
-    # The G12 floor applies before any separate Genesis or Legbot total.
+    # The G12 floor applies before the separate signed reward totals.
     maneuver_steps = None
     maneuver_scales = None
     maneuver_overrides = None
     genesis_maneuver = None
+    dog27_rewards = None
     legbot_rewards = None
     legbot_commands = None
     clip_ordinary_reward_terms = False
@@ -26,6 +27,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         return self.get_reward_task_ids()
 
     def pop_rollout_metrics(self):
+        if self.dog27_rewards is not None:
+            return self.dog27_rewards.pop_rollout_metrics()
         if self.legbot_rewards is not None:
             return self.legbot_rewards.pop_rollout_metrics()
         if getattr(self.genesis_maneuver, "raw", False):
@@ -34,6 +37,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def get_reward_task_ids(self):
         """Select the pre-action reward group, also used by three-output critics."""
+        if self.dog27_rewards is not None:
+            return self.high_platform_mask.long()
         if self.legbot_rewards is not None:
             return self.legbot_rewards.task_ids(self)
         _, command = self._maneuver_commands()
@@ -42,6 +47,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
 
     def _store_actions(self, actions):
         super()._store_actions(actions)
+        if self.dog27_rewards is not None:
+            self.dog27_rewards.store_commands(self)
         if self.legbot_rewards is not None:
             self.legbot_rewards.active.copy_(self.get_reward_task_ids() == 2)
         if self._uses_executed_commands:
@@ -53,6 +60,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             self.legbot_rewards.record_contacts(self)
 
     def _nonplatform_scale(self, name):
+        if self.dog27_rewards is not None:
+            return 0.  # Dog27 replaces every non-platform term, including termination.
         ordinary = self.reward_scales.get(name, 0.)
         if self.legbot_rewards is not None:
             # The old ordinary table (including termination) now belongs to stairs.
@@ -76,7 +85,10 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         if self.maneuver_steps is not None:
             self.maneuver_steps.update(self)
         if not self._uses_executed_commands:
-            return NezhaRobot.compute_reward(self)
+            NezhaRobot.compute_reward(self)
+            if self.dog27_rewards is not None:
+                self.dog27_rewards.update(self)
+            return
         # The physics callback may already have sampled the next command. Grade
         # tracking and posture against the command that selected this value head.
         next_commands = self.commands
@@ -96,6 +108,8 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             self.maneuver_steps.reset(ids, self.extras["episode"])
         if self.genesis_maneuver is not None and len(ids):
             self.genesis_maneuver.reset(ids, self.extras["episode"])
+        if self.dog27_rewards is not None and len(ids):
+            self.dog27_rewards.reset(ids)
         if self.legbot_rewards is not None and len(ids):
             self.legbot_rewards.reset(ids)
 
@@ -204,10 +218,10 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
             return
         ordinary = ids[~self.high_platform_mask[ids]]
         if len(ordinary):
-            adapter = self.legbot_rewards or self.genesis_maneuver
+            adapter = self.dog27_rewards or self.legbot_rewards or self.genesis_maneuver
             if adapter is None:
                 return super().update_command_curriculum(ordinary)
-            # Match v3 on every non-platform step, including stairs. This
+            # Match the W1W2 curriculum on every non-platform step, including stairs. This
             # tracking signal is independent of each task's PPO reward scale.
             sums = self.episode_sums
             self.episode_sums = dict(sums, tracking_lin_vel=adapter.tracking_sum)
@@ -223,6 +237,13 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         overrides = getattr(self.cfg.rewards, "maneuver_overrides", None)
         genesis = getattr(self.cfg.rewards, "genesis_maneuver", None)
         legbot = getattr(self.cfg.rewards, "legbot_scales", None)
+        dog27 = getattr(self.cfg.rewards, "dog27", None)
+        if dog27 is not None:
+            if any(table is not None for table in (legbot, maneuver, overrides, genesis)):
+                raise ValueError("Dog27 uses only ordinary and high-platform rewards")
+            # Dog27 evaluates the ordinary table itself. Let Nezha register
+            # only platform functions, in their configured summation order.
+            self.reward_scales = {}
         if legbot is not None and (maneuver is not None or overrides is not None):
             raise ValueError("Legbot terrain tasks cannot use maneuver rewards")
         if genesis is not None and maneuver is None:
@@ -236,7 +257,12 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
                 if name.startswith("maneuver_") and name in self.reward_scales:
                     self.reward_scales[name] = self.reward_scales.pop(name)
         super()._prepare_reward_function()
-        if legbot is not None:
+        if dog27 is not None:
+            from legged_gym.terrains.dog27_rewards import Dog27Rewards
+            # LeggedRobot.update_command_curriculum reads this scale in step units.
+            self.reward_scales["tracking_lin_vel"] = dog27["curriculum_tracking_scale"] * self.dt
+            self.dog27_rewards = Dog27Rewards(self)
+        elif legbot is not None:
             from legged_gym.terrains.legbot_rewards import LegbotRewards
             self.legbot_rewards = LegbotRewards(self)
         elif genesis is not None:

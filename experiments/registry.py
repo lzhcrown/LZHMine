@@ -25,6 +25,8 @@ PLATFORM_V6_EXPERIMENT = "g12_v6"
 PLATFORM_V7_EXPERIMENT = "g12_v7"
 PLATFORM_V8_EXPERIMENT = "g12_v8"
 PLATFORM_V9_EXPERIMENT = "g12_v9"
+PLATFORM_V10_EXPERIMENT = "g12_v10"
+PLATFORM_V11_EXPERIMENT = "g12_v11"
 # Older v2 and v7 runs share the current student layout but have two value outputs.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
@@ -65,6 +67,8 @@ G12_W1W2_REVISIONS = {
         "three_task_maneuver_thresholds_0p10",
     ),
     PLATFORM_V9_EXPERIMENT: ("legbot_terrain_tasks", "legbot_v3_speed_curriculum"),
+    PLATFORM_V10_EXPERIMENT: ("v4_stability_contact",),
+    PLATFORM_V11_EXPERIMENT: ("v4_dog27_ordinary", "v4_dog27_platform_smoothing_0p008"),
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,

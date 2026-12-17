@@ -33,7 +33,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
 
 @pytest.mark.parametrize(('group', 'iteration'), [
     ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
-    ('g12_v9', 20000),
+    ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000),
 ])
 def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
     path = tmp_path / group / f'model_{iteration}.pt'
@@ -42,6 +42,15 @@ def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iterati
     args = parse_args(['--group', group, '--log-root', str(tmp_path), '--checkpoint', str(iteration),
                        '--terrain-types', 'stairs_convex_35cm,platform_100cm', '--viewer', '--no-record'])
     assert resolve_checkpoint(args, args.group) == path
+
+
+def test_v11_previous_platform_weights_are_replayable_but_not_resumed_as_new():
+    group = get_experiment('g12_v11')
+    runner = dict(group.RUNNER, experiment_revision='v4_dog27_ordinary')
+    checkpoint = {'train_config': {'runner': runner}}
+    assert inference_experiment_config(group.KEY, checkpoint) == (group.TASK_NAME, group.POLICY)
+    with pytest.raises(ValueError, match='earlier revision'):
+        validate_experiment_revision(group.KEY, checkpoint)
 
 
 def test_v9_inference_keeps_terrain_tasks_separate_from_same_width_v8():

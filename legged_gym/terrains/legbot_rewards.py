@@ -8,6 +8,8 @@ import math
 
 import torch
 
+from legged_gym.terrains.ordinary_rewards import OrdinaryTerrainRewards
+
 
 def _wheel_alignment(env, deadzone, std):
     """Local +Y axle and base +X, both in world coordinates. Gym uses xyzw."""
@@ -36,22 +38,17 @@ def _local_ground(env, flatness_std):
     return torch.where(valid, offset.square(), 0.), torch.where(valid, flat, 0.)
 
 
-class LegbotRewards:
+class LegbotRewards(OrdinaryTerrainRewards):
     """Third terrain task. Keep its signed return separate from G12 clipping."""
 
     def __init__(self, env):
         self.cfg = env.cfg.rewards.legbot
-        self.scales = env.cfg.rewards.legbot_scales
+        super().__init__(env, "Legbot", env.cfg.rewards.legbot_scales, self.cfg["linear_threshold"])
         self.deadzone = math.sin(math.radians(self.cfg["deadzone_degrees"]))
-        self.active = torch.zeros_like(env.high_platform_mask)
-        self.tracking_sum = torch.zeros_like(env.rew_buf)
-        self.rollout_sums = env.rew_buf.new_zeros(8)
         self.bodies = torch.cat((env.platform_thigh_indices, env.platform_calf_indices))
         self.contacts = torch.zeros(self.cfg["contact_history"], env.num_envs, len(self.bodies),
                                     device=env.device, dtype=torch.bool)
         self.cursor = 0
-        for name in self.scales:
-            env.episode_sums["legbot_" + name] = torch.zeros_like(env.rew_buf)
 
     @staticmethod
     def task_ids(env):
@@ -71,8 +68,7 @@ class LegbotRewards:
 
     def reset(self, ids):
         self.contacts[:, ids] = False
-        self.active[ids] = False
-        self.tracking_sum[ids] = 0.
+        super().reset(ids)
 
     def weights(self, common_step_counter):
         iteration = common_step_counter // self.cfg["steps_per_iteration"]
@@ -131,37 +127,4 @@ class LegbotRewards:
         # v3 and Legbot use the same exp(-||v_cmd - v||² / 0.25) kernel.
         # Use the v3 coefficient for the speed gate, including stair episodes.
         self.tracking_sum.add_(terms["track_lin_vel_xy_exp"] * env.reward_scales["tracking_lin_vel"])
-        total = torch.zeros_like(env.rew_buf)
-        for name, weight in self.weights(env.common_step_counter).items():
-            value = torch.where(self.active, terms[name] * (weight * env.dt), 0.)
-            env.episode_sums["legbot_" + name].add_(value)
-            total.add_(value)
-        env.rew_buf.copy_(torch.where(self.active, total, env.rew_buf))
-        self._record_motion(env, terms["ang_vel_xy_l2"])
-
-    def _record_motion(self, env, wobble):
-        # Diagnostic subsets only. Do not change task labels, rewards or sampling.
-        x, y, yaw = env.commands[:, :3].unbind(1)
-        turn = self.active & (x == 0.) & (y == 0.) & (yaw != 0.)
-        lateral = self.active & (y.abs() >= self.cfg["linear_threshold"]) & (y.abs() >= x.abs())
-        yaw_error = (yaw - env.base_ang_vel[:, 2]).abs()
-        lateral_error = (y - env.base_lin_vel[:, 1]).abs()
-        self.rollout_sums.add_(torch.stack((
-            self.active, turn, lateral, wobble * turn, wobble * lateral,
-            yaw_error * turn, lateral_error * lateral, env.base_lin_vel[:, :2].norm(dim=1) * turn,
-        )).sum(1))
-
-    def pop_rollout_metrics(self):
-        total, turns, lateral, turn_sq, lateral_sq, yaw_err, y_err, drift = self.rollout_sums.tolist()
-        self.rollout_sums.zero_()
-        if not total:
-            return {}
-        metrics = {"Legbot/turn_fraction": turns / total, "Legbot/lateral_fraction": lateral / total}
-        if turns:
-            metrics["Legbot/turn_ang_vel_xy_rms"] = math.sqrt(turn_sq / turns)
-            metrics["Legbot/turn_yaw_mae"] = yaw_err / turns
-            metrics["Legbot/turn_xy_speed"] = drift / turns
-        if lateral:
-            metrics["Legbot/lateral_ang_vel_xy_rms"] = math.sqrt(lateral_sq / lateral)
-            metrics["Legbot/lateral_mae"] = y_err / lateral
-        return metrics
+        self._accumulate(env, terms, env.commands[:, :3])

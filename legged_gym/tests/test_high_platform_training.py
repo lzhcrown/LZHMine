@@ -79,9 +79,14 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
         validate_checkpoint_policy({"policy_config": policy, "observation_config": schema}, policy)
 
 
-def test_v9_from_scratch_logs_three_terrain_values(
-        tmp_path, monkeypatch, actual_config_module, cpu_task_registry):
-    group = get_experiment("g12_v9")
+@pytest.mark.parametrize(("key", "tasks"), [
+    ("g12_v9", ("stairs", "high_platform", "ordinary")),
+    ("g12_v10", ("ordinary", "high_platform")),
+    ("g12_v11", ("ordinary", "high_platform")),
+])
+def test_from_scratch_logs_only_the_configured_terrain_values(
+        tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, tasks):
+    group = get_experiment(key)
     env_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     group.configure_environment(env_cfg)
     train_cfg = configure_experiment(actual_config_module.NezhaMoECTSCfgPPO(), group.KEY)
@@ -98,10 +103,12 @@ def test_v9_from_scratch_logs_three_terrain_values(
     assert runner.initialization is None
     runner.learn(1)
     events = EventAccumulator(runner.log_dir).Reload()
-    for index, name in enumerate(("stairs", "high_platform", "ordinary")):
-        samples = (env.get_critic_task_ids() == index).sum().item() * runner.num_steps_per_env
+    tags = {tag for tag in events.Tags()["scalars"] if tag.startswith("Value/") and tag.endswith("/samples")}
+    assert tags == {f"Value/{name}/samples" for name in tasks}
+    labels = env.get_critic_task_ids() if len(tasks) == 3 else env.high_platform_mask.long()
+    for index, name in enumerate(tasks):
+        samples = (labels == index).sum().item() * runner.num_steps_per_env
         assert events.Scalars(f"Value/{name}/samples")[-1].value == samples
-    assert "Value/maneuver/samples" not in events.Tags()["scalars"]
 
 
 @pytest.mark.parametrize(("key", "source_key"), [
@@ -110,7 +117,7 @@ def test_v9_from_scratch_logs_three_terrain_values(
     ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
     ("g12_v1", "g12_v1"), ("g12_v2", "g12_v1"), ("g12_v8", "g12_v1"), ("g12_v8", "g12_v3"),
     ("g12_v2", "g12_v2"), ("g12_v2", "g12_v7"), ("g12_v2", "g12_v8"), ("g12_v7", "g12_v8"),
-    ("g12_v9", "g12_v8"),
+    ("g12_v9", "g12_v8"), ("g12_v10", "g12_v4"), ("g12_v11", "g12_v4"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -165,7 +172,8 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key in ("g12_v2", "g12_v9") and source_key in ("g12_v2", "g12_v7", "g12_v8"):
+    if key in ("g12_v10", "g12_v11") or (
+            key in ("g12_v2", "g12_v9") and source_key in ("g12_v2", "g12_v7", "g12_v8")):
         # Matching parameter shapes do not make task-specific checkpoints interchangeable.
         with pytest.raises(ValueError, match="earlier revision|same experiment_key"):
             cpu_task_registry._validate_experiment_checkpoint(
@@ -267,7 +275,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     if key == "g12_v9":
         assert target.initialization["critic_source_indices"] == [0, 1, 0]
         assert target.cfg["critic_task_names"] == ["stairs", "high_platform", "ordinary"]
-    if key in ("g12_v1", *three_values):
+    if key in ("g12_v1", "g12_v10", "g12_v11", *three_values):
         assert target.log_task_value_diagnostics
         # All shared parameters, including the expert gate, start at the same values.
         weights = target.alg.actor_critic.state_dict()
@@ -281,7 +289,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     torch.testing.assert_close(target.alg.actor_critic.act_inference(probe),
                                source.alg.actor_critic.act_inference(probe))
     target.learn(1)
-    if key == "g12_v1":
+    if key in ("g12_v1", "g12_v10", "g12_v11"):
         assert target.alg.storage.platform_mask is not None
         assert target.alg.storage.task_ids is None
     assert target.current_learning_iteration == source.current_learning_iteration + 1
@@ -314,10 +322,19 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     if key == "g12_v9":
         env_cfg.rewards.legbot.clear()
         env_cfg.rewards.legbot_scales.clear()
+    if key == "g12_v10":
+        env_cfg.rewards.scales.wheel_contact_loss = -.2
+        env_cfg.rewards.platform_scales["smoothness"] = -.01
+    if key == "g12_v11":
+        env_cfg.rewards.platform_scales["action_rate"] = -.011
+        del env_cfg.rewards.platform_scales["smoothness"]
+        env_cfg.rewards.dog27.clear()
+        env_cfg.rewards.scales.action_rate_l2 = -.002
+        env_cfg.rewards.scales.stair_stall = -.5
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, env_cfg, train_cfg)
     args = restore_args("resume", saved)
     resumed_env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key in ("g12_v1", *three_values):
+    if key in ("g12_v1", "g12_v10", "g12_v11", *three_values):
         assert config_dict(cpu_task_registry, resumed_env.cfg.commands) == config_dict(
             cpu_task_registry, restored.commands)
         assert config_dict(cpu_task_registry, resumed_env.cfg.rewards) == config_dict(

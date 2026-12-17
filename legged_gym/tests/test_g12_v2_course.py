@@ -38,6 +38,7 @@ POSTURE_SCALES = {
     "g12_v7": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     ARCHIVED_V7: dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v8": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    "g12_v10": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
 }
 TARGET_HEIGHT = dict.fromkeys(POSTURE_SCALES, .53)
 
@@ -192,6 +193,12 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     if mixed.experiment_key in ("g12_v6", ARCHIVED_V7):
         expected_ordinary_scales.update(thigh_calf_action_smoothness=-.006, wheel_vel_penalty=-.02)
         platform_scales["collision"] = -1.5
+    elif mixed.experiment_key == "g12_v10":
+        expected_ordinary_scales.update(orientation=-1.5, action_rate=-.02, smoothness=-.02,
+                                        wheel_contact_loss=-.01, termination=-1., collision=-1.)
+        del platform_scales["collision"]
+        platform_scales.update(smoothness=-.008, action_rate=-.008, collision_trunk=-2., collision_hip=-2.,
+                               collision_thigh=-1.5, collision_calf=-1.5)
     elif mixed.experiment_key in ("g12_v1", ARCHIVED_V2, "g12_v3", *THREE_TASKS):
         expected_ordinary_scales.update(
             wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
@@ -226,7 +233,7 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     # Probe overlapping base height, ordinary-only stair/terminal terms and
     # platform-only roll/yaw. Large stair progress catches per-term clipping.
     names = ("tracking_lin_vel", "supported_stair_progress", "termination", "base_height")
-    env.reward_scales = {key: getattr(ordinary.scales, key) for key in names}
+    env.reward_scales = {key: getattr(env.cfg.rewards.scales, key) for key in names}
     env.platform_scales = {key: platform_scales[key] * env.dt
                            for key in ("tracking_lin_vel", "ang_vel_xz", "base_height")}
     env.stair_course = SimpleNamespace(progress_reward=torch.full((3,), 50.))
@@ -243,13 +250,14 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
     def rates(name):
         return env.episode_sums[name] / env.dt
     torch.testing.assert_close(rates("supported_stair_progress"), torch.tensor([25., 0., 0.]))
-    torch.testing.assert_close(rates("termination"), torch.tensor([-.5, 0., 0.]))
+    termination = -1. if env.experiment_key == "g12_v10" else -.5
+    torch.testing.assert_close(rates("termination"), torch.tensor([termination, 0., 0.]))
     torch.testing.assert_close(rates("ang_vel_xz"), torch.tensor([0., -.2, -.2]))
     ordinary_height_rate = -2. * (.42 - target)**2
     platform_height_rate = -10. * (1.18 - .6 - target)**2
     height_rates = torch.tensor([ordinary_height_rate, platform_height_rate, platform_height_rate])
     torch.testing.assert_close(rates("base_height"), height_rates)
-    torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([27.5, 2.8, 2.8]) + height_rates)
+    torch.testing.assert_close(env.rew_buf / env.dt, torch.tensor([28. + termination, 2.8, 2.8]) + height_rates)
 
 
 def test_vertical_speed_penalty_is_selected_by_terrain(mixed):
@@ -264,9 +272,37 @@ def test_vertical_speed_penalty_is_selected_by_terrain(mixed):
     torch.testing.assert_close(env.episode_sums["lin_vel_z"], torch.tensor([ordinary, -2., -2.]) * .25 * env.dt)
 
 
+@pytest.mark.parametrize("mixed", ["g12_v10"], indirect=True)
+def test_v10_turn_and_stair_strafe_keep_ordinary_contact_and_tilt_costs(mixed):
+    e = mixed
+    e.high_platform_mask = torch.tensor([False, False, True])
+    e.stair_course = SimpleNamespace(is_stair=torch.tensor([False, True, False]), relief=torch.zeros(3))
+    e.commands[:, :3] = torch.tensor([[0., 0., .5], [0., .5, 0.], [.5, 0., 0.]])
+    e.projected_gravity[:] = torch.tensor([.6, 0., -.8])
+    e.wheel_body_indices = torch.arange(4)
+    e.contact_forces = torch.zeros(3, 4, 3)
+    e.contact_forces[:, 1:, 2] = 50.
+    e.last_contacts = torch.ones(3, 4, dtype=torch.bool)
+    e.reset_buf = torch.ones(3, dtype=torch.bool)
+    e.time_out_buf = torch.tensor([False, True, False])
+    e.rew_buf = torch.zeros(3)
+    terms = ("orientation", "wheel_contact_loss", "termination")
+    e.reward_scales = {name: getattr(e.cfg.rewards.scales, name) for name in terms}
+    e.platform_scales = {k: v * e.dt for k, v in e.cfg.rewards.platform_scales.items() if k in terms}
+    e._prepare_reward_function()
+    # A single lost contact is filtered on the first frame only.
+    e.compute_reward()
+    assert not e.episode_sums["wheel_contact_loss"].any()
+    e.compute_reward()
+    torch.testing.assert_close(e.episode_sums["wheel_contact_loss"], torch.tensor([-.01, -.01, 0.]) * e.dt)
+    torch.testing.assert_close(e.episode_sums["orientation"], torch.tensor([-1.5, -1.5, -.5]) * .6**2 * 2 * e.dt)
+    # Termination is added after the reward floor and never applies on timeout.
+    torch.testing.assert_close(e.rew_buf, torch.tensor([-1., 0., -.8]) * e.dt)
+
+
 @pytest.mark.parametrize(("mixed", "weight", "fast_stop"), [
     ("g12_v1", -.03, 1.), ("g12_v8", -.03, 1.), ("g12_v2", -.03, 1.), (ARCHIVED_V2, -.02, 1.),
-    ("g12_v7", -.03, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
+    ("g12_v7", -.03, 1.), ("g12_v10", -.01, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
 ], indirect=["mixed"])
 def test_wheel_speed_cost_on_fast_stop_slow_stop_and_turn(mixed, weight, fast_stop):
     env = mixed
@@ -341,14 +377,15 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
     prepare_ordinary_and_platform_probe(env)
     env.compute_reward()
 
-    if env.experiment_key in ("g12_v1", ARCHIVED_V2, "g12_v3", *THREE_TASKS):
-        upper_body = -2. if env.experiment_key == "g12_v3" else -1.8
+    if env.experiment_key in ("g12_v1", ARCHIVED_V2, "g12_v3", "g12_v10", *THREE_TASKS):
+        upper_body = -2. if env.experiment_key in ("g12_v3", "g12_v10") else -1.8
+        ordinary_cost = -4. if env.experiment_key == "g12_v10" else -2.
         expected = {
-            "collision": [-2., 0., 0.], "collision_trunk": [0., upper_body, 0.],
+            "collision": [ordinary_cost, 0., 0.], "collision_trunk": [0., upper_body, 0.],
             "collision_hip": [0., 2 * upper_body, 0.], "collision_thigh": [0., -1.5, -1.5],
             "collision_calf": [0., -1.5, -3.],
         }
-        total_cost = [-2., 3 * upper_body - 3., -4.5]
+        total_cost = [ordinary_cost, 3 * upper_body - 3., -4.5]
     else:
         total_cost = [-2., -7.5, -4.5] if env.experiment_key in ("g12_v6", ARCHIVED_V7) else [-2., -5., -3.]
         expected = {"collision": total_cost}
@@ -452,6 +489,7 @@ def test_mixed_course_overrides_do_not_modify_source_experiments(actual_config_m
     configured("g12_v2")
     configured("g12_v6")
     configured("g12_v7")
+    configured("g12_v10")
     ordinary = configured("g7_v1")
     assert ordinary.terrain.max_init_terrain_level == 1
     assert ordinary.terrain.num_rows == len(ordinary.terrain.required_stair_steps) == 11
@@ -590,6 +628,7 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
     (ARCHIVED_V2, {"hip_action_smoothness": 16 * -.01}, -.01, -.015, -.01, -.015),
     ("g12_v2", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v7", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
+    ("g12_v10", {}, -.02, -.008, -.02, -.008),
     ("g12_v8", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),

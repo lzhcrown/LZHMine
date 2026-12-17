@@ -25,6 +25,8 @@ def prepare(e):
         assert e.maneuver_steps is None and e.genesis_maneuver is not None
     elif e.experiment_key == "g12_v9":
         assert e.maneuver_steps is None and e.legbot_rewards is not None
+    elif e.experiment_key in ("g12_v4", "g12_v11"):
+        assert e.maneuver_steps is None and e.maneuver_scales is None
     else:
         assert e.maneuver_steps.gait is None
 
@@ -93,7 +95,7 @@ def course(mixed):
 
 
 def make_course(e):
-    # Exercise all three full tables with identical lateral commands.
+    # Exercise ordinary ground, stairs and a platform with identical lateral commands.
     n = e.num_envs
     e.cfg.terrain.mesh_type = "plane"
     e.high_platform_mask = torch.tensor([False, False, True])

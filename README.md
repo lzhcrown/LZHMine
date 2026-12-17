@@ -325,6 +325,39 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 .venv/bin/python experiments/g12_v9/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
+### G12 v10 基于 v4 调整稳定性、动作平滑和接触奖励
+
+[g12_v10](experiments/g12_v10/config.py) 继承 [g12_v4](experiments/g12_v4/config.py) 的地图、速度课程、指令采样、观测、共享 Actor、双价值 Critic 和 PPO。修订号为 `v4_stability_contact`。平地、坡道、碎石、乱石和上下楼梯均使用常规奖励及价值输出 0，包括原地转向和横移。凹台、凸台使用高台奖励及价值输出 1。没有第三路专项任务或额外的转向横移采样配额。
+
+| 奖励项 | v4 常规 | v10 常规 | v4 高台 | v10 高台 |
+|---|---:|---:|---:|---:|
+| `orientation` | −0.5 | −1.5 | −0.5 | −0.5 |
+| `action_rate` | −0.005 | −0.02 | −0.011 | −0.008 |
+| `smoothness` | −0.005 | −0.02 | — | −0.008 |
+| `wheel_contact_loss` | −0.2 | −0.01 | — | — |
+| `termination` | −0.5 | −1.0 | −0.8 | −0.8 |
+| `collision` | −0.5 | −1.0 | −1.0 | — |
+| `collision_trunk`、`collision_hip` | — | — | — | 各 −2.0 |
+| `collision_thigh`、`collision_calf` | — | — | — | 各 −1.5 |
+
+表内为乘控制步长前的权重。高台按接触刚体分别扣分，移除原统一碰撞项，避免重复计分。常规轮速惩罚 `wheel_vel_penalty` 保持 −0.01。其余奖励沿用 v4。[地形计分测试](legged_gym/tests/test_g12_v2_course.py)
+
+```bash
+.venv/bin/python experiments/g12_v10/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+训练日志写入 `logs/nezha_moe_cts/g12_v10/`。只对同修订检查点使用 `--resume`。从 v4 初始化可用 `--init_from`。
+
+### G12 v11 基于 v4 替换常规地形奖励
+
+[g12_v11](experiments/g12_v11/config.py) 直接继承 v4。平地、斜坡、碎石、乱石、上下楼梯共用 Dog27 常规奖励和价值输出 0，凹台与凸台使用价值输出 1，高台 `action_rate` 和 `smoothness` 权重均为 −0.008，其余高台项沿用 v4。常规表包含 13 项通用奖励和 1 项只在上楼时触发的进度奖励。转向、横移均按地形计分。指令采样、速度课程、地形升降级、观测和训练参数均沿用 v4。[全部权重、Nezha 适配与对照方法](experiments/g12_v11/README.md)
+
+```bash
+.venv/bin/python experiments/g12_v11/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+v4、v10、v11 采用相同的双价值结构。v11 相比 v4 同时改变了常规奖励和高台动作惩罚。v10 与 v11 的高台动作惩罚相同，碰撞惩罚有差异。三组各自使用独立的日志目录和导出文件，跨组初始化用 `--init_from`，同组同修订续训用 `--resume`。
+
 ### G0–G6 与 G12 v4 的网络结构对照
 
 G0–G6 使用 G12 v4 的混合地图、课程升级条件、常规与高台奖励、速度和净高指令、控制器以及 PPO 与蒸馏配置。默认目标净高为 0.53 m，高台运动腿姿项 `run_still` 权重为 −0.07。每组保留原来的隐藏层宽度，每个 MoE 模块有 8 个专家。教师均为 MLP，Critic 均输出常规和高台两项价值，按样本所属任务选择。部署时，学生将 232 维本体与指令历史（58 维 × 4 帧）编码成 32 维潜变量。Actor 接收潜变量和当前 58 维观测，输出 16 个动作。[G12 v4 配置](experiments/g12_v4/config.py)
