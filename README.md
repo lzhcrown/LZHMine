@@ -317,9 +317,9 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 .venv/bin/python experiments/g12_v8/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-### G12 v9 楼梯、高台与 Legbot 常规地形
+### G12 v9 基于 v11 提高速度跟踪权重、减轻腿部运动惩罚
 
-[`g12_v9`](experiments/g12_v9/config.py) 按地块选择三路奖励和价值输出。上下楼梯使用 v8 的原常规奖励，高台使用 v8 高台奖励，两者都沿用 v3 指令采样，保留楼梯横移与随机方向。其余地块沿用 Legbot 的 16 项奖励和动态抽样，速度范围及升档条件与 v3 一致。高速组纵向从 ±2 逐步扩展到 ±3 m/s，低速组固定 ±1 m/s，横向和偏航上限分别为 1 m/s 和 2 rad/s。原地转向和横向运动随采样器生成，不再预留各 10% 的运动指令。[采样规则、奖励表、Nezha 适配及稳定性指标](experiments/g12_v9/README.md)
+[`g12_v9`](experiments/g12_v9/config.py) 继承 [v11](experiments/g12_v11/config.py) 的双任务 Critic、采样、速度课程及高台奖励。在所有非高台地形（含上下楼梯）上，`track_linear_velocity` 和 `track_angular_velocity` 均设为 2.0，`leg_motion_penalty` 的基础权重统一设为 −0.005。[对照方法与旧版检查点说明](experiments/g12_v9/README.md)
 
 ```bash
 .venv/bin/python experiments/g12_v9/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
@@ -357,6 +357,21 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 ```
 
 v4、v10、v11 采用相同的双价值结构。v11 相比 v4 同时改变了常规奖励和高台动作惩罚。v10 与 v11 的高台动作惩罚相同，碰撞惩罚有差异。三组各自使用独立的日志目录和导出文件，跨组初始化用 `--init_from`，同组同修订续训用 `--resume`。
+
+### G12 v12 基于 v9 增加楼梯落轮奖励与停滞惩罚
+
+[g12_v12](experiments/g12_v12/config.py) 沿用 [v9](experiments/g12_v9/config.py) 的 14 项 Dog27 奖励、高台奖励、双任务 Critic、采样和课程。仅在上下楼梯时增加两项 [W1W2 楼梯奖励](legged_gym/terrains/w1w2_stair_course.py)。原有的 `commanded_uphill_progress` 保持 +3.0，仍只在满足上楼条件时生效。
+
+| 新增项 | 权重 | 计分方式 |
+|---|---:|---|
+| `supported_stair_progress` | +0.25 | 单轮有效落地并突破本回合的最高阶数，每多一级加 0.0625 分。四轮各前进一级合计加 0.25 分。 |
+| `stair_stall` | −0.25 | 累计运动指令超过 1 秒、接近楼梯且平移指令大于 0.1 m/s 时，沿指令速度低于目标一半开始扣分。完全停滞每秒扣 0.125 分。 |
+
+```bash
+.venv/bin/python experiments/g12_v12/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+在 TensorBoard 中查看 `Episode/rew_dog27_supported_stair_progress` 和 `Episode/rew_dog27_stair_stall`。对照 v9 时使用相同种子和训练预算，比较 `Episode/stair_supported_risers`、`Episode/stair_full_flight_rate` 和 `Episode/stair_failure_rate`。这些楼梯指标合并了上楼和下楼回合。
 
 ### G0–G6 与 G12 v4 的网络结构对照
 

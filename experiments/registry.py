@@ -27,6 +27,7 @@ PLATFORM_V8_EXPERIMENT = "g12_v8"
 PLATFORM_V9_EXPERIMENT = "g12_v9"
 PLATFORM_V10_EXPERIMENT = "g12_v10"
 PLATFORM_V11_EXPERIMENT = "g12_v11"
+PLATFORM_V12_EXPERIMENT = "g12_v12"
 # Older v2 and v7 runs share the current student layout but have two value outputs.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
@@ -37,6 +38,8 @@ G12_ARCHIVED_DUAL_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: G12_V2_DUAL_REVISIONS,
     PLATFORM_V7_EXPERIMENT: ("v6_maneuver_tilt_high_freq",),
 }
+# Legbot v9 saved separate stair, platform and ordinary value outputs.
+G12_V9_LEGBOT_REVISIONS = ("legbot_terrain_tasks", "legbot_v3_speed_curriculum")
 # Height-conditioned mixed-course policies, grouped by their saved revisions.
 G12_W1W2_REVISIONS = {
     PLATFORM_V1_EXPERIMENT: (
@@ -66,9 +69,10 @@ G12_W1W2_REVISIONS = {
         "v1_three_task_maneuver_critic", "v1_three_task_step_0p15", "three_task_maneuver_smoothing_0p015",
         "three_task_maneuver_thresholds_0p10",
     ),
-    PLATFORM_V9_EXPERIMENT: ("legbot_terrain_tasks", "legbot_v3_speed_curriculum"),
+    PLATFORM_V9_EXPERIMENT: (*G12_V9_LEGBOT_REVISIONS, "v11_dog27_tracking_2_leg_motion_0p005"),
     PLATFORM_V10_EXPERIMENT: ("v4_stability_contact",),
     PLATFORM_V11_EXPERIMENT: ("v4_dog27_ordinary", "v4_dog27_platform_smoothing_0p008"),
+    PLATFORM_V12_EXPERIMENT: ("v9_dog27_stair_progress_stall_0p25",),
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,

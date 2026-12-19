@@ -6,10 +6,10 @@ import pytest
 import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
-from experiments.g12_v9.config import RUNNER as V9_RUNNER
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.wf_curriculum import WFCurriculum
 from test_cts_runner import CurriculumVectorEnv, FakeVectorEnv, runner_config
+from test_g12_v9_rewards import LEGACY_TASK_NAMES
 
 
 @pytest.mark.parametrize("task_count,dual_control,split_stairs", [
@@ -58,7 +58,7 @@ def test_pre_update_task_value_statistics_use_pre_step_terrain_and_environment_o
     cfg["policy"].update(critic_task_count=task_count, critic_type="moe", critic_expert_num=8)
     cfg["algorithm"]["gamma"] = 0.0  # GAE targets equal the sampled rewards.
     if split_stairs:
-        cfg["runner"]["critic_task_names"] = V9_RUNNER["critic_task_names"]
+        cfg["runner"]["critic_task_names"] = LEGACY_TASK_NAMES
         cfg["algorithm"]["num_mini_batches"] = 1  # All value errors use the zero critic.
     env = MixedEnv()
     runner = MoECTSOnPolicyRunner(env, cfg, log_dir=str(tmp_path), log_task_value_diagnostics=True)
@@ -125,29 +125,29 @@ def test_task_value_statistics_omit_undefined_ratios_and_absent_tasks():
     assert "Value/high_platform/return_mean" not in metrics
 
 
-@pytest.mark.parametrize("source_v9", [False, True])
-def test_terrain_critic_initialization_only_replaces_legacy_maneuver_output(tmp_path, source_v9):
+@pytest.mark.parametrize("source_legbot", [False, True])
+def test_terrain_critic_initialization_only_replaces_legacy_maneuver_output(tmp_path, source_legbot):
     cfg = runner_config("moe")
     cfg["policy"].update(critic_task_count=3, critic_type="moe", critic_expert_num=8)
-    if source_v9:
-        cfg["runner"]["critic_task_names"] = V9_RUNNER["critic_task_names"]
+    if source_legbot:
+        cfg["runner"]["critic_task_names"] = LEGACY_TASK_NAMES
     source = MoECTSOnPolicyRunner(FakeVectorEnv(), cfg)
     path = tmp_path / "source.pt"
     source.save(path)
 
-    cfg["runner"]["critic_task_names"] = V9_RUNNER["critic_task_names"]
+    cfg["runner"]["critic_task_names"] = LEGACY_TASK_NAMES
     target = MoECTSOnPolicyRunner(FakeVectorEnv(), cfg)
     info = target.initialize_from(path)
-    if source_v9:
+    if source_legbot:
         assert "critic_source_indices" not in info
     else:
         assert info["critic_source_indices"] == [0, 1, 0]
     state = target.alg.actor_critic.state_dict()
     for name, tensor in source.alg.actor_critic.state_dict().items():
-        if not source_v9 and name.startswith("critic.moe.experts.experts."):
+        if not source_legbot and name.startswith("critic.moe.experts.experts."):
             tensor = tensor.unflatten(0, (8, 3))[:, [0, 1, 0]].flatten(0, 1)
         torch.testing.assert_close(state[name], tensor, rtol=0, atol=0)
-    if source_v9:
+    if source_legbot:
         resumed = MoECTSOnPolicyRunner(FakeVectorEnv(), cfg, resume_path=path)
         torch.testing.assert_close(resumed.alg.actor_critic.state_dict(), state, rtol=0, atol=0)
     else:
@@ -170,7 +170,7 @@ def test_terrain_reward_and_command_schedules_share_the_runner_clock(eager_sampl
     env.legbot_rewards = SimpleNamespace(cfg=env.cfg.rewards.legbot)
     cfg = runner_config("moe")
     cfg["policy"].update(critic_task_count=3, critic_type="moe", critic_expert_num=8)
-    cfg["runner"]["critic_task_names"] = V9_RUNNER["critic_task_names"]
+    cfg["runner"]["critic_task_names"] = LEGACY_TASK_NAMES
     runner = MoECTSOnPolicyRunner(env, cfg)
     assert env.cfg.commands.wf_settings["num_steps_per_iter"] == runner.num_steps_per_env
     assert env.legbot_commands.cfg["num_steps_per_iter"] == runner.num_steps_per_env

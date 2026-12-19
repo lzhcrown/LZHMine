@@ -40,7 +40,7 @@ class Dog27Rewards(OrdinaryTerrainRewards):
 
     def update(self, env):
         # The v4 speed curriculum grades the post-callback command with a +3
-        # coefficient. Keep that score separate from Dog27's +1 tracking term.
+        # coefficient. Keep that score independent of the experiment's PPO weight.
         tracking = env._reward_tracking_lin_vel() * env.reward_scales["tracking_lin_vel"]
         self.tracking_sum.add_(tracking * self.active)
         self._accumulate(env, self.components(env, self.commands), self.commands)
@@ -93,7 +93,7 @@ class Dog27Rewards(OrdinaryTerrainRewards):
         # Gym reports net forces per link instead of MJLab's contact-pair flags.
         forces = env.contact_forces[:, env.wheel_body_indices].norm(dim=-1)
         contact = (forces > cfg["contact_force_threshold"]).float().mean(1)
-        return {
+        terms = {
             "track_linear_velocity": torch.exp(-planar_error / cfg["linear_std"]**2),
             "track_angular_velocity": torch.exp(-angular_error / cfg["yaw_variance"]),
             "body_orientation_l2": tilt_sq,
@@ -110,3 +110,10 @@ class Dog27Rewards(OrdinaryTerrainRewards):
             "leg_motion_penalty": self._leg_motion(env, speed, tilt_sq.sqrt(), contact),
             "commanded_uphill_progress": self._uphill_progress(env, cmd),
         }
+        # StairCourse already masks both directions and converts landing gains to rates.
+        # The signed Dog27 accumulator multiplies each term by dt exactly once.
+        if "supported_stair_progress" in self.scales:
+            terms["supported_stair_progress"] = env._reward_supported_stair_progress()
+        if "stair_stall" in self.scales:
+            terms["stair_stall"] = env._reward_stair_stall()
+        return terms

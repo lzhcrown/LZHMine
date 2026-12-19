@@ -1,4 +1,4 @@
-"""Exercise the Legbot reward port and v9 terrain routing without Isaac Gym."""
+"""Exercise the archived Legbot v9 reward port and terrain routing without Isaac Gym."""
 
 from copy import deepcopy
 import math
@@ -12,12 +12,71 @@ from test_g12_v8_tasks import (
 )
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v9"], indirect=True)
+# The Legbot checkpoint inherited v8's stair and platform configuration.
+pytestmark = pytest.mark.parametrize("mixed", [pytest.param("g12_v8", id="archived-legbot")], indirect=True)
+LEGACY_TASK_NAMES = ["stairs", "high_platform", "ordinary"]
+
+
+# Independent pairs of initial weight and unweighted signal. The 16-term test
+# includes accelerations, power and torque on both a hip and a wheel.
+LEGACY_TERMS = {
+    "track_lin_vel_xy_exp": (2., math.exp(-1)),
+    "track_ang_vel_z_exp": (1., math.exp(-1)),
+    "lin_vel_z_l2": (-2., .6**2),
+    "ang_vel_xy_l2": (-.05, .25),
+    "joint_acc_l2": (-1.e-7, 250000.),
+    "joint_power": (-2.e-5, 26.),
+    "joint_torques_l2": (-1.e-4, 25.),
+    "base_height_l2": (-1., .22**2),
+    "action_rate_l2": (-.01, .75**2),
+    "action_smoothness_l2": (-.01, .375**2),
+    "undesired_contacts": (-1., 1.),
+    "joint_pos_limits": (-2., .6),
+    "hip_pos_penalty_l1": (-.08, .8),
+    "joint_pos_penalty_l1": (-.01, 4.4),
+    "wheel_axis_alignment_l2": (-.6, ((.5 - math.sin(math.radians(2))) / .2)**2),
+    "standing_joint_vel_l2": (-.02, 5.),
+}
+
+
+def apply_legbot_snapshot(cfg):
+    """Restore the Legbot-specific fields of a legbot_v3_speed_curriculum snapshot on v8."""
+    commands = cfg.commands
+    del commands.turn_in_place_ratio, commands.lateral_ratio, commands.maneuver_terrain_types
+    settings = commands.wf_settings
+    platform = settings["terrain_max_command_ranges"]["high_platform"]
+    commands.wf_settings = dict(settings, terrain_max_command_ranges={"high_platform": platform},
+                                command_range_curriculum=[])
+    commands.resampling_time = settings["resampling_time"]
+    rewards = cfg.rewards
+    del rewards.maneuver_scales, rewards.maneuver_swing_time_s, rewards.maneuver_clearance_m
+    del rewards.maneuver_min_swing_distance_m, rewards.maneuver_step_cooldown_s, rewards.maneuver_contact_loss_scale
+    rewards.legbot_scales = {name: weight for name, (weight, _) in LEGACY_TERMS.items()}
+    rewards.legbot = dict(
+        steps_per_iteration=24,
+        schedules=dict(lin_vel_z_l2=dict(final_weight=-1., end_it=1500),
+                       base_height_l2=dict(final_weight=-10., end_it=5000)),
+        tracking_std=.5, contact_threshold=5., contact_history=3, stand_still_scale=2.,
+        linear_threshold=.1, yaw_threshold=.1, flatness_std=.03, axle_std=.2,
+        deadzone_degrees=2., straight_scale=.25, leg_std=1., wheel_std=5.,
+    )
 
 
 @pytest.fixture
-def course(mixed):
-    return make_legbot_course(mixed)
+def legbot_env(mixed):
+    apply_legbot_snapshot(mixed.cfg)
+    return mixed
+
+
+@pytest.fixture
+def legbot_map(map_env):
+    apply_legbot_snapshot(map_env.cfg)
+    return map_env
+
+
+@pytest.fixture
+def course(legbot_env):
+    return make_legbot_course(legbot_env)
 
 
 def make_legbot_course(mixed):
@@ -31,8 +90,8 @@ def make_legbot_course(mixed):
     return e
 
 
-def test_terrain_selects_one_value_and_reward_table_for_every_command(map_env):
-    e = map_env
+def test_terrain_selects_one_value_and_reward_table_for_every_command(legbot_map):
+    e = legbot_map
     e.platform_thigh_indices = torch.tensor([1, 5, 9, 13])
     e.platform_calf_indices = torch.tensor([3, 7, 11, 15])
     prepare(e)
@@ -71,27 +130,7 @@ def test_16_legbot_terms_with_signed_total_and_no_extra_termination(course):
     e._after_physics_substep()
     e.reset_buf.fill_(True)
     tick(e)
-    # Independent pairs of initial weight and unweighted signal. This step
-    # includes accelerations, power and torque on both a hip and a wheel.
-    terms = {
-        "track_lin_vel_xy_exp": (2., math.exp(-1)),
-        "track_ang_vel_z_exp": (1., math.exp(-1)),
-        "lin_vel_z_l2": (-2., .6**2),
-        "ang_vel_xy_l2": (-.05, .25),
-        "joint_acc_l2": (-1.e-7, 250000.),
-        "joint_power": (-2.e-5, 26.),
-        "joint_torques_l2": (-1.e-4, 25.),
-        "base_height_l2": (-1., .22**2),
-        "action_rate_l2": (-.01, .75**2),
-        "action_smoothness_l2": (-.01, .375**2),
-        "undesired_contacts": (-1., 1.),
-        "joint_pos_limits": (-2., .6),
-        "hip_pos_penalty_l1": (-.08, .8),
-        "joint_pos_penalty_l1": (-.01, 4.4),
-        "wheel_axis_alignment_l2": (-.6, ((.5 - math.sin(math.radians(2))) / .2)**2),
-        "standing_joint_vel_l2": (-.02, 5.),
-    }
-    assert e.cfg.rewards.legbot_scales == {name: w for name, (w, _) in terms.items()}
+    terms = LEGACY_TERMS
     for name, (weight, signal) in terms.items():
         expected = torch.tensor([weight * signal * e.dt, 0., 0.])
         torch.testing.assert_close(e.episode_sums["legbot_" + name], expected, atol=1.e-8, rtol=1.e-5)
@@ -174,12 +213,12 @@ def test_schedules_and_action_history_follow_training_and_physics_clocks(course)
     torch.testing.assert_close(terms["action_smoothness_l2"], torch.tensor([0., 0., 1.]))
 
 
-def test_v8_stair_and_platform_returns_survive_command_resampling(mixed, actual_config_module):
-    baseline = deepcopy(mixed)
+def test_v8_stair_and_platform_returns_survive_command_resampling(legbot_env, actual_config_module):
+    baseline = deepcopy(legbot_env)
     baseline.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     baseline.experiment_key = "g12_v8"
     get_experiment("g12_v8").configure_environment(baseline.cfg)
-    v8, v9 = make_course(baseline), make_legbot_course(mixed)
+    v8, v9 = make_course(baseline), make_legbot_course(legbot_env)
     v8.root_states.copy_(v9.root_states)
     assert v9.reward_scales == v8.reward_scales and v9.platform_scales == v8.platform_scales
     for command in ((0., .5, 0.), (.6, 0., 0.), (0., 0., -.8), (0., 0., 0.)):

@@ -30,13 +30,34 @@ def make_dog27_course(mixed):
     return e
 
 
-def v4_counterpart(mixed, actual_config_module):
+def counterpart(mixed, actual_config_module, key):
     baseline = deepcopy(mixed)
     baseline.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    baseline.experiment_key = "g12_v4"
-    get_experiment("g12_v4").configure_environment(baseline.cfg)
+    baseline.experiment_key = key
+    get_experiment(key).configure_environment(baseline.cfg)
     baseline.command_ranges = {key: getattr(baseline.cfg.commands.ranges, key) for key in mixed.command_ranges}
     return baseline
+
+
+@pytest.mark.parametrize("command", [
+    (0., 0., 0.), (.8, 0., 0.), (0., 0., -1.), (0., .5, 0.), (.2, .5, .8), (.8, .2, .5),
+])
+def test_v9_reweights_all_commands_on_ground_and_stairs_only(mixed, actual_config_module, command):
+    v9 = make_dog27_course(counterpart(mixed, actual_config_module, "g12_v9"))
+    v11 = make_dog27_course(mixed)
+    for e in (v9, v11):
+        e.commands[:, :3] = torch.tensor(command)
+        e.base_lin_vel[:, :2] = e.commands[:, :2]
+        e.base_ang_vel[:, 2] = command[2]
+        e.dof_vel[:, e.LEG_JOINT_IDS] = 2.
+        tick(e, resample=True)
+    active = torch.tensor([1., 1., 0.])
+    for term in ("track_linear_velocity", "track_angular_velocity"):
+        torch.testing.assert_close(v9.episode_sums["dog27_" + term], active * 2. * v9.dt)
+    expected = -.005 * 4. if any(command) else 0.
+    torch.testing.assert_close(v9.episode_sums["dog27_leg_motion_penalty"], active * expected * v9.dt)
+    torch.testing.assert_close(v9.dog27_rewards.tracking_sum, v11.dog27_rewards.tracking_sum)
+    torch.testing.assert_close(v9.rew_buf[2], v11.rew_buf[2], atol=0., rtol=0.)
 
 
 @pytest.mark.parametrize("other", ["legbot_scales", "maneuver_scales", "maneuver_overrides", "genesis_maneuver"])
@@ -192,7 +213,7 @@ def test_uphill_uses_world_vertical_speed_and_rotated_outward_command(course):
 
 def test_v4_sampler_and_two_task_labels_on_every_tile(map_env, actual_config_module, monkeypatch):
     e = map_env
-    v4 = v4_counterpart(e, actual_config_module)
+    v4 = counterpart(e, actual_config_module, "g12_v4")
     # Leave the real mixed-course sampler selection intact.
     monkeypatch.setattr(type(e).__base__, "_init_buffers", lambda self: None)
     e._leg_body_indices = lambda part: torch.arange(4)
@@ -223,7 +244,7 @@ def test_v4_sampler_and_two_task_labels_on_every_tile(map_env, actual_config_mod
 
 @pytest.mark.parametrize("resample", [False, True])
 def test_platform_changes_only_v4_action_costs_even_at_command_change(mixed, actual_config_module, resample):
-    baseline = v4_counterpart(mixed, actual_config_module)
+    baseline = counterpart(mixed, actual_config_module, "g12_v4")
     baseline.cfg.rewards.platform_scales.update(action_rate=-.008, smoothness=-.008)
     v4 = make_course(baseline)
     v11 = make_dog27_course(mixed)

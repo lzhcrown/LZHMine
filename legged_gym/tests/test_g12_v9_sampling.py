@@ -1,4 +1,4 @@
-"""CPU integration of v3 speed groups with v9 ordinary WF sampling."""
+"""CPU integration of v3 speed groups with archived Legbot v9 ordinary WF sampling."""
 
 from copy import deepcopy
 
@@ -11,10 +11,10 @@ from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.wf_curriculum import default_wf_command_config
 from test_cts_runner import FakeVectorEnv, runner_config
 from test_g12_v1_sampling import actual_config_module, env, map_env, mixed, mixed_map_builder, robot
-from test_g12_v9_rewards import make_legbot_course, tick
+from test_g12_v9_rewards import LEGACY_TASK_NAMES, legbot_env, legbot_map, make_legbot_course, tick
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v9"], indirect=True)
+pytestmark = pytest.mark.parametrize("mixed", [pytest.param("g12_v8", id="archived-legbot")], indirect=True)
 
 
 def attach_sampler(e):
@@ -26,12 +26,12 @@ def attach_sampler(e):
     return e
 
 
-def test_v3_stairs_and_platforms_are_identical_with_matched_draws(map_env, actual_config_module):
-    v3 = deepcopy(map_env)
+def test_v3_stairs_and_platforms_are_identical_with_matched_draws(legbot_map, actual_config_module):
+    v3 = deepcopy(legbot_map)
     v3.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     get_experiment("g12_v3").configure_environment(v3.cfg)
     v3.command_ranges = {axis: getattr(v3.cfg.commands.ranges, axis) for axis in v3.command_ranges}
-    e = attach_sampler(map_env)
+    e = attach_sampler(legbot_map)
     stairs, platforms = e.stair_course.is_stair, e.high_platform_mask
     ids = (stairs | platforms).nonzero(as_tuple=True)[0]
     assert e.cfg.commands.platform_resampling_time == v3.cfg.commands.platform_resampling_time
@@ -47,8 +47,8 @@ def test_v3_stairs_and_platforms_are_identical_with_matched_draws(map_env, actua
     assert torch.isinf(e.legbot_commands.time_left[ids]).all()
 
 
-def test_wf_timer_and_v3_speed_groups_are_isolated_from_climbing(map_env):
-    e = attach_sampler(map_env)
+def test_wf_timer_and_v3_speed_groups_are_isolated_from_climbing(legbot_map):
+    e = attach_sampler(legbot_map)
     wf = e.legbot_commands
     stairs, high = e.stair_course.is_stair, e.high_platform_mask
     ordinary = ~stairs & ~high
@@ -87,8 +87,8 @@ def test_wf_timer_and_v3_speed_groups_are_isolated_from_climbing(map_env):
     torch.testing.assert_close(e.commands[~ordinary], previous[~ordinary])
 
 
-def test_v3_tracking_gate_includes_stairs_excludes_platform_and_stops_at_three(mixed):
-    e = attach_sampler(make_legbot_course(mixed))
+def test_v3_tracking_gate_includes_stairs_excludes_platform_and_stops_at_three(legbot_env):
+    e = attach_sampler(make_legbot_course(legbot_env))
     e.max_episode_length = 10
     ids = torch.arange(e.num_envs)
     assert e.get_critic_task_ids().tolist() == [2, 0, 1]
@@ -121,14 +121,14 @@ def test_v3_tracking_gate_includes_stairs_excludes_platform_and_stops_at_three(m
     torch.testing.assert_close(gate, torch.tensor([0., 10 * rate, 0.]))
 
 
-def test_v9_resume_restores_fast_range_before_first_draw(mixed, tmp_path):
+def test_legbot_runner_restores_fast_range_before_first_draw(legbot_env, tmp_path):
     class SpeedEnv(FakeVectorEnv):
         def __init__(self):
             super().__init__()
-            self.cfg = deepcopy(mixed.cfg)
+            self.cfg = deepcopy(legbot_env.cfg)
             self.cfg.terrain.mesh_type = "plane"
             self.dt, self.device = .02, "cpu"
-            self.command_ranges = deepcopy(mixed.command_ranges)
+            self.command_ranges = deepcopy(legbot_env.command_ranges)
             self.commands = torch.zeros(self.num_envs, 5)
             self.high_platform_mask = torch.zeros(self.num_envs, dtype=torch.bool)
             attach_sampler(self)
@@ -140,7 +140,7 @@ def test_v9_resume_restores_fast_range_before_first_draw(mixed, tmp_path):
 
     cfg = runner_config("moe")
     cfg["policy"].update(critic_task_count=3, critic_type="moe", critic_expert_num=8)
-    cfg["runner"]["critic_task_names"] = get_experiment("g12_v9").RUNNER["critic_task_names"]
+    cfg["runner"]["critic_task_names"] = LEGACY_TASK_NAMES
     runner = MoECTSOnPolicyRunner(SpeedEnv(), cfg)
     runner.env.command_ranges["lin_vel_x"] = [-2.6, 2.6]
     path = tmp_path / "v9_speed.pt"
@@ -151,8 +151,8 @@ def test_v9_resume_restores_fast_range_before_first_draw(mixed, tmp_path):
     assert (wf.env_command_ranges["ang_vel_yaw"][:, 1] == 2.).all()
 
 
-def test_archived_v9_uses_its_saved_stage_schedule_for_replay(map_env):
-    e = map_env
+def test_archived_v9_uses_its_saved_stage_schedule_for_replay(legbot_map):
+    e = legbot_map
     checkpoint = {"train_config": {"runner": {"experiment_key": "g12_v9",
                                               "experiment_revision": "legbot_terrain_tasks"}}}
     validate_experiment_revision("g12_v9", checkpoint, allow_archived=True)
@@ -190,8 +190,8 @@ def test_archived_v9_uses_its_saved_stage_schedule_for_replay(map_env):
         assert wf.env_command_ranges["lin_vel_x"][0, 1] == vx
 
 
-def test_legbot_turns_come_from_zero_translation_and_lateral_is_not_reserved(mixed):
-    e = mixed
+def test_legbot_turns_come_from_zero_translation_and_lateral_is_not_reserved(legbot_env):
+    e = legbot_env
     e.cfg.terrain.mesh_type = "plane"
     e.num_envs = n = 32768
     e.high_platform_mask = torch.zeros(n, dtype=torch.bool)

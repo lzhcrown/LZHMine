@@ -23,9 +23,9 @@ def prepare(e):
     assert len(e.reward_names) == len(set(e.reward_names))
     if e.experiment_key == "g12_v2":
         assert e.maneuver_steps is None and e.genesis_maneuver is not None
-    elif e.experiment_key == "g12_v9":
+    elif hasattr(e.cfg.rewards, "legbot_scales"):
         assert e.maneuver_steps is None and e.legbot_rewards is not None
-    elif e.experiment_key in ("g12_v4", "g12_v11"):
+    elif e.experiment_key in ("g12_v4", "g12_v9", "g12_v11", "g12_v12"):
         assert e.maneuver_steps is None and e.maneuver_scales is None
     else:
         assert e.maneuver_steps.gait is None

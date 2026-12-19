@@ -1,1 +1,1 @@
-"""Nezha terrain tasks with Legbot locomotion and G12 stairs and platforms."""
+"""Nezha G12 v11 velocity tracking and leg motion experiment."""

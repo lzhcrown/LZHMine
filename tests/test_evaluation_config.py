@@ -33,7 +33,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
 
 @pytest.mark.parametrize(('group', 'iteration'), [
     ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
-    ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000),
+    ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000), ('g12_v12', 20000),
 ])
 def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
     path = tmp_path / group / f'model_{iteration}.pt'
@@ -53,16 +53,20 @@ def test_v11_previous_platform_weights_are_replayable_but_not_resumed_as_new():
         validate_experiment_revision(group.KEY, checkpoint)
 
 
-def test_v9_inference_keeps_terrain_tasks_separate_from_same_width_v8():
-    v8, v9 = get_experiment('g12_v8'), get_experiment('g12_v9')
-    assert v8.POLICY == v9.POLICY
+@pytest.mark.parametrize('revision', ['legbot_terrain_tasks', 'legbot_v3_speed_curriculum'])
+def test_v9_inference_recovers_legbot_critic_without_changing_dog27_policy(revision):
+    v9, v11 = get_experiment('g12_v9'), get_experiment('g12_v11')
+    assert v9.POLICY == v11.POLICY
     checkpoint = {'train_config': {'runner': dict(v9.RUNNER)}}
     assert inference_experiment_config(v9.KEY, checkpoint) == (v9.TASK_NAME, v9.POLICY)
-    checkpoint['train_config']['runner']['experiment_revision'] = 'legbot_terrain_tasks'
-    assert inference_experiment_config(v9.KEY, checkpoint) == (v9.TASK_NAME, v9.POLICY)
+    checkpoint['train_config']['runner']['experiment_revision'] = revision
+    assert inference_experiment_config(v9.KEY, checkpoint) == (v9.TASK_NAME, dict(v9.POLICY, critic_task_count=3))
+    assert v9.POLICY['critic_task_count'] == 2
+    with pytest.raises(ValueError, match='earlier revision'):
+        validate_experiment_revision(v9.KEY, checkpoint)
     with pytest.raises(ValueError, match='checkpoint from'):
-        inference_experiment_config(v8.KEY, checkpoint)
-    checkpoint['train_config']['runner']['experiment_revision'] = v8.REVISION
+        inference_experiment_config(v11.KEY, checkpoint)
+    checkpoint['train_config']['runner']['experiment_revision'] = v11.REVISION
     with pytest.raises(ValueError, match='earlier revision'):
         inference_experiment_config(v9.KEY, checkpoint)
 

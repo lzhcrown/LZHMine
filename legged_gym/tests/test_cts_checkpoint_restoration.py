@@ -192,6 +192,7 @@ def configure_previous_v1(cfg):
 @pytest.mark.parametrize(("source", "target"), [
     ("g12_v8", "g12_v9"), ("g12_v9", "g12_v8"),
     ("g12_v9", "g12_v11"), ("g12_v11", "g12_v9"),
+    ("g12_v9", "g12_v12"), ("g12_v12", "g12_v9"),
     ("g12_v4", "g12_v11"), ("g12_v11", "g12_v4"),
 ])
 def test_restore_environment_keeps_only_saved_task_tables(actual_config_module, cpu_task_registry, source, target):
@@ -203,6 +204,55 @@ def test_restore_environment_keeps_only_saved_task_tables(actual_config_module, 
     cpu_task_registry.restore_environment_config(current, saved)
     assert config_dict(cpu_task_registry, current.rewards) == saved["rewards"]
     assert config_dict(cpu_task_registry, current.commands) == saved["commands"]
+
+
+@pytest.mark.parametrize("revision", ["legbot_terrain_tasks", "legbot_v3_speed_curriculum"])
+def test_v9_archived_legbot_replays_three_values_but_cannot_train_as_dog27(
+        actual_config_module, cpu_task_registry, tmp_path, revision):
+    import torch
+    from experiments.common import inference_experiment_config
+    from legged_gym.scripts.export_nezha_moe_cts import export
+    from test_g12_v9_rewards import LEGACY_TASK_NAMES, apply_legbot_snapshot
+    from test_high_platform_training import CpuPlatformEnv
+
+    group = get_experiment("g12_v9")
+    current = clone_config(actual_config_module.NezhaMoECTSCfg())
+    group.configure_environment(current)
+    previous = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v8").configure_environment(previous)
+    apply_legbot_snapshot(previous)
+    if revision == "legbot_terrain_tasks":
+        previous.commands.curriculum_profile = revision
+    settings = dict(runner_config(), seed=42)
+    settings["policy"].update(group.POLICY)
+    settings["runner"].update(group.RUNNER)
+    path = tmp_path / "legbot.pt"
+    target = train_namespace(settings, path)
+    settings["policy"]["critic_task_count"] = 3
+    settings["runner"].update(experiment_revision=revision, critic_task_names=LEGACY_TASK_NAMES)
+    source = MoECTSOnPolicyRunner(CpuPlatformEnv(previous), settings)
+    source.save(path)
+
+    checkpoint = load_cts_checkpoint(path)
+    task, policy = inference_experiment_config(group.KEY, checkpoint)
+    assert task == group.TASK_NAME and policy["critic_task_count"] == 3
+    assert group.POLICY["critic_task_count"] == 2
+    replay = copy.deepcopy(current)
+    cpu_task_registry.restore_environment_config(replay, checkpoint["environment_config"])
+    assert config_dict(cpu_task_registry, replay) == config_dict(cpu_task_registry, previous)
+    student = tmp_path / "student.pt"
+    export(SimpleNamespace(checkpoint=path, output=student, run=None),
+           expected_policy=group.POLICY, experiment_key=group.KEY)
+    deployed = torch.jit.load(str(student))
+    assert deployed.get_critic_task_count() == 3
+    probe = torch.randn(5, source.env.num_obs)
+    torch.testing.assert_close(deployed(probe), source.alg.actor_critic.act_inference(probe))
+
+    cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, current, target)
+    with pytest.raises(ValueError, match="earlier revision"):
+        cpu_task_registry.make_env(group.TASK_NAME, args=restore_args("resume", path))
+    with pytest.raises(ValueError, match="cannot discard a trained task value head"):
+        cpu_task_registry.make_env(group.TASK_NAME, args=restore_args("init_from", path))
 
 
 def configure_previous_v2(cfg):
