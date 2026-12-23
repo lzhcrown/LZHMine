@@ -12,14 +12,15 @@ TAKEOVER_GROUPS = {-1: "nonfallen", 0: "left", 1: "right", 2: "back", 3: "prone"
 
 
 def configure_recovery_play(cfg, args):
-    if args.terrain != "plane" or any(getattr(args, option, None) is not None for option in
+    if args.terrain not in ("mixed", "flat", "plane", "stairs", "slope") or any(getattr(args, option, None) is not None for option in
             ("platform_shape", "platform_height", "platform_width", "platform_trace",
              "stair_level", "stair_direction", "joint_angles_csv")):
-        raise ValueError("Recovery uses a plane; select --recovery_pose and --recovery_csv for evaluation")
+        raise ValueError("Use --terrain mixed, flat, stairs or slope with --recovery_pose for recovery")
     if any((args.command_x, args.command_y, args.command_yaw)):
         raise ValueError("Recovery requires zero velocity commands")
     if args.recovery_episodes is not None and args.recovery_episodes < 1:
         raise ValueError("--recovery_episodes must be positive")
+    cfg.recovery.terrain_kind = "flat" if args.terrain == "plane" else args.terrain
     if args.recovery_pose is not None:
         cfg.recovery.initial_pose = args.recovery_pose
 
@@ -33,24 +34,28 @@ def play_recovery(env, policy, args):
     attempts = {name: 0 for name in TAKEOVER_GROUPS.values()}
     successes = dict.fromkeys(attempts, 0)
     time_sum = 0.
+    recovered_count = 0
     csv_path = Path(args.recovery_csv).expanduser() if args.recovery_csv else None
     if csv_path is not None:
         csv_path.parent.mkdir(parents=True, exist_ok=True)
     with (csv_path.open("x", newline="") if csv_path else nullcontext()) as stream, torch.inference_mode():
         writer = csv.writer(stream) if stream is not None else None
         if writer is not None:
-            writer.writerow(("env_id", "episode", "release_pose", "takeover_pose", "success", "time_from_takeover_s"))
+            writer.writerow(("env_id", "episode", "release_pose", "takeover_pose", "success", "time_from_takeover_s",
+                             "terrain", "recovered"))
         for step in count(1):
             result = env.step(policy.act_inference(observations))
             observations = result[0]
             outcomes = result[4].get("recovery_outcomes")
             if outcomes is not None:
-                for env_id, group, success, time_s in zip(*(
-                        outcomes[key].tolist() for key in ("env_ids", "group", "success", "time_s"))):
+                for env_id, group, success, time_s, terrain_id, recovered in zip(*(
+                        outcomes[key].tolist() for key in ("env_ids", "group", "success", "time_s", "terrain", "recovered"))):
                     if limit is not None and episode_counts[env_id] >= limit:
                         continue
                     episode_counts[env_id] += 1
                     name = TAKEOVER_GROUPS[group]
+                    recovered_count += int(recovered)
+                    terrain = env.terrain.column_types[terrain_id]
                     confirmed = group >= 0 and bool(success)
                     attempts[name] += 1
                     successes[name] += int(confirmed)
@@ -58,7 +63,7 @@ def play_recovery(env, policy, args):
                         time_sum += time_s
                     if writer is not None:
                         writer.writerow((env_id, episode_counts[env_id], env.cfg.recovery.initial_pose, name,
-                                         int(confirmed), time_s if confirmed else ""))
+                                         int(confirmed), time_s if confirmed else "", terrain, int(recovered)))
                     if env.num_envs == 1 and not args.headless:
                         print(f"takeover={name} | stable recovery={confirmed} | time={time_s:.2f}s", flush=True)
             if limit is not None and min(episode_counts) >= limit:
@@ -69,7 +74,7 @@ def play_recovery(env, policy, args):
     total_success = sum(successes.values())
     rate = f"{total_success / eligible:.1%}" if eligible else "n/a"
     latency = f"{time_sum / total_success:.2f}s" if total_success else "n/a"
-    print(f"Recovery | completed={sum(episode_counts)} | nonfallen={attempts['nonfallen']} | "
+    print(f"Recovery | recovered={recovered_count}/{sum(episode_counts)} | nonfallen={attempts['nonfallen']} | "
           f"success/fallen={total_success}/{eligible} ({rate}) | mean time to confirmed stand={latency}")
     for name in ("left", "right", "back", "prone"):
         print(f"  {name}: {successes[name]}/{attempts[name]}")

@@ -1,4 +1,4 @@
-"""Keep fall-recovery scoring, passive release and student deployment aligned."""
+"""Keep fall-recovery scoring, terrain selection and student deployment aligned."""
 
 import csv
 from types import SimpleNamespace
@@ -13,9 +13,11 @@ from legged_gym.scripts._recovery_play import configure_recovery_play, play_reco
 def test_recovery_reports_actual_takeover_pose_and_denominator(tmp_path, capsys):
     # Two simultaneous releases can land differently despite the same requested pose.
     outcomes = {"env_ids": torch.tensor([0, 1]), "group": torch.tensor([-1, 2]),
+                "terrain": torch.tensor([1, 2]), "recovered": torch.tensor([True, True]),
                 "success": torch.tensor([False, True]), "time_s": torch.tensor([float("nan"), 1.24])}
-    obs = torch.zeros(2, 228)
+    obs = torch.zeros(2, 230)
     env = SimpleNamespace(num_envs=2, get_observations=lambda: obs,
+                          terrain=SimpleNamespace(column_types=("flat", "stairs", "slope")),
                           cfg=SimpleNamespace(recovery=SimpleNamespace(initial_pose="left")),
                           step=lambda _: (obs, None, None, None, {"recovery_outcomes": outcomes}))
     path = tmp_path / "results.csv"
@@ -26,7 +28,18 @@ def test_recovery_reports_actual_takeover_pose_and_denominator(tmp_path, capsys)
     assert [row["takeover_pose"] for row in rows] == ["nonfallen", "back"] * 2
     assert [row["episode"] for row in rows] == ["1", "1", "2", "2"]
     assert rows[0]["time_from_takeover_s"] == ""
+    assert [r["terrain"] for r in rows] == ["stairs", "slope"] * 2
+    assert all(r["recovered"] == "1" for r in rows)
     assert "success/fallen=2/2 (100.0%)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["mixed", "flat", "stairs", "slope"])
+def test_recovery_play_selects_terrain(kind):
+    args = SimpleNamespace(terrain=kind, command_x=0., command_y=0., command_yaw=0.,
+                           recovery_episodes=3, recovery_pose="back")
+    cfg = SimpleNamespace(recovery=SimpleNamespace())
+    configure_recovery_play(cfg, args)
+    assert (cfg.recovery.terrain_kind, cfg.recovery.initial_pose) == (kind, "back")
 
 
 def test_recovery_rejects_traversal_objective():
@@ -38,50 +51,135 @@ def test_recovery_rejects_traversal_objective():
         parse_args(["--group", "g7_v3"])
 
 
-@pytest.mark.parametrize("version", ["g7_v3", "g7_v4"])
-def test_exported_recovery_student_passively_falls_then_drives_at_zero_command(tmp_path, monkeypatch, version):
+@pytest.fixture
+def recovery_student(tmp_path):
+    from experiments.g7_v3.config import POLICY, configure_environment
+    from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
+
+    cfg = SimpleNamespace(**{k: SimpleNamespace() for k in (
+        "env", "asset", "commands", "control", "domain_rand", "init_state", "normalization", "rewards", "terrain",
+    )})
+    cfg.commands.ranges = SimpleNamespace()
+    configure_environment(cfg)
+    schema = cfg.env.observation_config
+    policy = ActorCriticMoECTS(
+        **POLICY, num_actor_obs=230, num_critic_obs=256, num_one_step_obs=46, num_actions=12,
+        history_length=5, observation_dims=[3, 3, 12, 12, 4, 12],
+        actor_hidden_dims=[16], critic_hidden_dims=[16], teacher_encoder_hidden_dims=[16],
+        student_encoder_hidden_dims=[16],
+    ).eval()
+    control = dict(
+        default_dof_pos=[0., .8, -1.6, 0.] * 4,
+        p_gains=[150., 150., 300., 0.] * 4, d_gains=[4., 4., 4., 1.2] * 4,
+        torque_limits=[150., 150., 225., 56.] * 4, control_dt=.02,
+        clip_actions=cfg.normalization.clip_actions,
+        recovery=dict(vars(cfg.recovery), episode_length_s=cfg.env.episode_length_s,
+                      leg_limits=[[-.54, .54], [-.155, 2.455], [-2.41, -.79]] * 4),
+    )
+    return policy, schema, control, tmp_path / "g7_v3.pt"
+
+
+@pytest.mark.parametrize("saturate", [True, False])
+def test_recovery_export_replays_history_targets_and_damping(recovery_student, saturate):
+    from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
+    from rsl_rl.utils.cts_export import CTSStudentExporter
+    from rsl_rl.utils.cts_observations import CTSObservationHistory
+
+    policy, schema, control, path = recovery_student
+    policy.actor_normalizer.update(torch.arange(920.).reshape(4, 230) / 100.)
+    if saturate:
+        with torch.no_grad():
+            experts = policy.actor.moe.experts.experts
+            experts.weight.zero_()
+            experts.bias.copy_(torch.tensor([3., -2., 2.] * 4 * policy.actor_expert_num))
+    CTSStudentExporter(policy, schema, control).export(path)
+    runtime = NezhaCTSPolicyRuntime(str(path), control["default_dof_pos"], control["p_gains"],
+                                    control["d_gains"], torque_limits=control["torque_limits"])
+    assert runtime.num_actions == 12
+    caps = torch.tensor(control["torque_limits"])
+    torch.testing.assert_close(runtime.torque_limits, caps)
+    history = CTSObservationHistory(1, schema)
+    legs = [i for i in range(16) if i % 4 != 3]
+    q0 = torch.tensor(control["default_dof_pos"])
+    target = q0[legs]
+    gravity, omega = torch.tensor([0., 1., 0.]), torch.tensor([.1, .2, .3])
+    lower, upper = torch.tensor(control["recovery"]["leg_limits"]).T
+    for age in range(40):
+        q = q0 + (.12 if age == 0 else .2)
+        q[3::4] = 10. + age
+        dq = torch.arange(16.) / 5
+        dq[-1] = 70.
+        frame = torch.cat((omega, gravity, q[legs] - q0[legs], dq[legs], dq[3::4], target - q0[legs]))
+        with torch.no_grad():
+            expected = policy.act_inference(history.update(frame[None]))[0].clamp(-1., 1.)
+        actions, torques = runtime.step(omega, gravity, [0.] * 3, q, dq)
+        torch.testing.assert_close(history.buffer, runtime.observations.buffer)
+        torch.testing.assert_close(actions, expected)
+        if age == 0:
+            target = q[legs]
+        goal = q[legs] if age < 15 else q0[legs] + actions * torch.where(
+            actions >= 0, upper - q0[legs], q0[legs] - lower)
+        target += (goal - target).clamp(-.05, .05)
+        torch.testing.assert_close(runtime.safe_target, target)
+        expected_tau = -torch.tensor(control["d_gains"]) * dq
+        expected_tau[legs] += (target - q[legs]) * torch.tensor(control["p_gains"])[legs]
+        torch.testing.assert_close(torques, expected_tau.clamp(-caps, caps))
+        # Recomputing the PD response at 200 Hz must not advance the target.
+        runtime.compute_torques(actions, q + .01, dq + 1.)
+        torch.testing.assert_close(runtime.safe_target, target)
+    if saturate:
+        torch.testing.assert_close(target, torch.tensor([.54, -.155, -.79] * 4))
+    runtime.reset()
+    runtime.step(omega, gravity, [0.] * 3, q0, dq)
+    torch.testing.assert_close(runtime.safe_target, q0[legs])
+    assert runtime.observations.buffer[:, :, -12:].count_nonzero() == 0
+
+
+def test_recovery_rejects_missing_or_unsafe_limits(recovery_student):
+    from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
+    from rsl_rl.utils.cts_export import CTSStudentExporter
+
+    policy, schema, control, _ = recovery_student
+    control["recovery"]["torque_limits"][0] = 151.
+    for expected in ("torque_limits", "matching observation"):
+        exported = CTSStudentExporter(policy, schema, control)
+        with pytest.raises(ValueError, match=expected):
+            NezhaCTSPolicyRuntime(None, control["default_dof_pos"], control["p_gains"],
+                                  control["d_gains"], policy=exported)
+        control.pop("recovery", None)
+
+
+def test_exported_recovery_student_runs_through_settling_then_resets(recovery_student, monkeypatch):
     mujoco = pytest.importorskip("mujoco")
     from deploy.deploy_mujoco import deploy_mujoco as deploy
-    from experiments.g7_all_moe.config import POLICY
-    from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
     from rsl_rl.utils.cts_export import CTSStudentExporter
-    from rsl_rl.utils.cts_observations import default_observation_config, observation_dimensions
-    from rsl_rl.utils.recovery_observations import recovery_method1_observation_config
 
-    schema = recovery_method1_observation_config() if version == "g7_v4" else default_observation_config()
-    current, history, privileged = observation_dimensions(schema)
-    policy = ActorCriticMoECTS(**POLICY, num_actor_obs=history, num_critic_obs=privileged,
-                              num_one_step_obs=current, num_actions=16,
-                              history_length=schema["history_length"],
-                              observation_dims=[t["dim"] for t in schema["proprioceptive_terms"]],
-                              actor_hidden_dims=[16],
-                              critic_hidden_dims=[16], teacher_encoder_hidden_dims=[16],
-                              student_encoder_hidden_dims=[16]).eval()
-    recovery = {"initial_pose": "random", "drop_height": 1.1, "leg_angle_noise": .3,
-                "passive_steps": 100, "episode_length_s": 5.}
-    control = {"recovery": recovery}
-    if version == "g7_v4":
-        control.update(hip_action_scale=.125, wheel_velocity_scale=.8, target_clip=100.0)
-    path = tmp_path / (version + ".pt")
+    policy, schema, control, path = recovery_student
+    # A deterministic zero policy maintains the nominal target after settling.
+    with torch.no_grad():
+        policy.actor.moe.experts.experts.weight.zero_()
+        policy.actor.moe.experts.experts.bias.zero_()
     CTSStudentExporter(policy, schema, control).export(path)
     args = SimpleNamespace(policy=str(path), config="nezha_moe_cts.yaml", device="cpu",
-                           headless=True, vx=0., vy=0., yaw=0., duration=5.02,
+                           headless=True, vx=0., vy=0., yaw=0., duration=8.02,
                            recovery_pose="left", recovery_seed=10)
     samples = []
     mj_step = mujoco.mj_step
 
     def observe_step(model, data):
-        samples.append((data.qpos[2], np.linalg.norm(data.qfrc_applied), data.qpos[3:7].copy()))
+        samples.append((data.qpos.copy(), data.qfrc_applied[6:].copy(), data.ncon))
         mj_step(model, data)
 
     monkeypatch.setattr(mujoco, "mj_step", observe_step)
     deploy.run(args)
-    heights, torques, quats = zip(*samples)
-    assert len(torques) == 1004
-    assert quats[0] == pytest.approx([2**-.5, -2**-.5, 0., 0.])
-    assert heights[0] == pytest.approx(1.1)
-    assert heights[399] < .70
-    np.testing.assert_array_equal(torques[:400], 0.)
-    assert max(torques[400:1000]) > 0.
-    assert heights[1000] == pytest.approx(1.1)
-    np.testing.assert_array_equal(torques[1000:], 0.)
+    assert len(samples) == 1604
+    for i in (0, 1600):
+        q, tau, contacts = samples[i]
+        assert q[3:7] == pytest.approx([2**-.5, -2**-.5, 0., 0.])
+        assert q[7:] == pytest.approx(control["default_dof_pos"])
+        assert contacts == 0
+        np.testing.assert_array_equal(tau, 0.)
+    torques = np.array([tau for _, tau, _ in samples])
+    assert np.abs(torques[:60]).max() > 0.
+    assert np.abs(torques[60:1600]).max() > 0.
+    assert (np.abs(torques) <= np.array(control["recovery"]["torque_limits"])).all()

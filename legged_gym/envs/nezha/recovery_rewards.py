@@ -1,98 +1,99 @@
-"""Nezha adaptation of the Method 1 shaping objectives in Kitjesen/recovery.
+"""Dog27 Recovery objectives evaluated on Nezha's completed control step.
 
-The reference Thunder task is by Qiongpei Technology (upstream revision 5b57477).
-Nezha has interleaved leg/wheel DOFs, a different stance and different support loads.
+Reference: uwvwko-zzz/uw_rl_mjlab, dog27/recovery/recovery_env_cfg.py.
+The four passive wheel actuators contribute to effort, while pose, soft
+limits, target rates and actions use just the twelve controlled leg joints.
 """
+
 import math
 
 import torch
 
 
 class RecoveryRewardsMixin:
+    clip_ordinary_reward_terms = False
+    _step_quality = None
+
     def compute_reward(self):
-        """Score controllable steps; the base class already scaled each rate by dt."""
-        rewards = self.cfg.rewards
-        active = self.episode_length_buf > self.cfg.recovery.passive_steps
-        progress = (self.episode_length_buf.float() / self.max_episode_length).clamp(0.0, 1.0)
-        ed = progress.pow(3)
-        iteration = self.common_step_counter / self.cfg.recovery.steps_per_iteration
-        cw = rewards.cw_initial * rewards.cw_decay ** iteration
-        factors = {
-            "recovery_stand_joint_pos": ed,
-            "recovery_base_height": ed,
-            "recovery_base_orientation": ed,
-            "recovery_wheel_velocity": ed,
-            "recovery_wheel_leg_coord": 1.0 - ed,
-            "recovery_body_collision": cw,
-            "recovery_action_rate_legs": cw,
-        }
-        self.rew_buf.zero_()
-        for name, reward_function in zip(self.reward_names, self.reward_functions):
-            value = reward_function() * self.reward_scales[name] * factors.get(name, 1.0)
-            contribution = torch.where(active, value, 0.0)
-            self.episode_sums[name].add_(contribution)
-            self.rew_buf.add_(contribution)
+        # Five terms share the same standing quality. Keep it only for this
+        # dispatch so terminal metrics never observe the previous step.
+        self._step_quality = self._reward_stand()
+        try:
+            super().compute_reward()  # The base class has already scaled rates by dt.
+        finally:
+            self._step_quality = None
 
-    def _reward_recovery_joint_deviation(self):
+    def _reward_upright(self):
+        return 0.5 * (1.0 - self.projected_gravity[:, 2])
+
+    def _leg_pose_mse(self):
         legs = self.LEG_JOINT_IDS
-        return (self.dof_pos[:, legs] - self.default_dof_pos[:, legs]).square().sum(dim=1)
+        error = self.dof_pos[:, legs] - self.default_dof_pos[:, legs]
+        return error.square().mean(dim=1)
 
-    def _reward_recovery_stand_joint_pos(self):
-        return torch.exp(-self._reward_recovery_joint_deviation() / self.cfg.rewards.leg_posture_sigma ** 2)
+    def _reward_stand(self):
+        if self._step_quality is not None:
+            return self._step_quality
+        alignment = (-self.projected_gravity[:, 2] - 0.82).clamp(0.0, 0.18) / 0.18
+        support = self.wheel_contact.float().mean(dim=1)
+        return alignment * support * torch.exp(-4.0 * self._leg_pose_mse())
 
-    def _reward_recovery_base_height(self):
-        rewards = self.cfg.rewards
-        shortfall = (rewards.base_height_target - self.base_height).clamp_min(0.0)
-        return torch.exp(-(shortfall / rewards.height_sigma).square())
+    def recovered(self):
+        """Dog27's instantaneous criterion, also sampled at the end of each episode."""
+        return (
+            (self._reward_stand() > 0.50)
+            & (self.base_lin_vel.norm(dim=1) < 0.25)
+            & (self.base_ang_vel.norm(dim=1) < 0.70)
+        )
 
-    def _reward_recovery_base_orientation(self):
-        gravity = self.projected_gravity
-        error = gravity[:, :2].square().sum(dim=1) + (gravity[:, 2] + 1.0).square()
-        return torch.exp(-error)
+    def _reward_stable(self):
+        return self.recovered().float()
 
-    def _reward_recovery_body_collision(self):
-        force = self.contact_forces[:, self.recovery_body_indices].norm(dim=-1)
-        return force.clamp_max(self.cfg.rewards.collision_force_clip).square().sum(dim=1)
+    def _standing_gate(self):
+        return ((self._reward_stand() - 0.50) / 0.25).clamp(0.0, 1.0)
 
-    def _reward_recovery_action_rate_legs(self):
+    def _reward_standing_spin(self):
+        speed_sq = self._reward_body_spin() / 0.50 ** 2
+        return self._standing_gate() * (speed_sq / (1.0 + speed_sq))
+
+    def _reward_standing_drift(self):
+        # Drift uses the world vertical even while the trunk is tilted.
+        velocity = self.root_states[:, 7:10]
+        speed_sq = (velocity[:, :2] / 0.20).square().sum(dim=1) + (velocity[:, 2] / 0.14).square()
+        return self._standing_gate() * (speed_sq / (1.0 + speed_sq))
+
+    def _reward_standing_target_rate(self):
+        rate = self.target_velocity / self.cfg.recovery.target_speed
+        return self._standing_gate() * rate.square().mean(dim=1).clamp(0.0, 1.0)
+
+    def _reward_effort(self):
+        return self.torques.square().mean(dim=1) / self.cfg.rewards.effort_reference ** 2
+
+    def _reward_action_rate(self):
+        # Policy actions precede conversion to angles, settling and slew limiting.
+        return (self.actions - self.last_actions).square().sum(dim=1)
+
+    def _reward_joint_limits(self):
         legs = self.LEG_JOINT_IDS
-        return (self.actions[:, legs] - self.last_actions[:, legs]).square().sum(dim=1)
+        angles = self.dof_pos[:, legs]
+        lo, hi = self.dof_pos_limits[legs].unbind(dim=1)
+        return (angles - angles.clamp(lo, hi)).abs().sum(dim=1)
 
-    def _reward_recovery_support_state(self):
-        supported = (self.contact_forces[:, self.wheel_body_indices, 2] > self.cfg.rewards.support_load_min).all(dim=1)
-        return (supported & (self.base_height >= self.cfg.rewards.support_height_min)).float()
-
-    def _reward_recovery_wheel_leg_coord(self):
-        spin = self.dof_vel[:, self.wheel_indices].abs().sum(dim=1) / self.cfg.rewards.coordination_speed_sum
-        tilt = self.projected_gravity[:, :2].norm(dim=1).clamp_max(1.0)
-        return spin.clamp_max(1.0) * tilt
-
-    def _reward_recovery_joint_velocity(self):
-        return self.dof_vel[:, self.LEG_JOINT_IDS].square().sum(dim=1)
-
-    def _reward_recovery_torques(self):
-        return self.torques[:, self.LEG_JOINT_IDS].square().sum(dim=1)
-
-    def _reward_recovery_joint_acceleration(self):
-        return self.dof_acc[:, self.LEG_JOINT_IDS].square().sum(dim=1)
-
-    def _reward_recovery_wheel_velocity(self):
-        return self.dof_vel[:, self.wheel_indices].square().sum(dim=1)
+    def _reward_body_spin(self):
+        return self.base_ang_vel.square().sum(dim=1)
 
     def recovery_stable(self):
-        """Per-step standing quality, measured from the completed physics step."""
+        """Additional Nezha hold test for evaluation only, independent of the reward."""
         cfg = self.cfg.rewards
         min_height, max_height = cfg.success_height_range
         min_gravity_alignment = math.cos(math.radians(cfg.success_tilt_deg))
-        leg_mse = self._reward_recovery_joint_deviation() / len(self.LEG_JOINT_IDS)
         wheel_loads = self.contact_forces[:, self.wheel_body_indices, 2]
         other_forces = self.contact_forces[:, self.recovery_body_indices].norm(dim=-1)
         return (
-            (self.episode_length_buf > self.cfg.recovery.passive_steps)
-            & (self.base_height >= min_height)
+            (self.base_height >= min_height)
             & (self.base_height <= max_height)
             & (-self.projected_gravity[:, 2] >= min_gravity_alignment)
-            & (leg_mse <= cfg.success_leg_rmse ** 2)
+            & (self._leg_pose_mse() <= cfg.success_leg_rmse ** 2)
             & (self.base_lin_vel.norm(dim=1) <= cfg.success_base_lin_speed)
             & (self.base_ang_vel.norm(dim=1) <= cfg.success_base_ang_speed)
             & (self.dof_vel[:, self.LEG_JOINT_IDS].abs() <= cfg.success_leg_speed).all(dim=1)

@@ -27,6 +27,7 @@ class CTSStudentExporter(nn.Module):
             raise ValueError("Export history length differs from the policy")
         if observation_config["history_order"] != "oldest_first" or observation_config["history_layout"] != "term_major":
             raise ValueError("CTS export requires oldest-first, term-major history")
+        self.actor_normalizer = copy.deepcopy(actor_critic.actor_normalizer).cpu()
         self.student_encoder = copy.deepcopy(actor_critic.student_moe_encoder).cpu()
         self.actor = copy.deepcopy(actor_critic.actor).cpu()
         self.register_buffer("current_obs_indices", actor_critic.current_obs_indices.detach().clone().cpu())
@@ -66,6 +67,7 @@ class CTSStudentExporter(nn.Module):
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         if history.dim() != 2 or history.shape[1] != self.num_actor_obs:
             raise ValueError("CTS student expects a batch of flattened observation histories")
+        history = self.actor_normalizer(history)
         latent, student_weights = self.student_encoder(history, height_scan)
         current = history.index_select(-1, self.current_obs_indices)
         inputs = torch.cat((latent, current), dim=-1)
@@ -96,11 +98,12 @@ class CTSStudentExporter(nn.Module):
     @torch.jit.export
     def get_expert_probabilities(self, history: torch.Tensor, height_scan: Optional[torch.Tensor] = None) -> torch.Tensor:
         # Keep the established deployment API referring to student experts.
-        return self.student_encoder.get_expert_probabilities(history, height_scan)
+        return self.student_encoder.get_expert_probabilities(self.actor_normalizer(history), height_scan)
 
     @torch.jit.export
     def get_actor_expert_probabilities(self, history: torch.Tensor, height_scan: Optional[torch.Tensor] = None) -> torch.Tensor:
         if self.actor_is_moe:
+            history = self.actor_normalizer(history)
             latent, _ = self.student_encoder(history, height_scan)
             current = history.index_select(-1, self.current_obs_indices)
             return self.actor.get_expert_probabilities(torch.cat((latent, current), dim=-1))

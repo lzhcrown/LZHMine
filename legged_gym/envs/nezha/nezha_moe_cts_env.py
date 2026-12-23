@@ -23,6 +23,7 @@ from rsl_rl.utils.cts_observations import (
 
 class NezhaMoECTSEnv(NezhaRobot):
     refresh_kinematics_after_callback = True
+    _privileged_wheel_air_time = None
 
     def __init__(self, cfg, sim_params, physics_engine, sim_device, headless):
         provided = getattr(cfg.env, "observation_config", None)
@@ -66,6 +67,10 @@ class NezhaMoECTSEnv(NezhaRobot):
         self.wheel_contact_history = torch.zeros(
             self.num_envs, 3, self.num_wheels, 3, device=self.device
         )
+        privileged_names = {term["name"] for term in self.observation_config["privileged_terms"]}
+        # WF with extra wheel features. Recovery maintains its own contact state.
+        if {"contact_force", "wheel_air_time"} <= privileged_names:
+            self._privileged_wheel_air_time = self.wheel_contact_history.new_zeros(self.num_envs, self.num_wheels)
         self.current_obs = torch.zeros(self.num_envs, self.num_one_step_obs, device=self.device)
         self._student_scan_columns = None
 
@@ -103,9 +108,7 @@ class NezhaMoECTSEnv(NezhaRobot):
         # them during rollout would make a later external reset/load fail.
         self.actions.copy_(actions.to(self.device).clamp(-clip, clip))
 
-    def step(self, actions):
-        self.envs_steps_buf += self.cfg.control.decimation
-        self._store_actions(actions)
+    def _prepare_substep_actions(self):
         self.delayed_actions = self.actions.unsqueeze(1).repeat(1, self.cfg.control.decimation, 1)
         if self.cfg.domain_rand.delay:
             delays = torch.randint(0, self.cfg.control.decimation, (self.num_envs, 1), device=self.device)
@@ -113,6 +116,11 @@ class NezhaMoECTSEnv(NezhaRobot):
                 self.delayed_actions[:, substep] = self.last_actions + (
                     self.actions - self.last_actions
                 ) * (substep >= delays)
+
+    def step(self, actions):
+        self.envs_steps_buf += self.cfg.control.decimation
+        self._store_actions(actions)
+        self._prepare_substep_actions()
         self.render()
         for substep in range(self.cfg.control.decimation):
             self.torques.copy_(self._compute_torques(self.delayed_actions[:, substep]).view(self.torques.shape))
@@ -126,11 +134,19 @@ class NezhaMoECTSEnv(NezhaRobot):
             self._after_physics_substep()
             self.dof_acc[:] = (self.dof_vel - self.physics_dof_vel) / self.sim_params.dt
             self.physics_dof_vel.copy_(self.dof_vel)
-            self.wheel_contact_history[:, 1:] = self.wheel_contact_history[:, :-1].clone()
-            self.wheel_contact_history[:, 0] = self.contact_forces[:, self.wheel_body_indices]
+            self._record_wheel_contacts()
         termination_ids, termination_privileged = self.post_physics_step()
         return (self.obs_buf, self.privileged_obs_buf, self.rew_buf, self.reset_buf,
                 self.extras, termination_ids, termination_privileged)
+
+    def _record_wheel_contacts(self):
+        """Sample every physics step, including contacts between two policy updates."""
+        self.wheel_contact_history[:, 1:] = self.wheel_contact_history[:, :-1].clone()
+        force = self.contact_forces[:, self.wheel_body_indices]
+        self.wheel_contact_history[:, 0] = force
+        if self._privileged_wheel_air_time is not None:
+            # Keep the observation clock independent of air-time reward resets.
+            self._privileged_wheel_air_time.add_(self.sim_params.dt).masked_fill_(force.norm(dim=-1) > 0., 0.)
 
     def _before_physics_substep(self):
         """Evaluation hook after torque application, before integration."""
@@ -184,6 +200,8 @@ class NezhaMoECTSEnv(NezhaRobot):
         self.dof_acc[env_ids] = 0.0
         self.torques[env_ids] = 0.0
         self.wheel_contact_history[env_ids] = 0.0
+        if self._privileged_wheel_air_time is not None:
+            self._privileged_wheel_air_time[env_ids] = 0.0
         self.contact_forces[env_ids] = 0.0
         self.last_contacts[env_ids] = False
         self.joint_pos_target[env_ids] = 0.0
@@ -207,6 +225,13 @@ class NezhaMoECTSEnv(NezhaRobot):
             "contact_force": contact_history_features(self.wheel_contact_history),
             "height_scan": self.root_states[:, 2:3] - self.observation_config["height_offset"] - self.measured_heights,
         }
+        if self._privileged_wheel_air_time is not None:
+            force = self.wheel_contact_history[:, 0]
+            raw.update(
+                wheel_air_time=self._privileged_wheel_air_time,
+                wheel_contact=(force.norm(dim=-1) > 0.).float(),
+                wheel_contact_forces=(force.sign() * force.abs().log1p()).flatten(1).nan_to_num(posinf=0., neginf=0.),
+            )
         if "height_command" in self.observation_config:
             raw["height_command"] = normalize_height_command(self.commands[:, 4:5], self.observation_config)
         if self.uses_skill_id:

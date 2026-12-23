@@ -22,6 +22,28 @@ from .moe import L2Norm, MLP, MoE, MoEActor, MoECritic, SimNorm, TaskMLPCritic, 
 from .teacher_map_attention import MapAttentionTeacherEncoder, TeacherMapAttention
 
 
+class RunningObservationNorm(nn.Module):
+    """Merge population moments at collection time and freeze them for inference."""
+
+    def __init__(self, width):
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(width))
+        self.register_buffer("variance", torch.ones(width))
+        self.register_buffer("samples", torch.zeros((), dtype=torch.long))
+
+    @torch.no_grad()
+    def update(self, values):
+        variance, mean = torch.var_mean(values, dim=0, unbiased=False)
+        self.samples.add_(values.size(0))
+        weight = values.size(0) / self.samples.float()
+        delta = mean - self.mean
+        self.variance.lerp_(variance, weight).add_(weight * (1. - weight) * delta.square())
+        self.mean.add_(weight * delta)
+
+    def forward(self, values: torch.Tensor) -> torch.Tensor:
+        return (values - self.mean) / (self.variance.sqrt() + 1.e-2)
+
+
 class StudentEncoderInputs(nn.Module):
     """Append the current frozen map code to the term-major history when configured."""
 
@@ -108,8 +130,8 @@ class ActorCriticMoECTS(nn.Module):
             raise ValueError("Initial action standard deviation must be positive")
         if noise_std_type != "scalar" or state_dependent_std:
             raise ValueError("This WF policy uses a shared scalar standard deviation per action")
-        if actor_obs_normalization or critic_obs_normalization:
-            raise ValueError("WF baseline disables empirical observation normalization")
+        self.actor_normalizer = RunningObservationNorm(num_actor_obs) if actor_obs_normalization else nn.Identity()
+        self.critic_normalizer = RunningObservationNorm(num_critic_obs) if critic_obs_normalization else nn.Identity()
         if not isinstance(residual_enabled, bool):
             raise ValueError("residual_enabled must be a boolean")
         if not isinstance(teacher_map_attention, bool):
@@ -240,6 +262,15 @@ class ActorCriticMoECTS(nn.Module):
         self.coarse_action_mean = torch.empty(0)
         self.action_residual = torch.empty(0)
 
+    def rollout_inputs(self, history, privileged, *, update=False):
+        # PPO and distillation replay the exact inputs that produced the rollout.
+        if update and self.training:
+            if isinstance(self.actor_normalizer, RunningObservationNorm):
+                self.actor_normalizer.update(history)
+            if isinstance(self.critic_normalizer, RunningObservationNorm):
+                self.critic_normalizer.update(privileged)
+        return self.actor_normalizer(history), self.critic_normalizer(privileged)
+
     def reset(self, dones=None):
         pass
 
@@ -308,6 +339,7 @@ class ActorCriticMoECTS(nn.Module):
 
     def act_inference_with_diagnostics(self, observations, height_scan=None):
         """One deployment forward for actions and all routing/residual diagnostics."""
+        observations = self.actor_normalizer(observations)
         latent, student_weights = self.student_moe_encoder(observations, height_scan)
         inputs = torch.cat((latent, self.get_current_observations(observations)), dim=-1)
         if self.actor_type in ("moe", "task_moe"):
@@ -354,11 +386,14 @@ class ActorCriticMoECTS(nn.Module):
         return self.distribution.log_prob(actions).sum(dim=-1)
 
     def get_expert_probabilities(self, observations, height_scan=None):
-        return self.student_moe_encoder.get_expert_probabilities(observations, height_scan)
+        return self.student_moe_encoder.get_expert_probabilities(self.actor_normalizer(observations), height_scan)
 
     def get_actor_expert_probabilities(self, observations, critic_obs=None, is_teacher=False, height_scan=None,
                                        platform_mask=None):
         """Actor routing, distinct from the student's representation routing."""
+        observations = self.actor_normalizer(observations)
+        if critic_obs is not None:
+            critic_obs = self.critic_normalizer(critic_obs)
         if self.actor_type == "mlp":
             return observations.new_empty((observations.shape[0], 0))
         if is_teacher:

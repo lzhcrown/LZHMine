@@ -44,6 +44,10 @@ class Terrain:
         self.type = cfg.mesh_type
         if self.type in ["none", 'plane']:
             return
+        if getattr(cfg, "generator_profile", None) == "dog27_recovery":
+            from legged_gym.terrains.recovery_terrain import RecoveryTerrain
+            self.__dict__.update(RecoveryTerrain(cfg, num_robots).__dict__)
+            return
         if getattr(cfg, "generator_profile", None) == g12_mixed.PROFILE:
             terrain = g12_mixed.MixedTerrain(cfg, num_robots, Terrain)
             self.__dict__.update(terrain.__dict__)

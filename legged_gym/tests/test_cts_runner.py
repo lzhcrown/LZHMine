@@ -54,7 +54,7 @@ class FakeVectorEnv:
         self.common_step_counter += 1
         self.episode_length_buf += 1
         self.observations.add_(0.01)
-        self.observations[:, -16:] = actions
+        self.observations[:, -self.num_actions:] = actions
         self.privileged[:, :57] = self.observations[:, -57:]
         rewards = 1 - 0.05 * actions.square().mean(dim=-1)
         dones = self.episode_length_buf >= self.max_episode_length

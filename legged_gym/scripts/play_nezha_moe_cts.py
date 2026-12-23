@@ -45,7 +45,7 @@ PLAY_ARGUMENTS = [
      "help": "Recovery release orientation. Episodes are scored by the actual posture at takeover."},
     {"name": "--recovery_episodes", "type": int, "help": "Completed recovery episodes per environment."},
     {"name": "--recovery_csv", "type": str, "help": "Write one result per recovery episode to a new CSV."},
-    {"name": "--terrain", "type": str, "help": "Default trimesh for traversal, plane for recovery."},
+    {"name": "--terrain", "type": str, "help": "Recovery accepts mixed, flat, stairs or slope."},
     {"name": "--stair_level", "type": int,
      "help": "Play a fixed zero-based W1W2 stair level; defaults to an initial curriculum level."},
     {"name": "--stair_direction", "choices": ["up", "down"], "type": str,
@@ -136,8 +136,6 @@ def play(args, task_name=TASK_NAME, export_path=None,
 
     if args.play_num_envs < 1 or (args.play_steps is not None and args.play_steps < 1):
         raise ValueError("play_num_envs and play_steps must be positive")
-    if args.terrain not in (None, "plane", "heightfield", "trimesh"):
-        raise ValueError("terrain must be plane, heightfield or trimesh")
     export_path = Path(export_path or DEFAULT_EXPORT_PATH)
     export_name = getattr(args, "export_name", None)
     if export_name:
@@ -178,7 +176,7 @@ def play(args, task_name=TASK_NAME, export_path=None,
     if args.command_x is None:
         args.command_x = 0.0 if recovery else 1.0
     if args.terrain is None:
-        args.terrain = "plane" if recovery else "trimesh"
+        args.terrain = "mixed" if recovery else "trimesh"
     env_cfg.sim.physx.max_gpu_contact_pairs = max(2 ** 10, args.play_num_envs * 256)
     env_cfg.noise.add_noise = args.enable_noise
     if not args.enable_domain_rand:
@@ -191,9 +189,11 @@ def play(args, task_name=TASK_NAME, export_path=None,
         configure_recovery_play(env_cfg, args)
         play_env = None  # Use the registered recovery dynamics, reset and success criteria.
     else:
+        if args.terrain not in ("plane", "heightfield", "trimesh"):
+            raise ValueError("terrain must be plane, heightfield or trimesh")
         if any(getattr(args, name, None) is not None for name in
                ("recovery_pose", "recovery_episodes", "recovery_csv")):
-            raise ValueError("Recovery playback options require g7_v3 or g7_v4")
+            raise ValueError("Recovery playback options require g7_v3")
         play_env, height = _configure_traversal_play(env_cfg, args)
     env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=play_env)
     env.cfg.terrain.curriculum = False

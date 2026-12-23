@@ -8,7 +8,7 @@ from legged_gym.terrains.w1w2_stair_course import StairCourse
 from test_g12_v11_dog27 import actual_config_module, counterpart, env, make_dog27_course, mixed, robot, tick
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v12"], indirect=True)
+pytestmark = pytest.mark.parametrize("mixed", ["g12_v12", "g12_v13"], indirect=True)
 
 
 def stair_scene(e, direction):

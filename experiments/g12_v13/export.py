@@ -1,4 +1,4 @@
-"""Export the trained Nezha recovery student."""
+"""Export the G12 v13 mixed-course policy."""
 
 from pathlib import Path
 import sys
@@ -9,4 +9,4 @@ from experiments.common import export_main
 
 
 if __name__ == "__main__":
-    export_main("g7_v4")
+    export_main("g12_v13")

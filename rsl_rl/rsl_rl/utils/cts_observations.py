@@ -121,6 +121,17 @@ def observation_term_slice(terms, name):
     raise ValueError("Observation schema is missing " + name)
 
 
+def add_privileged_wheel_contacts(config):
+    """Preserve the original WF force history and append current per-wheel features."""
+    config = deepcopy(config)
+    config["privileged_terms"].extend([
+        {"name": "wheel_air_time", "dim": 4, "scale": 1.0, "noise": 0.0, "clip": [0.0, 100.0]},
+        {"name": "wheel_contact", "dim": 4, "scale": 1.0, "noise": 0.0, "clip": [0.0, 1.0]},
+        {"name": "wheel_contact_forces", "dim": 12, "scale": 1.0, "noise": 0.0, "clip": [-100.0, 100.0]},
+    ])
+    return validate_observation_config(config)
+
+
 def add_skill_id(config, *, privileged_only=False):
     """Keep the oracle task in privileged observations and optionally the student frame."""
     config = deepcopy(config)

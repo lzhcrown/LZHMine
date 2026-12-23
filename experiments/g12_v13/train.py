@@ -1,4 +1,4 @@
-"""Train the Nezha recovery student and teacher."""
+"""Train the G12 v13 mixed-course policy."""
 
 from pathlib import Path
 import sys
@@ -9,4 +9,4 @@ from experiments.common import train_main
 
 
 if __name__ == "__main__":
-    train_main("g7_v4")
+    train_main("g12_v13")

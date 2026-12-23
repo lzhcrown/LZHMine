@@ -1,70 +1,60 @@
-"""MuJoCo playback for a zero-command recovery policy exported from Isaac Gym."""
+"""MuJoCo flat-ground replay for a Nezha leg-only recovery student."""
 
-import math
 from contextlib import nullcontext
 import time
+from types import SimpleNamespace
 
 import numpy as np
+import torch
 
-
-def release_quaternion(pose, rng):
-    """MJCF free joints store orientation in wxyz order."""
-    half = math.sqrt(.5)
-    if pose == "random":
-        q = rng.normal(size=4)
-        return q / np.linalg.norm(q)
-    return {"left": (half, -half, 0., 0.), "right": (half, half, 0., 0.),
-            "back": (0., 1., 0., 0.), "prone": (1., 0., 0., 0.)}[pose]
+from legged_gym.terrains.recovery_terrain import RecoverySpawn
 
 
 def replay_fall_recovery(mujoco, model, data, runtime, args, cfg, root_id, root_qpos,
                          qpos_ids, dof_ids, gyro, dt, substeps):
     settings = runtime.control_config["recovery"]
     pose = args.recovery_pose or settings["initial_pose"]
-    rng = np.random.default_rng(args.recovery_seed)
     defaults = np.array(cfg["default_dof_pos"])
-    leg = np.ones(len(defaults), dtype=bool)
-    leg[runtime.observation_config["wheel_indices"]] = False
-    leg_ranges = model.jnt_range[model.dof_jntid[dof_ids[leg]]]
-    noise = settings["leg_angle_noise"]
-    passive_steps = settings["passive_steps"]
+    # The flat part of scene.xml is west of the stairs and platforms.
+    origin = torch.tensor([[-10., 0., 0.]])
+    rng = torch.Generator().manual_seed(args.recovery_seed)
+    plane = torch.zeros(1, dtype=torch.long)
+    spawn_cfg = SimpleNamespace(
+        recovery=SimpleNamespace(**settings),
+        init_state=SimpleNamespace(default_joint_angles=dict(zip(cfg["joint_names"], defaults))),
+    )
+    spawn = RecoverySpawn(spawn_cfg, device="cpu")
     episode_steps = int(round(settings["episode_length_s"] / dt))
+    settle_steps = settings["settle_steps"]
     commands = np.zeros(3)
-    if not 0 < passive_steps < episode_steps:
-        raise ValueError("Recovery export must leave time to act after the passive drop")
-    print(f"Recovery on plane | release={pose} | passive={passive_steps * dt:.2f}s | episode={episode_steps * dt:.2f}s")
+    if not 0 <= settle_steps < episode_steps:
+        raise ValueError("Recovery export must leave time for the policy after settling")
+    print(f"Recovery on plane | release={pose} | settling={settle_steps * dt:.2f}s | episode={episode_steps * dt:.2f}s")
     with (nullcontext() if args.headless else mujoco.viewer.launch_passive(model, data)) as viewer:
-        total = 0
+        total = step = episode = 0
         while viewer is None or viewer.is_running():
-            step = total % episode_steps
             wall = time.perf_counter()
             if step == 0:
                 mujoco.mj_resetData(model, data)
-                data.qpos[root_qpos:root_qpos + 3] = [-10., 0., settings["drop_height"]]
-                data.qpos[root_qpos + 3:root_qpos + 7] = release_quaternion(pose, rng)
-                pos = defaults.copy()
-                pos[leg] = np.clip(pos[leg] + rng.uniform(-noise, noise, leg.sum()), *leg_ranges.T)
-                data.qpos[qpos_ids] = pos
+                state = spawn.sample(origin, plane, plane, pose=pose, generator=rng)[0].numpy()
+                # Isaac Gym stores xyzw, while MuJoCo free joints use wxyz.
+                data.qpos[root_qpos:root_qpos + 7] = state[[0, 1, 2, 6, 3, 4, 5]]
+                data.qpos[qpos_ids] = defaults
                 runtime.reset()
-            # Read sensors and transforms at the current integration endpoint.
+                episode += 1
             mujoco.mj_forward(model, data)
             gravity = -data.xmat[root_id].reshape(3, 3)[2]
-            sensors = (data.sensordata[gyro].copy(), gravity, commands,
-                       data.qpos[qpos_ids].copy(), data.qvel[dof_ids].copy())
-            if step < passive_steps and not runtime.recovery_method1:
-                runtime.observations.update(runtime.build_one_step(*sensors))
-            else:
-                if step == passive_steps:
-                    print(f"takeover episode={1 + total // episode_steps} at {step * dt:.2f}s | "
-                          f"base_z={data.qpos[root_qpos + 2]:.3f}m | projected_gravity={gravity.round(3)}")
-                # Method 1 observes previous policy commands during free fall.
-                # Commands still produce zero applied torque until takeover.
-                actions, _ = runtime.step(*sensors)
+            if step == settle_steps:
+                print(f"takeover episode={episode} at {step * dt:.2f}s | "
+                      f"base_z={data.qpos[root_qpos + 2]:.3f}m | projected_gravity={gravity.round(3)}")
+            # Observe and control throughout settling. Only the requested leg
+            # target changes from following measured angles to policy commands.
+            actions, _ = runtime.step(data.sensordata[gyro], gravity, commands,
+                                      data.qpos[qpos_ids], data.qvel[dof_ids])
             for _ in range(substeps):
                 data.qfrc_applied[:] = 0.
-                if step >= passive_steps:
-                    torques = runtime.compute_torques(actions, data.qpos[qpos_ids], data.qvel[dof_ids])
-                    data.qfrc_applied[dof_ids] = torques.cpu().numpy()
+                torques = runtime.compute_torques(actions, data.qpos[qpos_ids], data.qvel[dof_ids])
+                data.qfrc_applied[dof_ids] = torques.cpu().numpy()
                 mujoco.mj_step(model, data)
             if viewer is not None:
                 with viewer.lock():
@@ -73,6 +63,10 @@ def replay_fall_recovery(mujoco, model, data, runtime, args, cfg, root_id, root_
                 viewer.sync()
                 time.sleep(max(0., dt - (time.perf_counter() - wall)))
             total += 1
+            step += 1
+            relative = data.qpos[root_qpos:root_qpos + 3] - origin[0].numpy()
+            if step >= episode_steps or abs(relative[:2]).max() > settings["max_xy"] or relative[2] < settings["min_z"]:
+                step = 0
             if args.duration > 0 and total * dt + 1e-12 >= args.duration:
                 break
     print(f"Recovery replay ended | simulated_time={total * dt:.2f}s | final base_z={data.qpos[root_qpos+2]:.3f}m")

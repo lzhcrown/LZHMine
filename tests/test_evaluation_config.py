@@ -35,6 +35,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
     ('g12_v1', 20000),
     ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
     ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000), ('g12_v12', 20000),
+    ('g12_v13', 20000),
 ])
 def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
     path = tmp_path / group / f'model_{iteration}.pt'

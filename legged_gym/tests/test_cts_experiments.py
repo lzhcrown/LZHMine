@@ -178,11 +178,6 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         pass
     recovery.NezhaRecoveryEnv = RecoveryEnv
     monkeypatch.setitem(sys.modules, recovery.__name__, recovery)
-    recovery_v4 = ModuleType("legged_gym.envs.nezha.recovery_v4_env")
-    class RecoveryV4Env(RecoveryEnv):
-        pass
-    recovery_v4.NezhaRecoveryV4Env = RecoveryV4Env
-    monkeypatch.setitem(sys.modules, recovery_v4.__name__, recovery_v4)
     registry_module = ModuleType("legged_gym.utils.task_registry")
     registry_module.task_registry = cpu_task_registry
     monkeypatch.setitem(sys.modules, registry_module.__name__, registry_module)
@@ -193,12 +188,11 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
-        "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
-        "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+        "g7_v1", "g7_v2", "g7_v3", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
+        "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
-    method1_task = get_experiment("g7_v4").TASK_NAME
     platform_task = get_experiment("g12_v1").TASK_NAME
     mixed_task = get_experiment("g12_v2").TASK_NAME
     stop_task = get_experiment("g12_v3").TASK_NAME
@@ -212,9 +206,9 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     v10_task = get_experiment("g12_v10").TASK_NAME
     v11_task = get_experiment("g12_v11").TASK_NAME
     v12_task = get_experiment("g12_v12").TASK_NAME
+    v13_task = get_experiment("g12_v13").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
-    assert cpu_task_registry.get_task_class(method1_task) is RecoveryV4Env
     assert cpu_task_registry.get_task_class(platform_task) is MixedEnv
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert cpu_task_registry.get_task_class(stop_task) is MixedEnv
@@ -228,8 +222,9 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v10_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v11_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v12_task) is MixedEnv
-    specialized_tasks = {native_task, recovery_task, method1_task, platform_task, mixed_task, stop_task, height_task,
-                         single_task, v5_task, v6_task, v7_task, v8_task, v9_task, v10_task, v11_task, v12_task}
+    assert cpu_task_registry.get_task_class(v13_task) is MixedEnv
+    specialized_tasks = {native_task, recovery_task, platform_task, mixed_task, stop_task, height_task,
+                         single_task, v5_task, v6_task, v7_task, v8_task, v9_task, v10_task, v11_task, v12_task, v13_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
@@ -237,17 +232,20 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     platform_env, platform_train = cpu_task_registry.get_cfgs(platform_task)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
     recovery_env, recovery_train = cpu_task_registry.get_cfgs(recovery_task)
-    assert config_dict(cpu_task_registry, recovery_train.policy) == config_dict(cpu_task_registry, general_train.policy)
-    env4, train4 = cpu_task_registry.get_cfgs(method1_task)
-    assert config_dict(cpu_task_registry, train4.policy) == config_dict(cpu_task_registry, general_train.policy)
-    assert (env4.env.num_observations, env4.env.num_privileged_obs) == (78, 285)
-    assert (env4.rewards.base_height_target, env4.rewards.support_height_min) == (0.52, 0.30)
-    assert (train4.seed, train4.runner.num_steps_per_env, train4.runner.save_interval) == (42, 48, 200)
-    assert (train4.algorithm.entropy_coef, train4.algorithm.max_grad_norm) == (0.0, 10.0)
-    assert recovery_env.env.num_observations == 228
-    assert recovery_env.terrain.mesh_type == "plane" and not recovery_env.terrain.curriculum
+    assert config_dict(cpu_task_registry, recovery_train.policy) == dict(
+        config_dict(cpu_task_registry, general_train.policy), init_noise_std=.6,
+        actor_obs_normalization=True, critic_obs_normalization=True)
+    assert (recovery_env.env.num_observations, recovery_env.env.num_privileged_obs,
+            recovery_env.env.num_actions) == (230, 256, 12)
+    assert recovery_env.terrain.mesh_type == "trimesh" and not recovery_env.terrain.curriculum
     assert recovery_env.terrain.measure_heights and not recovery_train.runner.init_at_random_ep_len
-    assert recovery_env.recovery.passive_steps * recovery_env.sim.dt * recovery_env.control.decimation == 2.0
+    assert recovery_env.recovery.settle_steps * recovery_env.sim.dt * recovery_env.control.decimation == .30
+    assert (recovery_train.runner.num_steps_per_env, recovery_train.runner.save_interval) == (24, 100)
+    assert (recovery_train.algorithm.entropy_coef, recovery_train.algorithm.max_grad_norm) == (.005, .5)
+    assert recovery_env.init_state.default_joint_angles == v2_env.init_state.default_joint_angles
+    assert recovery_env.rewards.effort_reference == 225.
+    assert recovery_env.recovery.torque_limits == [150., 150., 225., 56.] * 4
+    assert len(vars(recovery_env.rewards.scales)) == 10
     assert general_env.terrain.curriculum and general_env.terrain.mesh_type == "trimesh"
     assert not hasattr(general_env, "recovery")
     assert config_dict(cpu_task_registry, general_train.policy) == config_dict(cpu_task_registry, v2_train.policy)
@@ -373,6 +371,18 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     expected_v12 = copy.deepcopy(expected_v9)
     expected_v12["rewards"]["scales"].update(supported_stair_progress=.25, stair_stall=-.25)
     assert config_dict(cpu_task_registry, v12_env) == expected_v12
+    # V13 keeps all V12 inputs and environment settings except the privileged extension.
+    v13_env, v13_train = cpu_task_registry.get_cfgs(v13_task)
+    assert v13_train.runner.experiment_revision == "v12_privileged_wheel_contacts"
+    v13 = config_dict(cpu_task_registry, v13_env)
+    terms = v13["env"]["observation_config"]["privileged_terms"]
+    assert [(t["name"], t["dim"]) for t in terms[-3:]] == [
+        ("wheel_air_time", 4), ("wheel_contact", 4), ("wheel_contact_forces", 12)]
+    del terms[-3:]
+    for field in ("num_one_step_privileged_obs", "num_privileged_obs"):
+        assert v13["env"][field] == 316
+        v13["env"][field] = 296
+    assert v13 == expected_v12
     # Each new height experiment adds exactly one ordinary cost to its own baseline.
     for env, train, baseline, revision in (
         (platform_env, platform_train, expected_v9, "v9_dog27_base_height_0p53"),
@@ -387,7 +397,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         assert env.rewards.base_height_target == env.rewards.platform_base_height_target == .53
         assert env.commands.ranges.range_height == [.53, .53]
         assert env.env.observation_config["height_command"]["default_m"] == .53
-    for train in (platform_train, mixed_train, v9_train, v10_train, v11_train, v12_train):
+    for train in (platform_train, mixed_train, v9_train, v10_train, v11_train, v12_train, v13_train):
         assert train.policy.critic_task_count == 2
         assert not hasattr(train.runner, "critic_task_names")
         for section in ("policy", "algorithm"):
@@ -426,7 +436,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
                      ("g12_v2", mixed_train), ("g12_v3", v3_train), ("g12_v4", v4_train),
                      ("g12_v5", v5_train), ("g12_v6", v6_train), ("g12_v7", v7_train),
                      ("g12_v8", v8_train), ("g12_v9", v9_train), ("g12_v10", v10_train), ("g12_v11", v11_train),
-                     ("g12_v12", v12_train), (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
+                     ("g12_v12", v12_train), ("g12_v13", v13_train), (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, single_train)):
         assert cfg.runner.experiment_key == cfg.runner.run_name == cfg.runner.wandb_group == key
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
@@ -466,12 +476,16 @@ def training_args():
     )
 
 
-@pytest.mark.parametrize("key", ("g7_v3", "g7_v4"))
 def test_recovery_training_logs_actual_falls_and_exports_student(
-        tmp_path, actual_config_module, monkeypatch, key):
+        tmp_path, actual_config_module, monkeypatch):
+    key = "g7_v3"
     experiment = get_experiment(key)
+    with pytest.raises(ValueError, match="Dog27 Recovery"):
+        inference_experiment_config(key, {"train_config": {"runner": {"experiment_key": key}}})
 
     class RecoveryTrials(FakeVectorEnv):
+        num_actions = 12
+
         def __init__(self):
             self.cfg = actual_config_module.NezhaMoECTSCfg()
             experiment.configure_environment(self.cfg)
@@ -492,6 +506,8 @@ def test_recovery_training_logs_actual_falls_and_exports_student(
                 result[4]["recovery_outcomes"] = dict(
                     env_ids=result[5],
                     group=torch.tensor([-1, 0, 1, 1, 2, 2, -1, -1]),
+                    recovered=torch.tensor([True, True, False, True, False, False, True, True]),
+                    terrain=torch.tensor([0, 0, 0, 1, 1, 1, 2, 2]),
                     success=torch.tensor([False, True, False, True, False, False, False, False]),
                 )
             return result
@@ -507,6 +523,9 @@ def test_recovery_training_logs_actual_falls_and_exports_student(
     assert events.Scalars("Recovery/fallen_success_rate")[-1].value == pytest.approx(2 / 5)
     assert events.Scalars("Recovery/right_success_rate")[-1].value == 0.5
     assert events.Scalars("Recovery/nonfallen_episodes")[-1].value == 3
+    assert events.Scalars("Recovery/recovered")[-1].value == pytest.approx(5 / 8)
+    assert events.Scalars("Recovery/stairs_recovered")[-1].value == pytest.approx(1 / 3)
+    assert events.Scalars("Recovery/slope_recovered")[-1].value == 1.
     assert "Recovery/prone_success_rate" not in events.Tags()["scalars"]
     role_count = sum(events.Scalars("Recovery/" + role + "_fallen_episodes")[-1].value
                      for role in ("student", "teacher"))
@@ -520,7 +539,11 @@ def test_recovery_training_logs_actual_falls_and_exports_student(
     export_main(key)
     deployed = torch.jit.load(str(output))
     protocol = json.loads(deployed.get_control_config_json())["recovery"]
-    assert (protocol["passive_steps"], protocol["hold_steps"], protocol["episode_length_s"]) == (100, 50, 5.0)
+    assert (protocol["settle_steps"], protocol["hold_steps"], protocol["episode_length_s"]) == (15, 50, 8.0)
+    assert deployed.get_num_actions() == 12
+    policy = restored.alg.actor_critic
+    assert policy.actor_normalizer.samples == policy.critic_normalizer.samples == 8 * 24
+    torch.testing.assert_close(policy.actor_normalizer.mean, runner.alg.actor_critic.actor_normalizer.mean)
     history = torch.randn(2, restored.env.num_obs)
     with torch.no_grad():
         torch.testing.assert_close(deployed(history), restored.get_inference_policy()(history))

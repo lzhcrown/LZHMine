@@ -88,6 +88,7 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
     ("g12_v10", ("ordinary", "high_platform")),
     ("g12_v11", ("ordinary", "high_platform")),
     ("g12_v12", ("ordinary", "high_platform")),
+    ("g12_v13", ("ordinary", "high_platform")),
 ])
 def test_from_scratch_logs_only_the_configured_terrain_values(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, tasks):
@@ -124,6 +125,7 @@ def test_from_scratch_logs_only_the_configured_terrain_values(
     ("g12_v1", "g12_v1"), ("g12_v2", "g12_v1"), ("g12_v8", "g12_v1"), ("g12_v8", "g12_v3"),
     ("g12_v2", "g12_v2"), ("g12_v2", "g12_v7"), ("g12_v2", "g12_v8"), ("g12_v7", "g12_v8"),
     ("g12_v9", "g12_v11"), ("g12_v10", "g12_v4"), ("g12_v11", "g12_v4"), ("g12_v12", "g12_v9"),
+    ("g12_v13", "g12_v12"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
@@ -181,7 +183,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     registry_module = sys.modules[type(cpu_task_registry).__module__]
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v10", "g12_v11", "g12_v12"):
+    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13"):
         # Matching parameter shapes do not make task-specific checkpoints interchangeable.
         with pytest.raises(ValueError, match="earlier revision|same experiment_key"):
             cpu_task_registry._validate_experiment_checkpoint(
@@ -278,15 +280,15 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
     three_values = ("g12_v7", "g12_v8")
-    dual_values = ("g12_v1", "g12_v2", "g12_v9", "g12_v10", "g12_v11", "g12_v12")
+    dual_values = ("g12_v1", "g12_v2", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13")
     expected_counts = {"g7_v2": 1, **dict.fromkeys(three_values, 3)}
     assert target.policy_config["critic_task_count"] == expected_counts.get(key, 2)
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v12"):
+    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v12", "g12_v13"):
         assert "critic_source_indices" not in target.initialization
         assert target.alg.critic_task_names == ("ordinary", "high_platform")
         assert restored.rewards.scales.track_linear_velocity == restored.rewards.scales.track_angular_velocity == 2.
         assert restored.rewards.scales.leg_motion_penalty == -.005
-    if key in ("g12_v2", "g12_v12"):
+    if key in ("g12_v2", "g12_v12", "g12_v13"):
         assert restored.rewards.scales.commanded_uphill_progress == 3.
         assert restored.rewards.scales.supported_stair_progress == .25
         assert restored.rewards.scales.stair_stall == -.25
@@ -299,10 +301,24 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             if (key in three_values and n_source == 2
                     and name.startswith("critic.moe.experts.experts.")):
                 tensor = tensor.unflatten(0, (-1, n_source))[:, [0, 1, 0]].flatten(0, 1)
+            if key == "g12_v13" and name in (
+                "teacher_encoder.0.network.0.weight", "critic.moe.experts.backbone.network.0.weight",
+                "critic.moe.gating_network.0.network.0.weight",
+            ):
+                tensor = torch.nn.functional.pad(tensor, (0, 20))
             assert torch.equal(weights[name], tensor), name
     probe = torch.randn(5, source.env.num_obs)
     torch.testing.assert_close(target.alg.actor_critic.act_inference(probe),
                                source.alg.actor_critic.act_inference(probe))
+    if key == "g12_v13":
+        # Newly appended inputs can be nonzero even on the first rollout.
+        old, new = source.alg.actor_critic, target.alg.actor_critic
+        frame = torch.randn(5, 316)
+        platform = torch.tensor([True, False, True, False, True])
+        torch.testing.assert_close(new.teacher_encoder(frame), old.teacher_encoder(frame[:, :296]))
+        for teacher in (False, True):
+            torch.testing.assert_close(new.evaluate(probe, frame, teacher, platform),
+                                       old.evaluate(probe, frame[:, :296], teacher, platform))
     target.learn(1)
     if key in dual_values:
         assert target.alg.storage.platform_mask is not None
@@ -335,9 +351,9 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     if key == "g12_v10":
         env_cfg.rewards.scales.wheel_contact_loss = -.2
         env_cfg.rewards.platform_scales["smoothness"] = -.01
-    if key in ("g12_v2", "g12_v12"):
+    if key in ("g12_v2", "g12_v12", "g12_v13"):
         del env_cfg.rewards.scales.supported_stair_progress
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v11", "g12_v12"):
+    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v11", "g12_v12", "g12_v13"):
         env_cfg.rewards.platform_scales["action_rate"] = -.011
         del env_cfg.rewards.platform_scales["smoothness"]
         env_cfg.rewards.dog27.clear()
@@ -352,7 +368,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert config_dict(cpu_task_registry, resumed_env.cfg.rewards) == config_dict(
             cpu_task_registry, restored.rewards)
     resumed, _ = cpu_task_registry.make_alg_runner(resumed_env, group.TASK_NAME, args=args, log_root=None)
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v12"):
+    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v12", "g12_v13"):
         assert resumed.alg.critic_task_names == target.alg.critic_task_names
         assert resumed.initialization == target.initialization
     assert resumed.current_learning_iteration == target.current_learning_iteration

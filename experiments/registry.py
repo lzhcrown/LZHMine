@@ -13,8 +13,7 @@ LEGACY_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, "g7_all_moe")
 G7_V1_EXPERIMENT = "g7_v1"
 G7_V2_EXPERIMENT = "g7_v2"
 G7_V3_EXPERIMENT = "g7_v3"
-G7_V4_EXPERIMENT = "g7_v4"
-RECOVERY_EXPERIMENT_KEYS = (G7_V3_EXPERIMENT, G7_V4_EXPERIMENT)
+RECOVERY_EXPERIMENT_KEYS = (G7_V3_EXPERIMENT,)
 PLATFORM_V1_EXPERIMENT = "g12_v1"
 PLATFORM_V2_EXPERIMENT = "g12_v2"
 PLATFORM_V3_EXPERIMENT = "g12_v3"
@@ -28,6 +27,7 @@ PLATFORM_V9_EXPERIMENT = "g12_v9"
 PLATFORM_V10_EXPERIMENT = "g12_v10"
 PLATFORM_V11_EXPERIMENT = "g12_v11"
 PLATFORM_V12_EXPERIMENT = "g12_v12"
+PLATFORM_V13_EXPERIMENT = "g12_v13"
 # Earlier v2 runs used both two- and three-output critics with the same student layout.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
@@ -75,6 +75,7 @@ G12_W1W2_REVISIONS = {
     PLATFORM_V10_EXPERIMENT: ("v4_stability_contact",),
     PLATFORM_V11_EXPERIMENT: ("v4_dog27_ordinary", "v4_dog27_platform_smoothing_0p008"),
     PLATFORM_V12_EXPERIMENT: ("v9_dog27_stair_progress_stall_0p25",),
+    PLATFORM_V13_EXPERIMENT: ("v12_privileged_wheel_contacts",),
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
@@ -139,6 +140,9 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
     """Keep task-specific checkpoints paired with their training configuration."""
     runner = checkpoint.get("train_config", {}).get("runner", {})
     source = runner.get("experiment_key")
+    if key == source == G7_V3_EXPERIMENT:
+        if runner.get("experiment_revision") != get_experiment(key).RUNNER["experiment_revision"]:
+            raise ValueError("Expected the Dog27 Recovery g7_v3 revision. Use a new 12-action checkpoint.")
     if key in G12_V4_ABLATION_KEYS:
         saved_revision = runner.get("experiment_revision")
         if allow_archived and source in (key, None) and saved_revision is None:

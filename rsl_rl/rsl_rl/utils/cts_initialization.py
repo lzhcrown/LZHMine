@@ -3,7 +3,7 @@
 from rsl_rl.modules.frozen_terrain_encoder import TERRAIN_LATENT_DIM
 
 from .cts_checkpoint import normalize_policy_config
-from .cts_observations import add_skill_id, observation_dimensions
+from .cts_observations import add_privileged_wheel_contacts, add_skill_id, observation_dimensions
 
 
 RESIDUAL_POLICY_KEYS = frozenset((
@@ -56,7 +56,7 @@ def _inference_schema(schema):
 
 
 def transfer_skill_inputs(state, checkpoint, target_policy, target_schema):
-    """Transfer only canonical, trailing skill inputs between compatible schemas.
+    """Transfer canonical trailing skill or wheel contact inputs between compatible schemas.
 
     Appended columns start at zero. Dropping the student's ID preserves its
     source prediction when the ID is fixed to zero throughout the history.
@@ -69,8 +69,12 @@ def transfer_skill_inputs(state, checkpoint, target_policy, target_schema):
     current, history, privileged = observation_dimensions(target_schema)
     source_current, source_history, source_privileged = observation_dimensions(source_schema)
     if _inference_schema(source_schema) != _inference_schema(target_schema):
-        student_has_id = any(term["name"] == "skill_id" for term in target_schema["proprioceptive_terms"])
-        extended_schema = add_skill_id(source_schema, privileged_only=not student_has_id)
+        if (any(t["name"] == "wheel_air_time" for t in target_schema["privileged_terms"])
+                and not any(t["name"] == "wheel_air_time" for t in source_schema["privileged_terms"])):
+            extended_schema = add_privileged_wheel_contacts(source_schema)
+        else:
+            student_has_id = any(term["name"] == "skill_id" for term in target_schema["proprioceptive_terms"])
+            extended_schema = add_skill_id(source_schema, privileged_only=not student_has_id)
         if _inference_schema(extended_schema) != _inference_schema(target_schema):
             raise ValueError("Initialization observation schema differs from checkpoint")
         base.update(num_one_step_obs=current, num_actor_obs=history, num_critic_obs=privileged,

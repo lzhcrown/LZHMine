@@ -284,7 +284,8 @@ class MoECTSOnPolicyRunner:
                     if "recovery_outcomes" in infos:
                         outcome = infos["recovery_outcomes"]
                         roles = is_teacher[outcome["env_ids"].to(self.device)]
-                        recovery_outcomes.append((outcome["group"], outcome["success"], roles))
+                        recovery_outcomes.append((outcome["group"], outcome["success"], roles,
+                                                  outcome["recovered"], outcome["terrain"]))
                     rewards_by_env += rewards
                     lengths_by_env += 1
                     done_mask = dones.bool().reshape(-1)
@@ -433,11 +434,19 @@ class MoECTSOnPolicyRunner:
     def _recovery_outcome_metrics(outcomes):
         if not outcomes:
             return {}
-        groups, successes, teachers = (torch.cat(column).detach().cpu() for column in zip(*outcomes))
+        groups, successes, teachers, recovered, terrain = (
+            torch.cat(column).detach().cpu() for column in zip(*outcomes))
         successes = successes.bool()
         fallen = groups >= 0
         metrics = {"Recovery/finished_episodes": groups.numel(),
                    "Recovery/nonfallen_episodes": (groups < 0).sum().item()}
+        # Dog27 scores every final state. Report per-episode means even when
+        # different numbers of environments terminate on each control step.
+        metrics["Recovery/recovered"] = recovered.float().mean().item()
+        for name, selected in (("student", ~teachers), ("teacher", teachers), ("flat", terrain == 0),
+                               ("stairs", terrain == 1), ("slope", terrain == 2)):
+            if selected.any():
+                metrics["Recovery/" + name + "_recovered"] = recovered[selected].float().mean().item()
         for name, selected in (("fallen", fallen), ("student_fallen", fallen & ~teachers),
                                ("teacher_fallen", fallen & teachers), ("left", groups == 0),
                                ("right", groups == 1), ("back", groups == 2), ("prone", groups == 3)):

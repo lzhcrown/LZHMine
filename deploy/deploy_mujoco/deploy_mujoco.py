@@ -508,7 +508,7 @@ def parse_args():
     parser.add_argument("--policy", help="Override the YAML export path, relative to deploy/deploy_mujoco or absolute.")
     parser.add_argument("--recovery-pose", choices=("random", "left", "right", "back", "prone"),
                         help="Release orientation for a recovery student on flat ground.")
-    parser.add_argument("--recovery-seed", type=int, default=10, help="Seed for recovery drops and joint perturbations.")
+    parser.add_argument("--recovery-seed", type=int, default=10, help="Seed for recovery tilt, position and clearance.")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--vx", type=float, default=0.0)
     parser.add_argument("--vy", type=float, default=0.0)

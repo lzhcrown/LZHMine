@@ -1,20 +1,29 @@
-"""Method 1 reward rates and standing criteria for the Nezha recovery task."""
+"""Dog27 Recovery reward rates and Nezha's separate hold evaluation."""
+import math
 from types import SimpleNamespace
 
 
-def configure_recovery_rewards(rewards):
+def configure_recovery_rewards(rewards, *, effort_reference=40.0):
+    """Use the largest actuator limit (Nm) as the shared effort denominator."""
+    if not math.isfinite(effort_reference) or effort_reference <= 0:
+        raise ValueError("Recovery effort_reference must be finite and positive")
     rewards.only_positive_rewards = False
     rewards.platform_scales = {}
     rewards.platform_reward_profile = None
-    rewards.base_height_target = 0.52
-    rewards.height_sigma = 0.10
-    rewards.leg_posture_sigma = 0.50
-    rewards.support_height_min = 0.40
-    rewards.support_load_min = 1.0           # N per wheel, world vertical
-    rewards.coordination_speed_sum = 40.0    # rad/s summed over four wheels
-    rewards.collision_force_clip = 50.0      # N per body before squaring
-    rewards.cw_initial = 0.30
-    rewards.cw_decay = 0.968
+    rewards.soft_dof_pos_limit = 0.9
+    rewards.effort_reference = effort_reference
+    rewards.scales = SimpleNamespace(
+        upright=1.2,
+        stand=3.0,
+        stable=1.5,
+        standing_spin=-0.40,
+        standing_drift=-0.35,
+        standing_target_rate=-0.25,
+        effort=-0.60,
+        action_rate=-0.06,
+        joint_limits=-2.0,
+        body_spin=-0.04,
+    )
 
     # Used for evaluation only. Environment code measures uninterrupted hold time.
     rewards.success_height_range = [0.48, 0.58]
@@ -26,18 +35,3 @@ def configure_recovery_rewards(rewards):
     rewards.success_wheel_speed = 1.0        # rad/s, each wheel
     rewards.success_wheel_load_min = 5.0     # N per wheel, world vertical
     rewards.success_body_force_max = 5.0     # N per trunk/thigh/calf link
-
-    rewards.scales = SimpleNamespace(
-        recovery_stand_joint_pos=42.0,
-        recovery_base_height=120.0,
-        recovery_base_orientation=50.0,
-        recovery_body_collision=-1.0e-2,
-        recovery_action_rate_legs=-2.0e-3,
-        recovery_support_state=5.0,
-        recovery_wheel_leg_coord=5.0,
-        recovery_joint_deviation=-2.0e-3,
-        recovery_joint_velocity=-3.0e-3,
-        recovery_torques=-5.0e-6,
-        recovery_joint_acceleration=-5.0e-8,
-        recovery_wheel_velocity=-3.0e-3,
-    )

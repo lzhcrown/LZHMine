@@ -83,50 +83,28 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v1/
 .venv/bin/python experiments/g7_v2/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --command_y 0 --command_yaw 0 --no_export
 ```
 
-### G7 v3 倒地恢复专训
+### G7 v3 倾倒恢复
 
-`g7_v3` 在平地单独训练 Nezha 从倒地到站稳。它沿用 G7 的并行教师–学生训练，学生编码器、Actor 和 Critic 各有 8 个专家。学生读取四帧本体观测和恒为零的速度指令，共 228 维。教师训练时使用 295 维特权观测。导出的学生可直接输出 12 个腿关节位置动作和 4 个轮速动作。[实验配置](experiments/g7_v3/config.py)
+`g7_v3` 按 [Dog27 Recovery](https://github.com/uwvwko-zzz/uw_rl_mjlab/blob/main/src/tasks/velocity/config/dog27/recovery/recovery_env_cfg.py) 的任务定义训练 Nezha。保留 G7 的并行教师–学生 MoE、单价值 Critic 和潜变量蒸馏。每轮采样 24 个控制步，默认 4,096 个环境，教师占 75%，学生占 25%。训练 10,001 轮，每 100 轮保存一次。旧恢复实验的检查点与新版动作和观测维度不兼容，新训练请从头开始。[实验配置](experiments/g7_v3/config.py)
 
-每个回合 5 s。机器人从 1.10 m 高处、随机空间朝向释放，腿关节在默认角附近扰动 ±0.30 rad。前 2 s 在每个物理子步把全部 16 个电机的最终施加力矩置零。落地后，策略有 3 s 执行翻身和站稳，躯干或髋触地时回合继续。被动释放仅用于仿真生成初始状态。现阶段三个技能分别通过各自的实验入口调用。[恢复环境](legged_gym/envs/nezha/recovery_env.py)
+| 项目 | 新版配置 |
+| --- | --- |
+| 地形与初态 | 平地、4 级楼梯（级高 10 cm，踏面 50 cm）和斜坡（8°、14°、20°）各约三分之一。初始倾角约 7% 在 0–10°，15% 在 165–180°，78% 在 60–165°，倾倒轴和朝向随机。按 URDF 碰撞几何确定释放高度并留 3–8 cm 余量，台阶按保守界计算。 |
+| 观测 | 学生每帧 46 维，按项堆叠 5 帧共 230 维，包含角速度、重力投影、腿角残差、腿速、轮速和上次限速后的腿目标残差。教师和 Critic 读取 256 维单帧，另含 187 点地形高度、机身线速度、四轮腾空时间、接触状态和三轴接触力。归一化统计随检查点保存，学生导出时包含推理所需统计。 |
+| 控制 | 每腿参考角 `[0, 0.8, -1.6, 0]` rad，顺序为髋、大腿、小腿、轮。策略输出 12 个腿动作，按参考角两侧可用行程映射到 90% 软限。前 0.30 s 跟随实测腿角，随后跟随策略，每个控制步目标变化最多 0.05 rad。四轮只施加速度阻尼。每腿仿真限矩为 `[150, 150, 225, 56]` N·m，与 G12 采用的 Nezha URDF 上限一致。 |
+| 回合 | 每回合 8 s，无运动指令、推扰或晋级课程。相对地块中心任一水平坐标超出 ±2.5 m，或相对高度低于 −0.6 m 时提前终止。躯干或髋部触地允许继续恢复。 |
 
-奖励参考 Thunder recovery 的 Method 1。主动阶段对 12 个腿关节趋近默认站姿、机身达到 0.52 m 净高和机身转正分别给 +42、+120、+50 的系数，三项随回合进度的三次方增强。高度项在达到目标后饱和。四轮承重且净高达到 0.40 m 时获得支撑奖励，倾斜时转轮有早期奖励，后期则惩罚过高轮速。默认腿角为每条腿 `[0, 0.8, -1.6]` rad。站姿误差排除连续旋转的轮角。[上游配置](https://github.com/Kitjesen/recovery/blob/5b57477598963695be27474c0ba941a1ba4afd38/src/thunder_recovery/config/method1_deng/env_cfg.py) · [Nezha 奖励与验收阈值](legged_gym/terrains/recovery_rewards.py)
+[奖励函数](legged_gym/envs/nezha/recovery_rewards.py) 沿用上游十项权重，按 0.02 s 控制周期积分一次。姿态、支撑及稳定项为 `upright +1.2`、`stand +3`、`stable +1.5`。起身后的约束为 `standing_spin −0.40`、`standing_drift −0.35`、`standing_target_rate −0.25`。其余为 `effort −0.60`、`action_rate −0.06`、`joint_limits −2`、`body_spin −0.04`。出力代价取全部 16 轴力矩平方均值，按本实验最大限矩 225 N·m 的平方归一化。无单独的机身高度奖励。
 
 ```bash
-.venv/bin/python experiments/g7_v3/train.py --from_scratch --headless --num_envs 4096 --max_iterations 10000 --seed 10
+.venv/bin/python experiments/g7_v3/train.py --from_scratch --headless
 tensorboard --logdir logs/nezha_moe_cts/g7_v3/
+.venv/bin/python experiments/g7_v3/play.py --terrain stairs --recovery_pose back --recovery_episodes 1
+.venv/bin/python experiments/g7_v3/play.py --headless --terrain mixed --play_num_envs 24 --recovery_episodes 8 --recovery_csv logs/g7_v3_recovery.csv
+.venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py --policy nezha/policy/g7_v3.pt --recovery-pose left --duration 8
 ```
 
-优先看 TensorBoard 的 `Recovery/student_fallen_success_rate` 与对应的 `student_fallen_episodes`。从零训练、每轮采样 24 步时，第一个完整回合在第 11 轮结束，届时才会有恢复率数据。按接管时实际姿态另计 `left`、`right`、`back`、`prone` 各组的样本数和恢复率，落地后已直立的回合单独计数。成功要求最后连续 1 s 机身净高在 0.48–0.58 m、倾角不超过 15°、腿角均方根误差不超过 0.20 rad，同时满足四轮承重、躯干和大小腿脱离支撑、机身与关节速度低于阈值。
-
-以下命令分别用于观察一次背部释放、按默认模型评估 128 次随机释放并导出逐回合 CSV，以及在 MuJoCo 中回放导出的学生。可用 `--checkpoint_path` 给 Isaac Gym 回放指定检查点。CSV 的 `release_pose` 是释放方式，`takeover_pose` 是被动落地后策略实际接管的姿态。
-
-```bash
-.venv/bin/python experiments/g7_v3/play.py --recovery_pose back --recovery_episodes 1
-.venv/bin/python experiments/g7_v3/play.py --headless --play_num_envs 16 --recovery_pose random --recovery_episodes 8 --seed 11 --recovery_csv logs/g7_v3_seed11.csv
-.venv-mujoco/bin/python deploy/deploy_mujoco/deploy_mujoco.py --policy nezha/policy/g7_v3.pt --recovery-pose back --duration 5
-```
-
-### G7 v4 倒地恢复 · Recovery Method 1 对照
-
-`g7_v4` 将 Thunder Recovery Method 1 的观测、奖励和释放过程移植到 Nezha，在 G7 的并行教师–学生 MoE 上从头训练。教师环境占 75%，学生占 25%，学生编码器、共享 Actor 和 Critic 各有 8 个专家。默认每轮采样 48 个控制步，训练 10,000 轮，每 200 轮保存检查点。[训练配置](experiments/g7_v4/config.py) · [上游任务配置](https://github.com/Kitjesen/recovery/blob/5b57477598963695be27474c0ba941a1ba4afd38/src/thunder_recovery/config/method1_deng/env_cfg.py)
-
-| 输入 | 具体内容 |
-|---|---|
-| 学生，78 维 | 上次动作 16、重力投影 3、机身角速度 3、当前腿角 12、腿角速度 12、轮速 4、上一控制帧的腿角 12、腿角速度 12、轮速 4。腿角用绝对值。训练时只对当前传感器量加噪。 |
-| 教师和 Critic，285 维 | 上述 78 维的无噪版本，再加机身线速度 3、机身角速度 3、机身世界高度 1、四轮接触标记 4、躯干与大小腿的接触力模长 9、平地高程扫描 187。 |
-| 执行 | 每 20 ms 输出 12 个腿位置偏移和 4 个轮速目标。单位动作对应髋外展 0.125 rad、大小腿 0.25 rad、轮速 0.8 rad/s。保留 Nezha 的关节顺序、默认站姿、PD 增益及力矩上限。源码规定的上次动作顺序在观测入口按关节映射。 |
-
-每个回合从 1.10 m 高处以随机方向释放。前 2 s 保留网络发出的动作记录，每个物理子步电机力矩为零，之后接管 3 s。站姿奖励按 16 个关节相对默认角的平方误差计算，包含 4 个持续旋转的轮角。机身高度奖励目标为 0.52 m，四轮接触力模长均超过 1 N 且机身高于 0.30 m 时可获得支撑奖励。腿部偏差常量项只计算 12 个腿关节。其他项及其随回合和训练进度的权重按 Method 1 计算。[观测](rsl_rl/rsl_rl/utils/recovery_observations.py) · [奖励](legged_gym/envs/nezha/recovery_v4_rewards.py)
-
-仿真对各形状在 64 个材质桶中采样，用 0.3–0.8 的单一摩擦系数近似 Isaac Lab 中分开的静、动摩擦。躯干质量按标称值的 0.9–1.1 倍在创建各并行环境时采样，原版在回合重置时采样。每次释放重新采样躯干各轴的外力和外力矩并持续施加。平地扫描按 Isaac Lab 2.3.0 的传感器坐标约定取机身高度减去地面高度与 0.50 m 偏置。上一帧关节数据在每次控制决策前缓存一次，确保教师和学生看到同一时间点。[Isaac Gym 环境](legged_gym/envs/nezha/recovery_v4_env.py)
-
-```bash
-.venv/bin/python experiments/g7_v4/train.py --from_scratch --headless
-tensorboard --logdir logs/nezha_moe_cts/g7_v4
-.venv/bin/python experiments/g7_v4/play.py --headless --play_num_envs 16 --recovery_pose random --recovery_episodes 8 --seed 11 --recovery_csv logs/g7_v4_seed11.csv
-```
-
-`Episode/recovery_source_last_second_fraction` 是最后 50 帧中满足原版四条判据的比例，判据包括机身高于 0.30 m、16 轴角误差的 L2 范数小于 0.50 rad、最大关节速率小于 0.10 rad/s、重力投影误差的 L2 范数小于 0.10。`Recovery/student_fallen_success_rate` 按实际倒地的学生回合统计，要求最后连续 1 s 满足 Nezha 站稳条件。可与 `Recovery/teacher_fallen_success_rate`、各自的 `*_fallen_episodes` 及回放对照。默认同步释放，首批完整回合在第 6 个 rollout 中结束。
+TensorBoard 的 `Recovery/recovered` 按所有已完成回合的末帧统计 Dog27 恢复率，含初始接近直立的样本。可用 `student_recovered`、`teacher_recovered` 和 `flat_recovered`、`stairs_recovered`、`slope_recovered` 分组查看。`Recovery/student_fallen_success_rate` 另按接管时确实倒地的学生回合统计，要求最后连续 1 s 满足 Nezha 的净高、倾角、关节误差、接触和速度阈值。这一额外指标不参与奖励，在斜坡上仍按重力方向判断倾角。Isaac Gym 回放支持 `mixed`、`flat`、`stairs`、`slope`，少于三个环境时混合回放逐回合轮换地形。MuJoCo 恢复回放使用平地。
 
 ### G12 v1 和 v2 的机身净高对照
 
@@ -339,6 +317,26 @@ v4、v10、v11 采用相同的双价值结构。v11 相比 v4 同时改变了常
 ```
 
 在 TensorBoard 中查看 `Episode/rew_dog27_supported_stair_progress` 和 `Episode/rew_dog27_stair_stall`。对照 v9 时使用相同种子和训练预算，比较 `Episode/stair_supported_risers`、`Episode/stair_full_flight_rate` 和 `Episode/stair_failure_rate`。这些楼梯指标合并了上楼和下楼回合。
+
+### G12 v13 基于 v12 增加轮地接触特权观测
+
+[g12_v13](experiments/g12_v13/config.py) 沿用 v12 的奖励、地形、指令采样、课程和双任务 Critic。所有地形都保留 v12 的前 296 维特权观测，包括 16 维轮地接触力模长历史。新增 20 维按左前、右前、左后、右后排列，每轮三轴按 x、y、z 排列。
+
+| 新增观测 | 维度 | 计算方式 |
+|---|---:|---|
+| `wheel_air_time` | 4 | 每个物理步累计各轮连续离地秒数，接触即清零，环境重置时独立清零 |
+| `wheel_contact` | 4 | 当前轮体净接触力模长大于 0 时为 1，否则为 0 |
+| `wheel_contact_forces` | 12 | 取最近一个物理步各轮的世界坐标系净接触力，逐分量计算 `sign(F) × log(1 + abs(F))` |
+
+接触状态包含轮子碰到台阶立面的情况。奖励仍使用 v12 原有判据，常规地形的 `wheel_contact_bonus` 阈值为 1 N。教师编码器输入为 316 维，Critic 拼接 32 维潜变量后输入为 348 维。学生仍使用 58 × 4 维历史，部署无需增加传感器。
+
+与 v12 做对照时，两组使用相同种子和训练预算，从头训练。
+
+```bash
+.venv/bin/python experiments/g12_v13/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+也可使用 `--init_from <v12 训练检查点路径>` 替换 `--from_scratch`，新增输入的权重列初始化为零。`--resume` 仅用于继续已有的 v13 训练。
 
 ### G0–G6 与 G12 v4 的网络结构对照
 

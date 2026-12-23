@@ -120,6 +120,7 @@ class MoECTS:
         if self.transition.actions is not None:
             raise RuntimeError("Process the preceding environment step before requesting another action")
         self._validate_task_ids(platform_mask, task_ids)
+        obs, critic_obs = self.actor_critic.rollout_inputs(obs, critic_obs, update=True)
         results = []
         for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False)):
             history, privileged = obs[indices], critic_obs[indices]
@@ -165,6 +166,7 @@ class MoECTS:
     @torch.no_grad()
     def compute_returns(self, obs, critic_obs, platform_mask=None, task_ids=None):
         self._validate_task_ids(platform_mask, task_ids)
+        obs, critic_obs = self.actor_critic.rollout_inputs(obs, critic_obs)
         last_values = torch.cat([
             self.actor_critic.evaluate(obs[indices], critic_obs[indices], is_teacher,
                                        platform_mask[indices] if platform_mask is not None else None,

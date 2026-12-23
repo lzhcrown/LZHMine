@@ -384,7 +384,7 @@ class LeggedRobot(BaseTask):
                 friction_range = self.cfg.domain_rand.friction_range
                 self.friction_coeffs = torch_rand_float(friction_range[0], friction_range[1], (self.num_envs,1), device=self.device)
 
-            for s in range(len(props)):
+            for s in getattr(self, "friction_shape_indices", range(len(props))):
                 props[s].friction = self.friction_coeffs[env_id]
 
         if self.cfg.domain_rand.randomize_restitution:
@@ -709,9 +709,10 @@ class LeggedRobot(BaseTask):
         self.noise_scale_vec = self._get_noise_scale_vec(self.cfg)
         self.gravity_vec = to_torch(get_axis_params(-1., self.up_axis_idx), device=self.device).repeat((self.num_envs, 1))
         self.forward_vec = to_torch([1., 0., 0.], device=self.device).repeat((self.num_envs, 1))
-        self.torques = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
-        self.p_gains = torch.zeros(self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
-        self.d_gains = torch.zeros(self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
+        # Recovery has 12 policy outputs but all 16 physical axes still receive PD effort.
+        self.torques = torch.zeros_like(self.dof_vel, memory_format=torch.contiguous_format)
+        self.p_gains = torch.zeros(self.num_dof, dtype=torch.float, device=self.device)
+        self.d_gains = torch.zeros_like(self.p_gains)
         self.actions = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
         self.last_actions = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
         self.last_last_actions = torch.zeros(self.num_envs, self.num_actions, dtype=torch.float, device=self.device, requires_grad=False)
@@ -901,6 +902,15 @@ class LeggedRobot(BaseTask):
             feet_names = list(configured_feet)
         else:
             feet_names = [s for s in body_names if self.cfg.asset.foot_name in s]
+        if getattr(self.cfg.domain_rand, "friction_feet_only", False):
+            # A fixed link can add shapes to a body. Body and shape IDs need not coincide.
+            ranges = self.gym.get_asset_rigid_body_shape_indices(robot_asset)
+            self.friction_shape_indices = []
+            for name in feet_names:
+                shapes = ranges[body_names.index(name)]
+                if not shapes.count:
+                    raise ValueError(f"No collision shape on {name}")
+                self.friction_shape_indices.extend(range(shapes.start, shapes.start + shapes.count))
         penalized_contact_names = []
         for name in self.cfg.asset.penalize_contacts_on:
             penalized_contact_names.extend([s for s in body_names if name in s])
