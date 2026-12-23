@@ -116,4 +116,6 @@ class Dog27Rewards(OrdinaryTerrainRewards):
             terms["supported_stair_progress"] = env._reward_supported_stair_progress()
         if "stair_stall" in self.scales:
             terms["stair_stall"] = env._reward_stair_stall()
+        if "base_height" in self.scales:
+            terms["base_height"] = env._scan_base_height_cost(env.cfg.rewards.base_height_target)
         return terms

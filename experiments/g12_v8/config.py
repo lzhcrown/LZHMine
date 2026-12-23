@@ -1,6 +1,6 @@
-"""G12 v1 with a third critic output and a dedicated table for turns and strafing."""
+"""Original G12 v1 maneuver course with a third value for turns and strafing."""
 
-from experiments.g12_v1.config import (
+from experiments.g12_v1.maneuver import (
     POLICY as V1_POLICY, RUNNER as V1_RUNNER, configure_environment as configure_v1,
 )
 from experiments.registry import PLATFORM_V8_EXPERIMENT

@@ -1,1 +1,1 @@
-"""G12 v3 variant with ordinary-terrain turn and lateral stepping rewards."""
+"""G12 v9 with 0.53 m base clearance tracking."""

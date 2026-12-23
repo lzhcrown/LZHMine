@@ -1,6 +1,21 @@
-# G12 v2 · Nezha 的 Genesis 转向与横移训练
+# G12 v2 基于 v12 增加机身净高惩罚
 
-[专项配置](config.py) · [全局训练选项](training.py) · [计分实现](../../legged_gym/terrains/genesis_maneuver.py) · [步态判据](../../legged_gym/terrains/genesis_gait.py) · [任务选择](../../legged_gym/envs/nezha/mixed_course_env.py)
+[当前配置](config.py)继承 [g12_v12](../g12_v12/config.py)，修订号为 `v12_dog27_base_height_0p53`。常规地形含上下楼梯，新增 `base_height`，权重沿用高台的 −10.0。两类地形均以机身根节点相对 187 个地形采样点平均高度的净高为准，目标为 0.53 m。净高偏离目标 10 cm 时，单个控制步（0.02 s）扣 0.002 分。
+
+v2 保留 v12 的 16 项常规奖励，加上高度项共 17 项。楼梯继续使用 `supported_stair_progress`（+0.25）和 `stair_stall`（−0.25）。对照训练请保持 `--genesis_training` 关闭，启用该选项会额外改变 PPO 和域随机化。高台奖励、指令采样和双输出 Critic 保持与基线一致。可在 TensorBoard 查看 `Episode/rew_dog27_base_height`。
+
+```bash
+.venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+从 v12 初始化时用 `--init_from <检查点路径>` 替换 `--from_scratch`。仅同修订的 v2 可直接 `--resume`。回放历史模型请指定 `--checkpoint_path`。
+
+<details>
+<summary>历史配置归档 · G12 v2 · Nezha 的 Genesis 转向与横移训练</summary>
+
+下文仅用于解读旧检查点，历史训练命令中的同名入口现已指向新配置。
+
+[专项配置](genesis.py) · [全局训练选项](training.py) · [计分实现](../../legged_gym/terrains/genesis_maneuver.py) · [步态判据](../../legged_gym/terrains/genesis_gait.py) · [任务选择](../../legged_gym/envs/nezha/mixed_course_env.py)
 
 修订号 `v8_genesis_nezha_raw_reserved`。基于 [g12_v8](../g12_v8/README.md)，保留 21 列地形、指令采样、控制、共享 MoE Actor、三路 Critic 和教师学生蒸馏。与 [g12_v7](../g12_v7/config.py) 一样，启用 `commands.maneuver_reserved_only = True`。任务 2 使用适配后的 Genesis 奖励。加 `--genesis_training` 可同时启用迁移后的 PPO 与域随机化，这两者会影响全部任务。无需安装 Genesis。
 
@@ -154,3 +169,5 @@ r = 3 × (T + 0.6 k S + 0.8 k A − 0.3 k E) + 0.02
 ## 上游来源
 
 采用 EmberLuo/wheel_quadruped_genesis 的提交 [79a5ea6](https://github.com/EmberLuo/wheel_quadruped_genesis/tree/79a5ea6481321ab9de3c01ad21feb763d97a4953)。核对了[默认训练 YAML](https://github.com/EmberLuo/wheel_quadruped_genesis/blob/79a5ea6481321ab9de3c01ad21feb763d97a4953/locomotion/config/wheel_legged.yaml)、[奖励注册表及公式](https://github.com/EmberLuo/wheel_quadruped_genesis/blob/79a5ea6481321ab9de3c01ad21feb763d97a4953/locomotion/wheel_legged_env/services/rewards.py)、[课程进度](https://github.com/EmberLuo/wheel_quadruped_genesis/blob/79a5ea6481321ab9de3c01ad21feb763d97a4953/locomotion/wheel_legged_env/services/progression.py#L113-L180)和[环境计分顺序](https://github.com/EmberLuo/wheel_quadruped_genesis/blob/79a5ea6481321ab9de3c01ad21feb763d97a4953/locomotion/wheel_legged_env/wheel_legged_env.py#L379-L531)。源码使用 [MIT 许可证](LICENSE.genesis)。
+
+</details>

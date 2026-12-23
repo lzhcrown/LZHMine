@@ -7,8 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from experiments.registry import clone_config, get_experiment
+from experiments.g12_v1 import maneuver as maneuver_v1
+from experiments.g12_v2 import genesis as genesis_v2
 from experiments.g12_v4.config import set_target_height
+from experiments.registry import clone_config, get_experiment
 from legged_gym.terrains.wf import terrain_level_count
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_cts_checkpoint
@@ -178,7 +180,7 @@ def test_earlier_v5_snapshot_restores_its_original_terrain_limits_and_rewards(
 
 
 def configure_previous_v1(cfg):
-    get_experiment("g12_v1").configure_environment(cfg)
+    maneuver_v1.configure_environment(cfg)
     for field in MANEUVER_THRESHOLDS:
         delattr(cfg.commands, field)
     del cfg.rewards.maneuver_overrides
@@ -190,6 +192,8 @@ def configure_previous_v1(cfg):
 
 
 @pytest.mark.parametrize(("source", "target"), [
+    ("g12_v1", "g12_v9"), ("g12_v9", "g12_v1"),
+    ("g12_v2", "g12_v12"), ("g12_v12", "g12_v2"),
     ("g12_v8", "g12_v9"), ("g12_v9", "g12_v8"),
     ("g12_v9", "g12_v11"), ("g12_v11", "g12_v9"),
     ("g12_v9", "g12_v12"), ("g12_v12", "g12_v9"),
@@ -338,7 +342,9 @@ def test_earlier_maneuver_settings_can_be_replayed_but_not_resumed(
     group = get_experiment(key)
     target = clone_config(actual_config_module.NezhaMoECTSCfg())
     group.configure_environment(target)
-    saved = config_dict(cpu_task_registry, target)
+    previous = clone_config(actual_config_module.NezhaMoECTSCfg())
+    (maneuver_v1 if key == "g12_v1" else group).configure_environment(previous)
+    saved = config_dict(cpu_task_registry, previous)
     for field in MANEUVER_THRESHOLDS:
         del saved["commands"][field]
     if revision == "v3_slope_maneuver_ordinary_smoothing_0p01":
@@ -400,41 +406,56 @@ def test_prior_v2_snapshot_restores_its_original_rewards(actual_config_module, c
         if revision.endswith("_wheel_0p02"):
             old.rewards.scales.wheel_vel_penalty = -.02
     saved = config_dict(cpu_task_registry, old)
-    target = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment("g12_v2").configure_environment(target)
-    assert target.rewards.genesis_maneuver and target.rewards.maneuver_scales
-    assert not hasattr(target.rewards, "maneuver_gait")
-    cpu_task_registry.restore_environment_config(target, saved)
-    assert not hasattr(target.rewards, "genesis_maneuver")
-    assert not hasattr(target.rewards, "maneuver_scales")
-    assert config_dict(cpu_task_registry, target) == saved
+    for group in (genesis_v2, get_experiment("g12_v2")):
+        target = clone_config(actual_config_module.NezhaMoECTSCfg())
+        group.configure_environment(target)
+        if group is genesis_v2:
+            assert target.rewards.genesis_maneuver and target.rewards.maneuver_scales
+        else:
+            assert target.rewards.dog27 and target.rewards.scales.base_height == -10.
+        assert not hasattr(target.rewards, "maneuver_gait")
+        cpu_task_registry.restore_environment_config(target, saved)
+        assert not hasattr(target.rewards, "genesis_maneuver")
+        assert not hasattr(target.rewards, "maneuver_scales")
+        assert not hasattr(target.rewards, "dog27")
+        assert config_dict(cpu_task_registry, target) == saved
 
 
-@pytest.mark.parametrize(("revision", "adapter"), [
-    ("v8_genesis_nezha", "nezha"),
-    ("v8_genesis_nezha_raw", "nezha_raw"),
+@pytest.mark.parametrize(("archive", "revision", "adapter"), [
+    (maneuver_v1, "dual_maneuver_thresholds_0p10", None),
+    (genesis_v2, "v8_genesis_maneuver", None),
+    (genesis_v2, "v8_genesis_nezha", "nezha"),
+    (genesis_v2, "v8_genesis_nezha_raw", "nezha_raw"),
+    (genesis_v2, "v8_genesis_nezha_raw_reserved", "nezha_raw"),
 ])
-def test_v2_snapshot_replays_and_exports_but_warm_starts_with_reserved_maneuvers(
-        actual_config_module, cpu_task_registry, monkeypatch, tmp_path, revision, adapter):
+def test_maneuver_snapshot_replay_export_and_warm_start_into_height_course(
+        actual_config_module, cpu_task_registry, monkeypatch, tmp_path, archive, revision, adapter):
     import torch
     from legged_gym.scripts.export_nezha_moe_cts import export
     from test_cts_runner import assert_nested_equal
-    from test_g12_v2_genesis import restore_normalized
+    from test_g12_v2_genesis import restore_normalized, restore_reference
     from test_high_platform_training import CpuPlatformEnv
 
-    group = get_experiment("g12_v2")
+    group = get_experiment(archive.KEY)
     current = clone_config(actual_config_module.NezhaMoECTSCfg())
     group.configure_environment(current)
-    previous = copy.deepcopy(current)
-    if adapter == "nezha":
+    legacy = clone_config(actual_config_module.NezhaMoECTSCfg())
+    archive.configure_environment(legacy)
+    previous = copy.deepcopy(legacy)
+    if revision == "v8_genesis_maneuver":
+        restore_reference(previous)
+    elif adapter == "nezha":
         restore_normalized(previous)
-    else:
+    elif revision == "v8_genesis_nezha_raw":
         del previous.commands.maneuver_reserved_only
     settings = dict(runner_config(), seed=42)
     settings["policy"].update(group.POLICY)
     settings["runner"].update(group.RUNNER)
     path = tmp_path / (revision + ".pt")
     target = train_namespace(settings, path)
+    settings["policy"].update(archive.POLICY)
+    settings["runner"].update(archive.RUNNER)
+    legacy_target = train_namespace(settings, path)
     settings["runner"]["experiment_revision"] = revision
     source = MoECTSOnPolicyRunner(CpuPlatformEnv(previous), settings)
     source.save(path)
@@ -442,24 +463,41 @@ def test_v2_snapshot_replays_and_exports_but_warm_starts_with_reserved_maneuvers
     replay = copy.deepcopy(current)
     cpu_task_registry.restore_environment_config(replay, load_cts_checkpoint(path)["environment_config"])
     assert config_dict(cpu_task_registry, replay) == config_dict(cpu_task_registry, previous)
-    assert not hasattr(replay.commands, "maneuver_reserved_only")
-    assert replay.rewards.genesis_maneuver["adapter"] == adapter
+    assert hasattr(replay.commands, "maneuver_reserved_only") == (revision == genesis_v2.REVISION)
+    if archive is genesis_v2:
+        assert replay.rewards.genesis_maneuver.get("adapter") == adapter
+    else:
+        assert replay.rewards.maneuver_overrides == dict(lin_vel_z=-.8, action_rate=-.015, smoothness=-.015)
+        assert not hasattr(replay.rewards, "maneuver_scales")
     student = tmp_path / "student.pt"
     export(SimpleNamespace(checkpoint=path, output=student, run=None),
            expected_policy=group.POLICY, experiment_key=group.KEY)
-    assert torch.jit.load(str(student)).get_critic_task_count() == 3
+    deployed = torch.jit.load(str(student))
+    assert deployed.get_critic_task_count() == (3 if archive is genesis_v2 else 2)
+    probe = torch.randn(5, source.env.num_obs)
+    torch.testing.assert_close(deployed(probe), source.alg.actor_critic.act_inference(probe))
 
     monkeypatch.setattr(sys.modules[type(cpu_task_registry).__module__], "parse_sim_params", lambda *_: None)
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, current, target)
     with pytest.raises(ValueError, match="earlier revision"):
         cpu_task_registry.make_env(group.TASK_NAME, args=restore_args("resume", path))
     args = restore_args("init_from", path)
+    if archive is genesis_v2:
+        with pytest.raises(ValueError, match="cannot discard a trained task value head"):
+            cpu_task_registry.make_env(group.TASK_NAME, args=args)
+        # Historical three-head transfers still work within the Genesis family.
+        cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, legacy, legacy_target)
     env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
     warm, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    assert warm.cfg["experiment_revision"] == "v8_genesis_nezha_raw_reserved"
-    assert warm.env.cfg.commands.maneuver_reserved_only is True
-    assert warm.env.cfg.rewards.genesis_maneuver == current.rewards.genesis_maneuver
-    assert warm.env.cfg.rewards.genesis_maneuver["adapter"] == "nezha_raw"
+    if archive is genesis_v2:
+        assert warm.cfg["experiment_revision"] == "v8_genesis_nezha_raw_reserved"
+        assert warm.env.cfg.commands.maneuver_reserved_only is True
+        assert warm.env.cfg.rewards.genesis_maneuver == legacy.rewards.genesis_maneuver
+        assert warm.env.cfg.rewards.genesis_maneuver["adapter"] == "nezha_raw"
+    else:
+        assert warm.cfg["experiment_revision"] == "v9_dog27_base_height_0p53"
+        assert warm.env.cfg.rewards.scales.base_height == -10.
+        assert not hasattr(warm.env.cfg.rewards, "maneuver_overrides")
     assert_nested_equal(warm.alg.actor_critic.state_dict(), source.alg.actor_critic.state_dict())
 
 

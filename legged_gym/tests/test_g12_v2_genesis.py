@@ -11,10 +11,11 @@ from legged_gym.evaluation.geometry import wheel_geometry_from_cfg
 from legged_gym.terrains.genesis_maneuver import _relative_base_position
 from test_cts_runner import cpu_task_registry
 from test_g12_v1_maneuver import tick
+from test_g12_v2_course import GENESIS_V2, course_experiment
 from test_g12_v8_tasks import actual_config_module, env, make_course, mixed, robot
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v2"], indirect=True)
+pytestmark = pytest.mark.parametrize("mixed", [GENESIS_V2], indirect=True)
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def test_v7_and_v2_use_identical_ordinary_and_platform_rewards(mixed, actual_con
     assert len(v2.maneuver_scales) == 25
     assert not set(v2.maneuver_scales) & {"maneuver_step", "termination", "action_rate", "wheel_contact_loss"}
     assert not any(k.startswith("maneuver_") for k in v2.reward_names)
-    assert get_experiment("g12_v2").POLICY == get_experiment("g12_v8").POLICY
+    assert course_experiment(GENESIS_V2).POLICY == get_experiment("g12_v8").POLICY
     # Slot 0 changes tasks, slot 1 is a stair and slot 2 is a platform.
     ids = torch.arange(v2.num_envs)
     for i, (cmd, task) in enumerate([
@@ -236,15 +237,15 @@ def test_private_targets_clock_and_partial_reset(reference):
 
 
 @pytest.mark.parametrize("key,expected", [
-    ("g12_v2", [6.38, 5.4980483, 5.642]),
+    (GENESIS_V2, [6.38, 5.4980483, 5.642]),
     ("g12_v8", [.11109169, .13, .122]),
 ])
 def test_historical_stationary_vs_following_the_same_yaw_command(mixed, actual_config_module, key, expected):
     """Reference example in the README. All three samples use the same yaw command."""
     mixed.experiment_key = key
     mixed.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(key).configure_environment(mixed.cfg)
-    if key == 'g12_v2':
+    course_experiment(key).configure_environment(mixed.cfg)
+    if key == GENESIS_V2:
         restore_reference(mixed.cfg)
     e = make_course(mixed)
     e.high_platform_mask.zero_()

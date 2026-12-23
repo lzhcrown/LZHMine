@@ -32,6 +32,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
 
 
 @pytest.mark.parametrize(('group', 'iteration'), [
+    ('g12_v1', 20000),
     ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
     ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000), ('g12_v12', 20000),
 ])
@@ -75,6 +76,7 @@ def test_v9_inference_recovers_legbot_critic_without_changing_dog27_policy(revis
     ('w1w2_platform', 2), ('v5_thigh_calf_smoothness_wheel_0p02', 2),
     ('v6_turn_orientation_maneuver_ang_vel_xy', 2), ('v1_genesis_maneuver_gait', 2),
     ('v8_genesis_maneuver', 3), ('v8_genesis_nezha', 3), ('v8_genesis_nezha_raw', 3),
+    ('v8_genesis_nezha_raw_reserved', 3),
 ])
 def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(revision, value_heads):
     runner = {'experiment_key': 'g12_v2', 'experiment_revision': revision}
@@ -86,8 +88,8 @@ def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(
     task, archived_policy = inference_experiment_config('g12_v2', checkpoint)
     assert task == group.TASK_NAME
     assert archived_policy == dict(group.POLICY, critic_task_count=value_heads)
-    assert group.POLICY['critic_task_count'] == 3
-    for other_group in ('g12_v3', 'g12_v6', 'g12_v8'):
+    assert group.POLICY['critic_task_count'] == 2
+    for other_group in ('g12_v1', 'g12_v3', 'g12_v6', 'g12_v8', 'g12_v12'):
         with pytest.raises(ValueError):
             validate_experiment_revision(other_group, checkpoint, allow_archived=True)
     runner['experiment_revision'] = 'unknown'

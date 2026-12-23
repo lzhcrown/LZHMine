@@ -1,10 +1,11 @@
-"""G12 v7 and v2 use the sampling source for both rewards and value labels."""
+"""G12 v7 and archived Genesis v2 use the sampling source for both rewards and value labels."""
 
 import pytest
 import torch
 
 from legged_gym.terrains.w1w2_stair_course import StairCourse
 from test_g12_v1_sampling import RESERVED_CASES, map_env, mixed_map_builder
+from test_g12_v2_course import GENESIS_V2
 from test_g12_v8_tasks import actual_config_module, env, make_course, mixed, prepare, robot, tick
 
 
@@ -46,7 +47,7 @@ def test_equal_velocities_follow_draw_and_not_command_shape(course, axis, draw):
     e.compute_reward()
     assert e.maneuver_active.tolist() == [True, False, False]
     sums = e.episode_sums
-    if e.experiment_key == "g12_v2":
+    if e.experiment_key == GENESIS_V2:
         # Genesis replaces the entire score on the reserved row. Ordinary rows
         # retain G12 tracking, rate and vertical-velocity terms at the same command.
         assert e.rew_buf[0] == sums["genesis_total"][0] > .13

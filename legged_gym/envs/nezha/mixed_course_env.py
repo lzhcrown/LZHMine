@@ -319,11 +319,14 @@ class MixedCourseNezhaEnv(W1W2NezhaEnv):
         lower, upper = self.platform_leg_pos_limits.unbind(dim=1)
         return ((lower - positions).clamp_min(0.) + (positions - upper).clamp_min(0.)).sum(dim=1)
 
+    def _scan_base_height_cost(self, target):
+        # Platforms and height-conditioned Dog27 rewards share the full 187-point scan.
+        clearance = (self.root_states[:, 2:3] - self.measured_heights).mean(dim=1)
+        return (clearance - target).square()
+
     def _reward_base_height(self):
-        # G7 v1 uses 63 under-body points and its sampled clearance command.
-        # G7 v2 uses the 187-point scan and a fixed clearance above its mean.
-        platform_height = (self.root_states[:, 2:3] - self.measured_heights).mean(dim=1)
-        platform_cost = (platform_height - self.cfg.rewards.platform_base_height_target).square()
+        # W1W2 ordinary rewards still use 63 under-body points and the sampled command.
+        platform_cost = self._scan_base_height_cost(self.cfg.rewards.platform_base_height_target)
         return torch.where(self.high_platform_mask, platform_cost, super()._reward_base_height())
 
     def _reward_log_duration(self, ids):

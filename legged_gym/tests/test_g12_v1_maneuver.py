@@ -6,14 +6,14 @@ import torch
 
 from legged_gym.terrains.w1w2_stair_course import StairCourse
 from test_cts_experiments import actual_config_module
-from test_g12_v2_course import ARCHIVED_V2, mixed, mixed_map_builder
+from test_g12_v2_course import ARCHIVED_V2, MANEUVER_V1, mixed, mixed_map_builder
 from test_platform_rewards import robot
 from test_w1w2_training import env
 
 
-pytestmark = pytest.mark.parametrize("mixed", ["g12_v1", ARCHIVED_V2], indirect=True)
-STEP_REWARD = {"g12_v1": .15, ARCHIVED_V2: .04}
-SWING_CONTACT_SCALE = {"g12_v1": .20, ARCHIVED_V2: .25}
+pytestmark = pytest.mark.parametrize("mixed", [MANEUVER_V1, ARCHIVED_V2], indirect=True)
+STEP_REWARD = {MANEUVER_V1: .15, ARCHIVED_V2: .04}
+SWING_CONTACT_SCALE = {MANEUVER_V1: .20, ARCHIVED_V2: .25}
 
 
 @pytest.fixture

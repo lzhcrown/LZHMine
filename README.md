@@ -128,38 +128,27 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 
 `Episode/recovery_source_last_second_fraction` 是最后 50 帧中满足原版四条判据的比例，判据包括机身高于 0.30 m、16 轴角误差的 L2 范数小于 0.50 rad、最大关节速率小于 0.10 rad/s、重力投影误差的 L2 范数小于 0.10。`Recovery/student_fallen_success_rate` 按实际倒地的学生回合统计，要求最后连续 1 s 满足 Nezha 站稳条件。可与 `Recovery/teacher_fallen_success_rate`、各自的 `*_fallen_episodes` 及回放对照。默认同步释放，首批完整回合在第 6 个 rollout 中结束。
 
-### G12 v1 原地转向与横移换步
+### G12 v1 和 v2 的机身净高对照
 
-[新版 g12_v1](experiments/g12_v1/config.py) 基于 [g12_v3](experiments/g12_v3/config.py)，沿用 21 列混合地形、0.53 m 目标净高、58 维单帧观测、232 维历史观测、296 维特权观测和双价值 MoE-CTS 策略。新 v1 与 v8 的有效奖励一致。转向与横移在 v1 中由常规价值输出估计，在 v8 中由第三个输出估计。原地转向要求平移指令模长 ≤ 0.10 m/s 且偏航角速度指令绝对值 ≥ 0.20 rad/s。横移要求横向速度指令绝对值 ≥ 0.10 m/s 且不小于纵向速度指令绝对值。详见[两组的配对训练说明](experiments/g12_v1/README.md#v1-与-v8-配对训练)。
+| 实验 | 直接基线 | 常规地形（含上下楼梯）的变化 | 楼梯额外两项 |
+|---|---|---|---|
+| [g12_v1](experiments/g12_v1/README.md) | [g12_v9](experiments/g12_v9/config.py) | 增加 `base_height`，权重 −10.0 | 无 |
+| [g12_v2](experiments/g12_v2/README.md) | [g12_v12](experiments/g12_v12/config.py) | 增加 `base_height`，权重 −10.0 | 保留 `supported_stair_progress` +0.25 和 `stair_stall` −0.25 |
 
-| 地形和动作 | 字段 | v3 | 新 v1 |
-|---|---|---:|---:|
-| 常规（含楼梯）与高台 | `action_rate` 和 `smoothness` | 各 −0.015 | 各 −0.01 |
-| 常规，含楼梯 | `lin_vel_z` | −0.5 | −0.5 |
-| 符合专项条件时 | `lin_vel_z` | −0.5 | −0.8 |
-| 符合专项条件时 | `action_rate` 和 `smoothness` | 各 −0.015 | 各 −0.015 |
-| 常规和专项 | `wheel_vel_penalty` | −0.03 | −0.03 |
-| 常规和专项 | `wheel_stop_penalty_all_speeds` | 开 | 关 |
-| 高台 | `collision_trunk` 和 `collision_hip`，每个接触刚体 | −2.0 | −1.8 |
-| 平地、不平路面和斜坡的原地转向与横移 | `maneuver_step` | 无 | 每次有效落地最高 +0.15 |
-| 同上 | `orientation` 和 `ang_vel_xy` 叠加后 | −0.5 和 −0.1 | −0.70 和 −0.18 |
-| 同上，符合条件的单轮短摆 | `wheel_contact_loss`，地形缓解前 | −0.2 | −0.04 |
+两组沿用各自基线的 0.53 m 高度指令、采样、速度课程、观测和双输出 Critic。转向与横移由所在地形的奖励表计分。高台奖励保持原样。
 
-平地、不平路面和各级斜坡保留 15% 静止指令，其余运动指令中各分配 10% 给原地转向和纯横移。上下楼梯沿用原有方向采样，运动指令中 25% 为纯横移，使用常规奖励，不采样原地转向。高台保持前进或静止。三项专项奖励和短摆减罚仅在平地、不平路面和斜坡上满足动作条件时启用。高台大腿和小腿碰撞权重仍为 −1.5，高台 `lin_vel_z` 仍为 −2.0。
+[常规奖励](legged_gym/terrains/dog27_rewards.py)与[高台奖励](legged_gym/envs/nezha/mixed_course_env.py)共用净高计算。用机身根节点的世界高度减去 187 个地形采样点的平均高度，得到净高 `h`（m）。每个控制步的高度项为 `−10 × (h − 0.53)² × dt`。在 TensorBoard 中，`Episode/rew_dog27_base_height` 记录常规地形，`Episode/rew_base_height` 记录高台。
 
-从零训练可使用以下命令。
+从头训练时建议与对应基线使用相同的随机种子和训练预算。
 
 ```bash
 .venv/bin/python experiments/g12_v1/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+.venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-也可以将下方路径替换为兼容的 v3 训练检查点，用 `--init_from` 加载其参数并重建优化器，保留新版 v1 的地形、观测和奖励。
+从对应基线初始化可将 `--from_scratch` 换成 `--init_from <检查点路径>`。续训 `--resume` 要求实验名和修订号均匹配。回放旧版 v1 或 v2 请用 `--checkpoint_path` 指定模型，避免同名目录下的检查点混淆。
 
-```bash
-.venv/bin/python experiments/g12_v1/train.py --init_from /path/to/g12_v3/model_20000.pt --headless --num_envs 4096 --max_iterations 5000 --seed 10
-```
-
-训练日志位于 `logs/nezha_moe_cts/g12_v1/`。新版检查点标识为 `dual_maneuver_thresholds_0p10`，`--resume` 要求相同实验键和修订。旧版无修订号的 WF 检查点及上一版混合地形检查点可指定路径回放和导出，各版本共用默认导出路径 `deploy/deploy_mujoco/nezha/policy/g12_v1.pt`。只回放时请使用 `--no_export`。以下示例回放新版策略的 50 cm 凸台。
+以下示例回放新版策略的 50 cm 凸台。
 
 ```bash
 .venv/bin/python experiments/g12_v1/play.py \
@@ -170,28 +159,6 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v4
 ```
 
 轨迹中，`leg_pose_mae_rad` 记录 12 个腿关节相对默认姿态的平均绝对偏差。`terminal=1` 的行用 `termination_reason` 标明平稳落地（`stable_landing`）、跌倒（`fall`）或超时（`time_limit`）。只观看时可省略 `--platform_trace` 及其路径。
-
-### G12 v2 在 v8 三任务架构中使用 Genesis 专项奖励
-
-[新版 v2](experiments/g12_v2/config.py) 继承 [v8](experiments/g12_v8/config.py) 的观测、控制、指令、地形课程、共享 Actor、三路价值输出及 PPO。专项选择与 [v7](experiments/g12_v7/config.py) 一致。在允许专项的地形上，运动指令中专门采样的 10% 纯转向和 10% 纯横移使用 Wheel Quadruped Genesis 的 25 项奖励及第三路价值。其余 80% 随机运动指令始终走常规分支，即使速度恰好满足转向或横移条件。楼梯横移走常规分支，凸台与凹台走高台分支。
-
-新版按 Nezha 的 URDF 轮位、实际离地高度、换步方向与净高指令计分。专项保留 Genesis 原始单步尺度，满课程时理论上界为 7.22，允许负分。常规和高台的稠密奖励上界分别维持 0.13 和 0.09，楼梯落阶进度另计。默认共享训练配置沿用 v8，增加 `--genesis_training` 会在全部任务上启用迁移后的 PPO 和域随机化。见[全部权重、实测判据和训练选项](experiments/g12_v2/README.md)。
-
-训练地图共 21 列。常规区含 7 列上楼梯、6 列下楼梯，光滑坡、粗糙坡、碎石坑和乱石坑各 1 列。高台区含 2 列凸台和 2 列凹台。所有地形从 0 级开始，沿用 G7 v1 的机器人控制和域随机化设置。[地图生成](legged_gym/terrains/g12_mixed.py)
-
-| | 常规地形 | 高台地形 |
-|---|---|---|
-| 奖励 | 沿用 G12 v8 的常规表，楼梯横移也使用此表 | 沿用 G12 v8，躯干和髋部碰撞各 −1.8，大腿和小腿碰撞各 −1.5，按接触刚体计分 |
-| 课程 | 8 m × 8 m。上下楼梯为 0–15 级，单阶高从 5 cm 起，每级增加 2.5 cm，最高 42.5 cm。楼梯按稳定落阶数晋级。其余常规地形为 0–10 级，按位移和失败情况晋级 | 9 m × 9 m，0–19 级。高差幅值按 `0.20 + 0.05 × (等级 + u)` m 生成，`u` 在 [0, 1) 内均匀采样，按 5 mm 栅格取整。回合末水平位移超过 4.5 m 晋级 |
-| 指令与净高 | 沿用 G12 v8 的速度指令，运动和静止的目标净高均固定为 0.53 m | 前进 0.5–1.0 m/s，每 5 s 重采样，静止指令占 10%，目标净高固定为 0.53 m |
-
-高台的侧向和偏航指令均为零。若机器人执行前进指令时在台沿受阻，运动腿姿项仍然生效。
-
-新版 v2 的检查点标记为 `v8_genesis_nezha_raw_reserved`。旧版检查点可按保存的配置回放，迁移到新版使用 `--init_from`。以下命令可与相同种子、相同预算的新版 v7 对照，比较两套专项奖励。
-
-```bash
-.venv/bin/python experiments/g12_v2/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
-```
 
 查看 v2 的训练曲线，或分别回放 42.5 cm 上楼梯和 100 cm 凸台。若 `logs/nezha_moe_cts/g12_v2/` 下还保留了旧版模型，回放时请加上 `--checkpoint_path logs/nezha_moe_cts/g12_v2/<本次训练目录>/model_20000.pt` 指明新版模型，避免相同迭代数的检查点冲突。
 
@@ -309,9 +276,9 @@ v6 的训练日志写入 `logs/nezha_moe_cts/g12_v6/`，策略默认导出为 `d
 
 ### G12 v8 常规、高台与转向横移三任务 Critic
 
-[`g12_v8`](experiments/g12_v8/config.py) 直接继承 `g12_v1`。共享 MoE Critic 增加转向与横移价值输出。每个控制步只选一套奖励和对应的价值，楼梯横移仍归常规任务。学生观测和 Actor 保持不变。[三套权重、任务判据与训练指标](experiments/g12_v8/README.md)
+[`g12_v8`](experiments/g12_v8/config.py) 沿用[旧版 v1 换步配置](experiments/g12_v1/maneuver.py)。共享 MoE Critic 增加转向与横移价值输出。每个控制步只选一套奖励和对应的价值，楼梯横移仍归常规任务。学生观测和 Actor 保持不变。[三套权重、任务判据与训练指标](experiments/g12_v8/README.md)
 
-从头训练时可与新版 v1 使用相同的多个种子和训练预算。若要对齐门控参数的初始值，建议[从同一双输出检查点分别启动两组](experiments/g12_v1/README.md#v1-与-v8-配对训练)。
+与 v7 对照时，建议使用相同的多个种子和训练预算。
 
 ```bash
 .venv/bin/python experiments/g12_v8/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10

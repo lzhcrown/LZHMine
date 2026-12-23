@@ -5,9 +5,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from experiments.registry import clone_config, get_experiment
+from experiments.registry import clone_config
 from test_g12_v1_maneuver import tick
 from test_g12_v1_sampling import actual_config_module, env, map_env, mixed, mixed_map_builder, robot
+from test_g12_v2_course import GENESIS_V2, MANEUVER_V1, configure_course
 
 
 pytestmark = pytest.mark.parametrize("mixed", ["g12_v8"], indirect=True)
@@ -21,11 +22,11 @@ def prepare(e):
     e.platform_scales = {k: v * e.dt for k, v in e.cfg.rewards.platform_scales.items()}
     e._prepare_reward_function()
     assert len(e.reward_names) == len(set(e.reward_names))
-    if e.experiment_key == "g12_v2":
+    if e.experiment_key == GENESIS_V2:
         assert e.maneuver_steps is None and e.genesis_maneuver is not None
     elif hasattr(e.cfg.rewards, "legbot_scales"):
         assert e.maneuver_steps is None and e.legbot_rewards is not None
-    elif e.experiment_key in ("g12_v4", "g12_v9", "g12_v11", "g12_v12"):
+    elif e.experiment_key in ("g12_v1", "g12_v2", "g12_v4", "g12_v9", "g12_v11", "g12_v12"):
         assert e.maneuver_steps is None and e.maneuver_scales is None
     else:
         assert e.maneuver_steps.gait is None
@@ -135,7 +136,8 @@ def make_course(e):
 def test_dual_control_and_three_values_give_identical_step_rewards(mixed, actual_config_module, lateral, yaw):
     baseline = deepcopy(mixed)
     baseline.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment("g12_v1").configure_environment(baseline.cfg)
+    baseline.experiment_key = MANEUVER_V1
+    configure_course(baseline.cfg, MANEUVER_V1)
     v1, v8 = make_course(baseline), make_course(mixed)
     assert v1.maneuver_scales is None and v8.maneuver_overrides is None
     assert set(v1.reward_names) == set(v8.reward_names)

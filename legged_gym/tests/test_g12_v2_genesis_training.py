@@ -61,9 +61,9 @@ def test_genesis_training_changes_only_the_selected_settings(launch, cpu_task_re
 
 
 def test_genesis_warm_start_keeps_the_policy_and_uses_fresh_target_optimizers(launch, tmp_path):
-    source = launch("g12_v8")
+    source = launch("g12_v12")
     source.learn(1)
-    first = tmp_path / "v8.pt"
+    first = tmp_path / "v12.pt"
     source.save(first)
     target = launch(genesis=True, mode="init_from", path=first)
     assert target.current_learning_iteration == 1

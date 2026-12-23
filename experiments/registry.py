@@ -28,11 +28,14 @@ PLATFORM_V9_EXPERIMENT = "g12_v9"
 PLATFORM_V10_EXPERIMENT = "g12_v10"
 PLATFORM_V11_EXPERIMENT = "g12_v11"
 PLATFORM_V12_EXPERIMENT = "g12_v12"
-# Older v2 and v7 runs share the current student layout but have two value outputs.
+# Earlier v2 runs used both two- and three-output critics with the same student layout.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
     "v6_turn_orientation_maneuver_ang_vel_xy", "v1_genesis_maneuver_gait",
+)
+G12_V2_GENESIS_TRIPLE_REVISIONS = (
+    "v8_genesis_maneuver", "v8_genesis_nezha", "v8_genesis_nezha_raw", "v8_genesis_nezha_raw_reserved",
 )
 G12_ARCHIVED_DUAL_REVISIONS = {
     PLATFORM_V2_EXPERIMENT: G12_V2_DUAL_REVISIONS,
@@ -47,11 +50,10 @@ G12_W1W2_REVISIONS = {
         "v3_flat_rough_maneuver_wheel_0p02", "v3_slope_maneuver_stair_lateral",
         "v3_slope_maneuver_ordinary_smoothing_0p01", "v8_matched_rewards_dual_critic",
         "v8_matched_dual_step_0p15", "dual_maneuver_smoothing_0p015",
-        "dual_maneuver_thresholds_0p10",
+        "dual_maneuver_thresholds_0p10", "v9_dog27_base_height_0p53",
     ),
     PLATFORM_V2_EXPERIMENT: (
-        *G12_V2_DUAL_REVISIONS, "v8_genesis_maneuver", "v8_genesis_nezha", "v8_genesis_nezha_raw",
-        "v8_genesis_nezha_raw_reserved",
+        *G12_V2_DUAL_REVISIONS, *G12_V2_GENESIS_TRIPLE_REVISIONS, "v12_dog27_base_height_0p53",
     ),
     PLATFORM_V3_EXPERIMENT: (
         "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",

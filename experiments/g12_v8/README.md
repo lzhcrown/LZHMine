@@ -1,6 +1,6 @@
 # G12 v8 常规、高台与转向横移三任务 Critic
 
-[配置](config.py)直接继承 [g12_v1](../g12_v1/config.py)，修订号为 `three_task_maneuver_thresholds_0p10`。沿用 v1 的 21 列混合地图、指令采样、单轮换步判定、教师与学生分组、共享 Actor 和 PPO 超参数。学生输入仍为 4 × 58 维历史观测，输出 16 维动作。部署时无需提供任务编号。
+[配置](config.py)继承[旧版 g12_v1 换步配置](../g12_v1/maneuver.py)，修订号为 `three_task_maneuver_thresholds_0p10`。下文 v1 均指旧版 `dual_maneuver_thresholds_0p10`。沿用 v1 的 21 列混合地图、指令采样、单轮换步判定、教师与学生分组、共享 Actor 和 PPO 超参数。学生输入仍为 4 × 58 维历史观测，输出 16 维动作。部署时无需提供任务编号。
 
 ## 任务选择
 
@@ -84,17 +84,17 @@
 | `Terrain/<地形>/student_level_mean`、`teacher_level_mean` | 上下楼梯、凹台和凸台上学生与教师各自的平均等级 |
 | `Episode/maneuver_steps_per_episode` | 每回合获得换步奖励的平均次数 |
 
-`Train/ordinary_reward` 延续 v1 的非高台整回合统计，可能同时含常规和专项时段。比较三类任务请使用单步指标。评估攀爬时建议同步看学生的平均等级与固定高度回放成功率。单个环境达到的最高等级不足以说明稳定通过能力。与新版 v1（`dual_maneuver_thresholds_0p10`）比较时，v1 在专项样本上使用常规价值输出，v8 使用第三个输出。两组日志按同一判据区分样本。
+`Train/ordinary_reward` 延续 v1 的非高台整回合统计，可能同时含常规和专项时段。比较三类任务请使用单步指标。评估攀爬时建议同步看学生的平均等级与固定高度回放成功率。单个环境达到的最高等级不足以说明稳定通过能力。与旧版 v1（`dual_maneuver_thresholds_0p10`）比较时，v1 在专项样本上使用常规价值输出，v8 使用第三个输出。两组日志按同一判据区分样本。
 
 ## 启动与迁移
 
-从项目根目录运行。与新版 v1 对照时，可[从同一份双输出检查点配对训练](../g12_v1/README.md#v1-与-v8-配对训练)。若比较从头训练效果，建议在多个种子下配对，保持训练预算相同。
+从项目根目录运行。若比较从头训练效果，建议在多个种子下配对，保持训练预算相同。
 
 ```bash
 .venv/bin/python experiments/g12_v8/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-也可用当前混合地形 v1 的检查点追加训练。将示例路径替换为实际检查点。
+也可用旧版混合地形 v1 的双输出检查点追加训练。将示例路径替换为实际检查点。
 
 ```bash
 .venv/bin/python experiments/g12_v8/train.py --init_from /path/to/g12_v1/model_20000.pt --headless --num_envs 4096 --max_iterations 5000 --seed 10

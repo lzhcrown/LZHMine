@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 import torch
 
+from experiments.g12_v1 import maneuver
+from experiments.g12_v2 import genesis
 from experiments.registry import clone_config, get_experiment
 from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
 from legged_gym.terrains.wf import PLATFORM_TYPES
@@ -23,12 +25,14 @@ from test_w1w2_training import env
 ORDINARY_COLUMNS = (["smooth_slope", "rough_slope"] + ["stairs_up"] * 7 + ["stairs_down"] * 6
                     + ["gravel", "rubble"])
 MIXED_COLUMNS = ORDINARY_COLUMNS + ["platform_pit"] * 2 + ["platform_block"] * 2
+MANEUVER_V1 = maneuver.REVISION
+GENESIS_V2 = genesis.REVISION
 ARCHIVED_V2 = "v1_genesis_maneuver_gait"
 ARCHIVED_V7 = "v6_maneuver_tilt_high_freq"
-THREE_TASKS = ("g12_v2", "g12_v7", "g12_v8")
+THREE_TASKS = (GENESIS_V2, "g12_v7", "g12_v8")
 POSTURE_SCALES = {
-    "g12_v1": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
-    "g12_v2": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    MANEUVER_V1: dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
+    GENESIS_V2: dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     ARCHIVED_V2: dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v3": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
     "g12_v4": dict(run_still=-.07, stand_still=-.60, hip_default=-.60),
@@ -43,13 +47,21 @@ POSTURE_SCALES = {
 TARGET_HEIGHT = dict.fromkeys(POSTURE_SCALES, .53)
 
 
+def course_experiment(key):
+    if key == MANEUVER_V1:
+        return maneuver
+    if key == GENESIS_V2:
+        return genesis
+    return get_experiment(key)
+
+
 def configure_course(cfg, key):
     if key == ARCHIVED_V2:
         configure_previous_v2(cfg)
     elif key == ARCHIVED_V7:
         configure_previous_v7(cfg)
     else:
-        get_experiment(key).configure_environment(cfg)
+        course_experiment(key).configure_environment(cfg)
 
 
 def expected_cap(kind):
@@ -171,7 +183,7 @@ def prepare_ordinary_and_platform_probe(env):
     # maneuver term should contribute to these ordinary and platform probes.
     if env.experiment_key in THREE_TASKS:
         env.cfg.rewards.maneuver_scales = {}
-        if env.experiment_key == "g12_v2":
+        if env.experiment_key == GENESIS_V2:
             del env.cfg.rewards.genesis_maneuver
     env._prepare_reward_function()
 
@@ -199,7 +211,7 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
         del platform_scales["collision"]
         platform_scales.update(smoothness=-.008, action_rate=-.008, collision_trunk=-2., collision_hip=-2.,
                                collision_thigh=-1.5, collision_calf=-1.5)
-    elif mixed.experiment_key in ("g12_v1", ARCHIVED_V2, "g12_v3", *THREE_TASKS):
+    elif mixed.experiment_key in (MANEUVER_V1, ARCHIVED_V2, "g12_v3", *THREE_TASKS):
         expected_ordinary_scales.update(
             wheel_vel_penalty=-.03, action_rate=-.015, smoothness=-.015, hip_action_smoothness=-.01)
         del platform_scales["collision"]
@@ -207,17 +219,17 @@ def test_mixed_rewards_use_each_source_formula_scale_and_clipping(mixed, actual_
                                collision_thigh=-1.5, collision_calf=-1.5)
         if mixed.experiment_key != "g12_v3":
             platform_scales.update(collision_trunk=-1.8, collision_hip=-1.8)
-        if mixed.experiment_key in ("g12_v1", *THREE_TASKS):
+        if mixed.experiment_key in (MANEUVER_V1, *THREE_TASKS):
             expected_ordinary_scales.update(action_rate=-.01, smoothness=-.01)
             platform_scales.update(action_rate=-.01, smoothness=-.01)
-        if mixed.experiment_key == "g12_v1":
+        if mixed.experiment_key == MANEUVER_V1:
             expected_ordinary_scales.update(maneuver_orientation=-.20, maneuver_ang_vel_xy=-.08, maneuver_step=.15)
             assert env.cfg.rewards.maneuver_overrides == dict(lin_vel_z=-.8, action_rate=-.015, smoothness=-.015)
             assert not hasattr(env.cfg.rewards, "maneuver_scales")
         elif mixed.experiment_key in THREE_TASKS:
             assert env.cfg.rewards.maneuver_scales
             assert not hasattr(env.cfg.rewards, "maneuver_overrides")
-            assert get_experiment(mixed.experiment_key).POLICY["critic_task_count"] == 3
+            assert course_experiment(mixed.experiment_key).POLICY["critic_task_count"] == 3
         elif mixed.experiment_key == ARCHIVED_V2:
             expected_ordinary_scales.update(
                 action_rate=-.01, smoothness=-.01, lin_vel_z=-.8, wheel_vel_penalty=-.02, maneuver_step=.04,
@@ -301,12 +313,12 @@ def test_v10_turn_and_stair_strafe_keep_ordinary_contact_and_tilt_costs(mixed):
 
 
 @pytest.mark.parametrize(("mixed", "weight", "fast_stop"), [
-    ("g12_v1", -.03, 1.), ("g12_v8", -.03, 1.), ("g12_v2", -.03, 1.), (ARCHIVED_V2, -.02, 1.),
+    (MANEUVER_V1, -.03, 1.), ("g12_v8", -.03, 1.), (GENESIS_V2, -.03, 1.), (ARCHIVED_V2, -.02, 1.),
     ("g12_v7", -.03, 1.), ("g12_v10", -.01, 1.), ("g12_v6", -.02, 1.), ("g12_v3", -.03, 10.),
 ], indirect=["mixed"])
 def test_wheel_speed_cost_on_fast_stop_slow_stop_and_turn(mixed, weight, fast_stop):
     env = mixed
-    if env.experiment_key in ("g12_v1", *THREE_TASKS):
+    if env.experiment_key in (MANEUVER_V1, *THREE_TASKS):
         assert env.cfg.rewards.wheel_stop_penalty_all_speeds is False
     if env.experiment_key in ("g12_v7", "g12_v8"):
         assert env.cfg.rewards.maneuver_scales["wheel_vel_penalty"] == weight
@@ -377,7 +389,7 @@ def test_mixed_contact_weights_count_each_body_once_and_exclude_wheels(mixed):
     prepare_ordinary_and_platform_probe(env)
     env.compute_reward()
 
-    if env.experiment_key in ("g12_v1", ARCHIVED_V2, "g12_v3", "g12_v10", *THREE_TASKS):
+    if env.experiment_key in (MANEUVER_V1, ARCHIVED_V2, "g12_v3", "g12_v10", *THREE_TASKS):
         upper_body = -2. if env.experiment_key in ("g12_v3", "g12_v10") else -1.8
         ordinary_cost = -4. if env.experiment_key == "g12_v10" else -2.
         expected = {
@@ -450,7 +462,7 @@ def test_grade_stair_and_two_platforms_at_their_own_thresholds(mixed, monkeypatc
     None, "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
     "v4_thigh_calf_smoothness_wheel_0p02", "v5_thigh_calf_smoothness_wheel_0p02",
     "v6_turn_orientation_maneuver_ang_vel_xy", ARCHIVED_V2, "v8_genesis_maneuver", "v8_genesis_nezha",
-    "v8_genesis_nezha_raw",
+    "v8_genesis_nezha_raw", GENESIS_V2,
 ])
 def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
     from experiments.registry import validate_experiment_revision
@@ -464,7 +476,7 @@ def test_old_g12_v2_checkpoint_is_distinguished(old_revision):
         validate_experiment_revision(env_key, checkpoint)
     if old_revision is not None:
         validate_experiment_revision(env_key, checkpoint, allow_archived=True)
-    run["experiment_revision"] = "v8_genesis_nezha_raw_reserved"
+    run["experiment_revision"] = get_experiment(env_key).REVISION
     validate_experiment_revision(env_key, checkpoint)
 
 
@@ -483,9 +495,11 @@ def test_identical_v5_reward_revisions_keep_their_original_experiment_key(source
 def test_mixed_course_overrides_do_not_modify_source_experiments(actual_config_module):
     def configured(name):
         cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-        get_experiment(name).configure_environment(cfg)
+        configure_course(cfg, name)
         return cfg
 
+    configured(GENESIS_V2)
+    configured(MANEUVER_V1)
     configured("g12_v2")
     configured("g12_v6")
     configured("g12_v7")
@@ -626,13 +640,13 @@ def test_student_play_routes_mixed_checkpoint_to_requested_course(mixed, shape, 
 
 @pytest.mark.parametrize(("mixed", "regional_costs", "smooth_ordinary", "smooth_platform", "rate_ordinary", "rate_platform"), [
     (ARCHIVED_V2, {"hip_action_smoothness": 16 * -.01}, -.01, -.015, -.01, -.015),
-    ("g12_v2", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
+    (GENESIS_V2, {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v7", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v10", {}, -.02, -.008, -.02, -.008),
     ("g12_v8", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v6", {"hip_action_smoothness": 16 * -.01, "thigh_calf_action_smoothness": 13 * -.006}, -.01, -.01, -.01, -.011),
     ("g12_v5", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.011),
-    ("g12_v1", {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
+    (MANEUVER_V1, {"hip_action_smoothness": 16 * -.01}, -.01, -.01, -.01, -.01),
     ("g12_v3", {"hip_action_smoothness": 16 * -.01}, -.015, -.015, -.015, -.015),
 ], indirect=["mixed"])
 def test_action_penalties_use_the_executed_command_action_history_and_terrain(
@@ -640,7 +654,7 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
     env = mixed
     env.cfg.terrain.mesh_type = "plane"
     # (vx, vy, yaw), episode control step, platform flag, eligible maneuver.
-    updated = env.experiment_key in ("g12_v1", *THREE_TASKS)
+    updated = env.experiment_key in (MANEUVER_V1, *THREE_TASKS)
     cases = [
         ((0.20, -0.20, 0.), 3, False, True),
         ((0., 0.30, 0.), 3, False, True),
@@ -694,7 +708,7 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
     # First differences are 1.5 for the hips and 1 for all other actions.
     action_rate = torch.where(env.high_platform_mask, rate_platform, rate_ordinary)
     smooth_scale = torch.where(env.high_platform_mask, smooth_platform, smooth_ordinary)
-    if env.experiment_key == "g12_v1":
+    if env.experiment_key == MANEUVER_V1:
         # Ordinary motion costs switch immediately, even before the hip term has three actions.
         torch.testing.assert_close(env.maneuver_active, maneuver)
         action_rate[maneuver] = smooth_scale[maneuver] = -.015
@@ -713,7 +727,7 @@ def test_action_penalties_use_the_executed_command_action_history_and_terrain(
 
 
 @pytest.mark.parametrize(("mixed", "tilt_term", "turn_tilt", "lateral_tilt", "maneuver_rate"), [
-    ("g12_v1", "maneuver_orientation", -.70, -.70, -.18),
+    (MANEUVER_V1, "maneuver_orientation", -.70, -.70, -.18),
     (ARCHIVED_V2, "maneuver_orientation", -.55, -.55, -.13),
     pytest.param("g12_v6", "turn_in_place_orientation", -.6, -.5, -.2, id="archived-v2"),
 ], indirect=["mixed"])
@@ -726,7 +740,7 @@ def test_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(
         env.cfg.rewards.scales.turn_in_place_orientation = -.1
         env.cfg.rewards.scales.maneuver_ang_vel_xy = -.1
     # Command seen by the policy, platform flag, effective orientation and XY rate coefficients.
-    max_speed, min_yaw, min_lateral = (.10, .20, .10) if env.experiment_key == "g12_v1" else (.15, .25, .20)
+    max_speed, min_yaw, min_lateral = (.10, .20, .10) if env.experiment_key == MANEUVER_V1 else (.15, .25, .20)
     cases = [
         ((0., 0., .5), False, turn_tilt, maneuver_rate),
         ((max_speed, 0., -min_yaw), False, turn_tilt, maneuver_rate),
@@ -766,7 +780,7 @@ def test_maneuver_weights_apply_to_body_tilt_and_rates_on_ordinary_terrain(
     torch.testing.assert_close(tilt_cost, .25 * torch.tensor([case[2] for case in cases]))
     torch.testing.assert_close(rate_cost, torch.tensor([case[3] for case in cases]))
     # v1 tracks the executed command. Earlier revisions use the resampled command for tracking.
-    tracked = executed if env.experiment_key == "g12_v1" else env.commands
+    tracked = executed if env.experiment_key == MANEUVER_V1 else env.commands
     tracking = 3. * torch.exp(-tracked[:, :2].square().sum(1) / env.cfg.rewards.tracking_sigma)
     torch.testing.assert_close(sums["tracking_lin_vel"] / env.dt, tracking)
     torch.testing.assert_close(env.rew_buf / env.dt, (tracking + tilt_cost + rate_cost).clamp_min(0.))

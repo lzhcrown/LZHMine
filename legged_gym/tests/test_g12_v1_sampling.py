@@ -6,14 +6,14 @@ import torch
 
 from test_cts_experiments import actual_config_module
 from legged_gym.terrains.w1w2_stair_course import StairCourse
-from test_g12_v2_course import ARCHIVED_V2, mixed, mixed_map_builder
+from test_g12_v2_course import ARCHIVED_V2, GENESIS_V2, MANEUVER_V1, mixed, mixed_map_builder
 from test_platform_rewards import robot
 from test_cts_runner import cpu_task_registry
 from test_w1w2_training import env
 
 
-RESERVED_CASES = ("g12_v2", "g12_v7")
-MANEUVER_CASES = ("g12_v1", *RESERVED_CASES, "g12_v8", ARCHIVED_V2)
+RESERVED_CASES = (GENESIS_V2, "g12_v7")
+MANEUVER_CASES = (MANEUVER_V1, *RESERVED_CASES, "g12_v8", ARCHIVED_V2)
 
 
 @pytest.fixture
@@ -85,7 +85,7 @@ def test_stair_and_platform_draws_match_v3_for_identical_seed(map_env, mixed_map
     assert not torch.equal(current[~other], e.commands[~other])
 
 
-@pytest.mark.parametrize("mixed", ["g12_v2"], indirect=True)
+@pytest.mark.parametrize("mixed", [GENESIS_V2], indirect=True)
 def test_v2_and_v7_draw_identical_commands_and_select_the_same_tasks(map_env, mixed_map_builder):
     e = map_env
     ids = torch.arange(e.num_envs)
@@ -107,7 +107,7 @@ def test_v2_and_v7_draw_identical_commands_and_select_the_same_tasks(map_env, mi
     assert torch.equal(v2_tasks, v7_tasks)
 
 
-@pytest.mark.parametrize("mixed", ["g12_v1"], indirect=True)
+@pytest.mark.parametrize("mixed", [MANEUVER_V1], indirect=True)
 def test_previous_flat_only_checkpoint_restores_its_sampling(map_env, cpu_task_registry):
     e = map_env
     cpu_task_registry.restore_environment_config(e.cfg, {"commands": dict(
