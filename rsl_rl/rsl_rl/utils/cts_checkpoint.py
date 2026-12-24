@@ -18,23 +18,32 @@ DIMENSION_KEYS = (
 STRUCTURE_KEYS = (
     "student_encoder_type", "expert_num", "actor_type", "actor_expert_num",
     "critic_type", "critic_expert_num",
-    "critic_task_count", "teacher_map_attention", "teacher_frozen_terrain", "student_frozen_terrain",
+    "critic_task_count", "critic_label_input", "critic_random_routing",
+    "teacher_map_attention", "teacher_frozen_terrain", "student_frozen_terrain",
     "residual_enabled", "residual_hidden_dims", "residual_action_scales",
 )
 
 
-def validate_critic_task_count(task_count, critic_type):
+def validate_critic_task_count(task_count, critic_type, critic_label_input=False, critic_random_routing=False):
     if type(task_count) is not int or task_count not in (1, 2, 3):
         raise ValueError("critic_task_count must be 1, 2 or 3")
     if task_count == 3 and critic_type != "moe":
         raise ValueError("critic_task_count=3 requires a MoE critic")
+    if not isinstance(critic_label_input, bool) or not isinstance(critic_random_routing, bool):
+        raise ValueError("critic_label_input and critic_random_routing must be booleans")
+    if critic_label_input and (critic_type != "moe" or task_count == 3):
+        raise ValueError("critic_label_input requires a one- or two-output MoE critic")
+    if critic_random_routing and (critic_type != "moe" or task_count != 2 or critic_label_input):
+        raise ValueError("critic_random_routing requires a two-output MoE critic without critic_label_input")
 
 
 def normalize_policy_config(policy_config):
     """Make all CTS module types explicit, preserving legacy checkpoint defaults."""
     policy = copy.deepcopy(policy_config)
     task_count = policy.setdefault("critic_task_count", 1)
-    validate_critic_task_count(task_count, policy.get("critic_type", "mlp"))
+    validate_critic_task_count(task_count, policy.get("critic_type", "mlp"),
+                               policy.setdefault("critic_label_input", False),
+                               policy.setdefault("critic_random_routing", False))
     for key in ("teacher_map_attention", "teacher_frozen_terrain", "student_frozen_terrain"):
         if not isinstance(policy.setdefault(key, False), bool):
             raise ValueError(key + " must be a boolean")
@@ -258,6 +267,12 @@ def validate_cts_checkpoint(checkpoint):
     for key, value in expected.items():
         if policy[key] != value:
             raise ValueError("Checkpoint observation schema disagrees with policy " + key)
+    if policy["critic_type"] == "moe":
+        width = privileged_dim + policy.get("latent_dim", 32) + int(policy["critic_label_input"])
+        for layer in ("experts.backbone", "gating_network.0"):
+            weight = state.get("critic.moe.{}.network.0.weight".format(layer))
+            if not isinstance(weight, torch.Tensor) or weight.ndim != 2 or weight.size(1) != width:
+                raise ValueError("Checkpoint critic_label_input or critic input width disagrees with saved weights")
     checkpoint["policy_config"] = policy
     return checkpoint
 

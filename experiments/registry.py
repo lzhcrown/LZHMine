@@ -28,6 +28,7 @@ PLATFORM_V10_EXPERIMENT = "g12_v10"
 PLATFORM_V11_EXPERIMENT = "g12_v11"
 PLATFORM_V12_EXPERIMENT = "g12_v12"
 PLATFORM_V13_EXPERIMENT = "g12_v13"
+G12_V12_ABLATION_KEYS = ("g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual")
 # Earlier v2 runs used both two- and three-output critics with the same student layout.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
@@ -76,6 +77,7 @@ G12_W1W2_REVISIONS = {
     PLATFORM_V11_EXPERIMENT: ("v4_dog27_ordinary", "v4_dog27_platform_smoothing_0p008"),
     PLATFORM_V12_EXPERIMENT: ("v9_dog27_stair_progress_stall_0p25",),
     PLATFORM_V13_EXPERIMENT: ("v12_privileged_wheel_contacts",),
+    **{key: (key + "_critic",) for key in G12_V12_ABLATION_KEYS},
 }
 MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,

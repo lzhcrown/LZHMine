@@ -1,5 +1,7 @@
 """Validate and transfer a CTS starting point with compatible student and actor experts."""
 
+import torch
+
 from rsl_rl.modules.frozen_terrain_encoder import TERRAIN_LATENT_DIM
 
 from .cts_checkpoint import normalize_policy_config
@@ -11,6 +13,7 @@ RESIDUAL_POLICY_KEYS = frozenset((
 ))
 WARM_START_TARGET_KEYS = RESIDUAL_POLICY_KEYS | {
     "critic_type", "critic_expert_num", "critic_task_count", "teacher_map_attention", "student_frozen_terrain",
+    "critic_label_input", "critic_random_routing",
 }
 BASE_STRUCTURE_KEYS = (
     "student_encoder_type", "expert_num", "actor_type", "actor_expert_num",
@@ -97,10 +100,16 @@ def transfer_skill_inputs(state, checkpoint, target_policy, target_schema):
                     key = f"critic.heads.{task}.network.0.weight"
                     state[key] = pad(state[key], (0, columns))
             continue
-        if columns:
+        add_label = (module == "critic" and target_policy.get("critic_label_input", False)
+                     and not checkpoint["policy_config"].get("critic_label_input", False))
+        if columns or add_label:
             for layer in ("experts.backbone", "gating_network.0"):
                 key = "{}.moe.{}.network.0.weight".format(module, layer)
-                state[key] = pad(state[key], (0, columns))
+                if module == "critic" and checkpoint["policy_config"].get("critic_label_input", False):
+                    # New privileged channels precede the existing trailing label.
+                    state[key] = torch.cat((pad(state[key][:, :-1], (0, columns)), state[key][:, -1:]), dim=1)
+                else:
+                    state[key] = pad(state[key], (0, columns + int(add_label)))
 
     # First remove any obsolete student ID columns, then append independent
     # zero columns for the frozen map code. Old histories retain their outputs.
@@ -127,6 +136,8 @@ def validate_initialization_source(checkpoint, target_policy):
         raise ValueError("--init_from requires a non-residual all-MoE checkpoint; use --resume for a residual run")
     if source["critic_task_count"] > target["critic_task_count"]:
         raise ValueError("Initialization cannot discard a trained task value head")
+    if source["critic_label_input"] and not target["critic_label_input"]:
+        raise ValueError("Initialization cannot discard a trained critic_label_input")
     if source["teacher_map_attention"] and not target["teacher_map_attention"]:
         raise ValueError("Initialization cannot discard trained teacher map attention")
     if source["student_frozen_terrain"] and not target["student_frozen_terrain"]:

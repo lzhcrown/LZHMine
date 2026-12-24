@@ -71,6 +71,10 @@ class NezhaCTSPolicyRuntime:
             "critic_type": self.policy.get_critic_type() if hasattr(self.policy, "get_critic_type") else "mlp",
             "critic_expert_num": self.policy.get_num_critic_experts() if hasattr(self.policy, "get_num_critic_experts") else 0,
             "critic_task_count": self.policy.get_critic_task_count() if hasattr(self.policy, "get_critic_task_count") else 1,
+            "critic_label_input": (self.policy.get_critic_label_input()
+                                   if hasattr(self.policy, "get_critic_label_input") else False),
+            "critic_random_routing": (self.policy.get_critic_random_routing()
+                                      if hasattr(self.policy, "get_critic_random_routing") else False),
             "teacher_map_attention": (self.policy.get_teacher_map_attention()
                                       if hasattr(self.policy, "get_teacher_map_attention") else False),
             "teacher_frozen_terrain": (self.policy.get_teacher_frozen_terrain()

@@ -42,6 +42,8 @@ class CTSStudentExporter(nn.Module):
         self.critic_type = actor_critic.critic_type
         self.critic_expert_num = int(actor_critic.critic_expert_num)
         self.critic_task_count = int(actor_critic.critic_task_count)
+        self.critic_label_input = actor_critic.critic_label_input
+        self.critic_random_routing = actor_critic.critic_random_routing
         self.teacher_map_attention = actor_critic.teacher_map_attention
         self.teacher_frozen_terrain = actor_critic.teacher_frozen_terrain
         self.student_frozen_terrain = actor_critic.student_frozen_terrain
@@ -130,6 +132,14 @@ class CTSStudentExporter(nn.Module):
         return self.critic_task_count
 
     @torch.jit.export
+    def get_critic_label_input(self) -> bool:
+        return self.critic_label_input
+
+    @torch.jit.export
+    def get_critic_random_routing(self) -> bool:
+        return self.critic_random_routing
+
+    @torch.jit.export
     def get_teacher_map_attention(self) -> bool:
         return self.teacher_map_attention
 
@@ -192,6 +202,8 @@ class CTSStudentExporter(nn.Module):
             "critic_type": self.critic_type,
             "critic_expert_num": self.critic_expert_num,
             "critic_task_count": self.critic_task_count,
+            "critic_label_input": self.critic_label_input,
+            "critic_random_routing": self.critic_random_routing,
             "residual_enabled": self.residual_enabled,
             "residual_hidden_dims": self.residual_hidden_dims,
             "residual_action_scales": json.loads(self.residual_action_scales_json),

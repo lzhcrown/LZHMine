@@ -124,9 +124,17 @@ class MoECTSOnPolicyRunner:
                 or any(term["name"] == "skill_id" for term in self.observation_config["privileged_terms"])):
             self._terrain_teacher_slots = torch.zeros(env.num_envs, dtype=torch.bool)
             self._terrain_teacher_slots[self.alg.teacher_env_idxs.cpu()] = True
+        self._route_rng = None
+        self._random_critic_mask = None
+        if policy.critic_random_routing:
+            # Keep pseudolabels independent of the policy and simulator random streams.
+            self._route_rng = torch.Generator(device=device)
+            self._route_rng.manual_seed(int(self.train_cfg.get("seed", 10)) ^ 0xD12)
         self.env.reset()
         if resume_path is not None:
             self.load(resume_path)
+        elif self._route_rng is not None:
+            self._resample_critic_routes()
 
     def _open_logs(self):
         if self.log_dir is None:
@@ -190,10 +198,20 @@ class MoECTSOnPolicyRunner:
         if mask is None:
             if self.policy_config["critic_task_count"] == 3:
                 raise ValueError("Three task values require an environment high_platform_mask")
-            if self.policy_config["critic_task_count"] == 2:
-                raise ValueError("The two task values require an environment high_platform_mask")
+            if self.alg.actor_critic.requires_platform_mask:
+                raise ValueError("This critic requires an environment high_platform_mask")
             return None
         return mask.to(self.device)
+
+    def _resample_critic_routes(self, done=None):
+        """Draw independent episode labels with the mixed course's actual platform share."""
+        if done is None:
+            # V12 assigns fixed terrain columns to slots. Use only their aggregate fraction.
+            self._route_probability = self._platform_mask().float().mean()
+        draws = torch.rand(self.env.num_envs, device=self.device, generator=self._route_rng)
+        routes = draws < self._route_probability
+        # A vectorized draw avoids synchronizing the GPU to count resets at every step.
+        self._random_critic_mask = routes if done is None else torch.where(done, routes, self._random_critic_mask)
 
     def _critic_inputs(self, platform):
         task_count = self.policy_config["critic_task_count"]
@@ -202,7 +220,9 @@ class MoECTSOnPolicyRunner:
             if not hasattr(self.env, "get_critic_task_ids"):
                 raise ValueError("Three task values require environment get_critic_task_ids()")
             return {"task_ids": self.env.get_critic_task_ids().to(self.device)}
-        return {"platform_mask": platform if task_count == 2 else None}
+        if self._random_critic_mask is not None:
+            return {"platform_mask": self._random_critic_mask}
+        return {"platform_mask": platform if self.alg.actor_critic.requires_platform_mask else None}
 
     def _learn(self, count, init_at_random_ep_len):
         if init_at_random_ep_len:
@@ -232,8 +252,8 @@ class MoECTSOnPolicyRunner:
                     if task_count == 2:
                         # Diagnostic groups must never overwrite PPO's binary platform mask.
                         value_labels = torch.empty_like(step_rewards, dtype=torch.long)
-                if value_labels is None:
-                    # Single-value PPO does not consume task labels. Keep them only for these metrics.
+                if value_labels is None or self._random_critic_mask is not None:
+                    # A stores no labels and D stores pseudolabels. Metrics always use true terrain.
                     value_labels = torch.empty_like(self.alg.storage.values[..., 0], dtype=torch.bool)
             # Training can start with a randomized episode clock or mid-episode.
             # Include task totals only when we observed that episode from reset.
@@ -250,7 +270,7 @@ class MoECTSOnPolicyRunner:
                 for step in range(self.num_steps_per_env):
                     platform = self._platform_mask()
                     critic_inputs = self._critic_inputs(platform)
-                    if value_labels is not None and task_count == 1:
+                    if value_labels is not None and (task_count == 1 or self._random_critic_mask is not None):
                         value_labels[step].copy_(platform[self.alg.env_order])
                     if step_rewards is not None and task_count == 2:
                         groups = self.env.get_reward_task_ids().to(self.device)
@@ -289,6 +309,8 @@ class MoECTSOnPolicyRunner:
                     rewards_by_env += rewards
                     lengths_by_env += 1
                     done_mask = dones.bool().reshape(-1)
+                    if self._route_rng is not None:
+                        self._resample_critic_routes(done_mask)
                     for name, group in done_groups:
                         selected = done_mask & group
                         buffers[name + "_reward"].extend(rewards_by_env[selected].cpu().tolist())
@@ -329,6 +351,17 @@ class MoECTSOnPolicyRunner:
         """Compare pre-update rollout values with unnormalized GAE targets, by reward task."""
         storage = self.alg.storage
         metrics = {}
+        if self._random_critic_mask is not None:
+            # PPO storage is ordered teacher first, student second.
+            split = self.alg.teacher_num_envs
+            routes = storage.platform_mask.float()
+            metrics["Routing/target_fraction"] = self._route_probability.item()
+            metrics["Routing/head1_fraction"] = routes.mean().item()
+            for role, slots in (("teacher", slice(None, split)), ("student", slice(split, None))):
+                for task, name in enumerate(self._reward_task_names):
+                    subset = routes[:, slots][labels[:, slots] == task]
+                    if subset.numel():
+                        metrics[f"Routing/{role}_{name}_head1_fraction"] = subset.mean().item()
         for index, name in enumerate(self._reward_task_names):
             mask = labels == index
             prefix = "Value/" + name + "/"
@@ -534,6 +567,8 @@ class MoECTSOnPolicyRunner:
             "infos": infos,
             "initialization": self.initialization,
         }
+        if self._route_rng is not None:
+            checkpoint["critic_routing_rng_state"] = self._route_rng.get_state()
         command_profile = self._stateful_command_curriculum_profile()
         if command_profile is not None:
             # Reward-driven ranges cannot be reconstructed from the iteration
@@ -561,6 +596,8 @@ class MoECTSOnPolicyRunner:
             self.alg.optimizer_stu_enc.load_state_dict(checkpoint["student_optimizer_state_dict"])
             self.alg.learning_rate = self.alg.optimizer.param_groups[0]["lr"]
         self.initialization = checkpoint.get("initialization")
+        if self._route_rng is not None:
+            self._route_rng.set_state(checkpoint["critic_routing_rng_state"].cpu())
         self._restore_training_progress(checkpoint)
         return checkpoint.get("infos")
 
@@ -669,6 +706,9 @@ class MoECTSOnPolicyRunner:
             self.alg.storage.reset_temporal_history()
         self.alg.transition.clear()
         self.env.reset()
+        if self._route_rng is not None:
+            # Resuming also resets the simulator, so these are all new episodes.
+            self._resample_critic_routes()
 
     def get_inference_policy(self, device=None):
         policy = self.alg.actor_critic.eval()

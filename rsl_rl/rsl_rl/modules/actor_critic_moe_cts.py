@@ -113,7 +113,7 @@ class ActorCriticMoECTS(nn.Module):
         residual_enabled=False, residual_hidden_dims=(128, 64),
         residual_action_scales=None, critic_task_count=1,
         teacher_map_attention=False, observation_config=None, teacher_frozen_terrain=False,
-        student_frozen_terrain=False,
+        student_frozen_terrain=False, critic_label_input=False, critic_random_routing=False,
     ):
         super().__init__()
         if history_length < 1 or sum(observation_dims) != num_one_step_obs:
@@ -178,7 +178,7 @@ class ActorCriticMoECTS(nn.Module):
         self.actor_expert_num = int(actor_expert_num) if actor_type != "mlp" else 0
         self.critic_type = critic_type
         self.critic_expert_num = int(critic_expert_num) if critic_type == "moe" else 0
-        validate_critic_task_count(critic_task_count, critic_type)
+        validate_critic_task_count(critic_task_count, critic_type, critic_label_input, critic_random_routing)
         if critic_type == "task_mlp" and (critic_task_count != 2 or critic_expert_num != 0):
             raise ValueError("task_mlp requires critic_task_count=2 and critic_expert_num=0")
         if actor_type == "task_moe":
@@ -186,6 +186,9 @@ class ActorCriticMoECTS(nn.Module):
                 raise ValueError("task_moe requires two task action heads paired with the task_mlp critic")
             validate_teacher_task_scan(observation_config)
         self.critic_task_count = critic_task_count
+        self.critic_label_input = critic_label_input
+        self.critic_random_routing = critic_random_routing
+        self.requires_platform_mask = critic_task_count == 2 or critic_label_input
         self.teacher_map_attention = teacher_map_attention
         self.teacher_frozen_terrain = teacher_frozen_terrain
         self.student_frozen_terrain = student_frozen_terrain
@@ -245,7 +248,7 @@ class ActorCriticMoECTS(nn.Module):
             self.actor = MLP(latent_dim + num_one_step_obs, num_actions,
                              actor_hidden_dims, activation)
         if critic_type == "moe":
-            self.critic = MoECritic(self.critic_expert_num, latent_dim + num_critic_obs,
+            self.critic = MoECritic(self.critic_expert_num, latent_dim + num_critic_obs + int(critic_label_input),
                                     critic_hidden_dims, activation, critic_task_count)
         elif critic_type == "task_mlp":
             self.critic = TaskMLPCritic(latent_dim + num_critic_obs, critic_hidden_dims, activation)
@@ -358,13 +361,21 @@ class ActorCriticMoECTS(nn.Module):
                 raise ValueError("Three task values require one long task ID per sample, without a platform mask")
         elif task_ids is not None:
             raise ValueError("Explicit task IDs require critic_task_count=3")
+        if self.requires_platform_mask and (
+                not isinstance(platform_mask, torch.Tensor) or platform_mask.dtype != torch.bool
+                or platform_mask.shape != (critic_obs.shape[0],) or platform_mask.device != critic_obs.device):
+            raise ValueError("This critic requires one boolean platform label per sample")
         # The value function cannot train either latent encoder.
         with torch.no_grad():
             if is_teacher:
                 latent = self.teacher_encoder(critic_obs)
             else:
                 latent, _ = self.student_moe_encoder(observations, self.student_height_scan(critic_obs))
-        inputs = torch.cat((latent.detach(), critic_obs), dim=-1)
+        features = (latent.detach(), critic_obs)
+        if self.critic_label_input:
+            # B/E: append the raw bit only after encoding and observation normalization.
+            features += (platform_mask[:, None].to(critic_obs.dtype),)
+        inputs = torch.cat(features, dim=-1)
         if self.critic_type == "moe":
             value, self.critic_gate_weights = self.critic.moe(inputs)
         else:
@@ -376,9 +387,6 @@ class ActorCriticMoECTS(nn.Module):
             # The experiment defines the task order. Gather checks bounds without a GPU round trip.
             return value.gather(1, task_ids[:, None])
         if self.critic_task_count == 2:
-            if (platform_mask is None or platform_mask.dtype != torch.bool
-                    or platform_mask.shape != (value.shape[0],)):
-                raise ValueError("Two task values require one boolean platform label per sample")
             return torch.where(platform_mask[:, None], value[:, 1:2], value[:, :1])
         return value
 

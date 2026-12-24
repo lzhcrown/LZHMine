@@ -96,7 +96,7 @@ class MoECTS:
             num_envs, self.teacher_num_envs, num_transitions_per_env,
             actor_obs_shape, critic_obs_shape, action_shape, self.device,
             collect_temporal_pairs=self.temporal_loss_coef > 0,
-            store_platform_mask=self.actor_critic.critic_task_count == 2,
+            store_platform_mask=self.actor_critic.requires_platform_mask,
             store_task_ids=self.actor_critic.critic_task_count == 3,
         )
 
@@ -125,8 +125,8 @@ class MoECTS:
         for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False)):
             history, privileged = obs[indices], critic_obs[indices]
             labels = platform_mask[indices] if platform_mask is not None else None
-            actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher,
-                                           platform_mask=labels if is_teacher else None)
+            actor_mask = labels if is_teacher and self.actor_critic.actor_type == "task_moe" else None
+            actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher, platform_mask=actor_mask)
             results.append((
                 actions, self.actor_critic.evaluate(history, privileged, is_teacher, labels,
                                                     task_ids=task_ids[indices] if task_ids is not None else None),
@@ -184,8 +184,8 @@ class MoECTS:
             privileged = batch["critic_observations"][selection]
             labels = batch["platform_mask"][selection] if "platform_mask" in batch else None
             task_ids = batch["task_ids"][selection] if "task_ids" in batch else None
-            self.actor_critic.act(obs, privileged, is_teacher=is_teacher,
-                                  platform_mask=labels if is_teacher else None)
+            actor_mask = labels if is_teacher and self.actor_critic.actor_type == "task_moe" else None
+            self.actor_critic.act(obs, privileged, is_teacher=is_teacher, platform_mask=actor_mask)
             results.append((
                 self.actor_critic.get_actions_log_prob(batch["actions"][selection]),
                 self.actor_critic.evaluate(obs, privileged, is_teacher, labels, task_ids=task_ids),

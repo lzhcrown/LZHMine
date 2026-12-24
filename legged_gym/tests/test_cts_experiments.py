@@ -15,7 +15,7 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 from experiments.g12_v1 import maneuver as archived_v1
 from experiments.g12_v2 import genesis as archived_v2
 from experiments.registry import (
-    EXPERIMENT_KEYS, G12_V4_ABLATION_KEYS, LEGACY_EXPERIMENT_KEYS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+    EXPERIMENT_KEYS, G12_V4_ABLATION_KEYS, G12_V12_ABLATION_KEYS, LEGACY_EXPERIMENT_KEYS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     clone_config, configure_experiment, export_path, get_experiment,
 )
 from experiments.common import export_main, inference_experiment_config
@@ -190,6 +190,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
         "g7_v1", "g7_v2", "g7_v3", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
         "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+        "g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual",
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -225,7 +226,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v13_task) is MixedEnv
     specialized_tasks = {native_task, recovery_task, platform_task, mixed_task, stop_task, height_task,
                          single_task, v5_task, v6_task, v7_task, v8_task, v9_task, v10_task, v11_task, v12_task, v13_task}
-    ablation_tasks = {get_experiment(key).TASK_NAME for key in G12_V4_ABLATION_KEYS}
+    ablation_tasks = {get_experiment(key).TASK_NAME for key in (*G12_V4_ABLATION_KEYS, *G12_V12_ABLATION_KEYS)}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
     general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)

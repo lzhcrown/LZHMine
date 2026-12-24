@@ -318,6 +318,27 @@ v4、v10、v11 采用相同的双价值结构。v11 相比 v4 同时改变了常
 
 在 TensorBoard 中查看 `Episode/rew_dog27_supported_stair_progress` 和 `Episode/rew_dog27_stair_stall`。对照 v9 时使用相同种子和训练预算，比较 `Episode/stair_supported_risers`、`Episode/stair_full_flight_rate` 和 `Episode/stair_failure_rate`。这些楼梯指标合并了上楼和下楼回合。
 
+### G12 v12 价值估计对照实验
+
+五组使用相同的 v12 环境、奖励、指令、课程、师生编码器、共享 Actor 和 PPO 配置。地形标签为常规 0（含楼梯）、高台 1（含凹台和凸台）。B、E 在 32 维隐变量和 296 维特权观测拼接后，向 Critic 追加一维真实标签。所有组的部署策略都只接收 232 维历史观测。
+
+| 组别 | 实验 | Critic 输入 → 输出 | 价值头选择 | Critic 参数量 |
+|---|---|---|---|---:|
+| A | [g12_v12_single](experiments/g12_v12_single/config.py) | 328 → 1 | 共享 | 897,680 |
+| B | [g12_v12_label_single](experiments/g12_v12_label_single/config.py) | 329 → 1 | 共享 | 898,704 |
+| C | [g12_v12](experiments/g12_v12/config.py) | 328 → 2 | 真实标签 | 898,712 |
+| D | [g12_v12_random_dual](experiments/g12_v12_random_dual/config.py) | 328 → 2 | 每回合随机标签 | 898,712 |
+| E | [g12_v12_label_dual](experiments/g12_v12_label_dual/config.py) | 329 → 2 | 真实标签 | 899,736 |
+
+D 用独立随机数流为每个新回合抽取价值头。选择第 1 号头的概率取初始化时高台环境占比（约 19%），回合内跨 rollout 保持不变。断点续训时仿真环境整体重置，沿用保存的随机数流重新抽取。查看 TensorBoard 的 `Routing/target_fraction`、`Routing/head1_fraction` 及按师生和真实地形分组的实际比例。五组的奖励和 `Value/ordinary`、`Value/high_platform` 统计始终按真实地形划分。
+
+用相同种子从头训练时，将 `group` 依次设为表中的实验名。每组有独立的 `train.py`、`play.py`、`export.py` 和 `logs/nezha_moe_cts/<实验名>/` 目录。
+
+```bash
+group=g12_v12_label_single
+.venv/bin/python "experiments/$group/train.py" --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
 ### G12 v13 基于 v12 增加轮地接触特权观测
 
 [g12_v13](experiments/g12_v13/config.py) 沿用 v12 的奖励、地形、指令采样、课程和双任务 Critic。所有地形都保留 v12 的前 296 维特权观测，包括 16 维轮地接触力模长历史。新增 20 维按左前、右前、左后、右后排列，每轮三轴按 x、y、z 排列。
