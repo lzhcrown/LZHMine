@@ -19,7 +19,7 @@ def make_env(robot, actual_config_module, monkeypatch):
     monkeypatch.setattr(type(robot), "_init_buffers", lambda self: None)
     monkeypatch.setattr(type(robot), "reset_idx", lambda self, ids: None)
     cls = load_classes(
-        "envs/nezha/nezha_moe_cts_env.py", NezhaRobot=type(robot), torch=torch,
+        "envs/nezha/nezha_moe_cts_env.py", NezhaRobot=type(robot), torch=torch, UNIFIED_PROFILE=obs.UNIFIED_PROFILE,
         gymtorch=SimpleNamespace(unwrap_tensor=lambda value: value),
         CTSObservationHistory=obs.CTSObservationHistory, contact_history_features=obs.contact_history_features,
         normalize_height_command=obs.normalize_height_command, build_proprioception=obs.build_proprioception,
@@ -60,6 +60,28 @@ def make_env(robot, actual_config_module, monkeypatch):
         return e
 
     return make
+
+
+def test_unified_layout_extends_v13_without_changing_its_fields(make_env):
+    old, new = make_env(), make_env("g12_v14")
+    cfg = clone_config(new.cfg)
+    get_experiment("g7_v4").configure_environment(cfg)
+    assert cfg.env.observation_config == new.observation_config
+    assert cfg.env.critic_frame_stack == new.cfg.env.critic_frame_stack == 1
+    assert obs.observation_dimensions(new.observation_config) == (70, 350, 328)
+    for group in ("proprioceptive_terms", "privileged_terms"):
+        assert new.observation_config[group][:-1] == old.observation_config[group]
+        assert new.observation_config[group][-1]["name"] == "applied_target"
+    for e in (old, new):
+        e.dof_vel[:] = torch.arange(16.)
+        e._store_actions(torch.arange(16.).expand_as(e.actions) * 12.)
+        e.compute_observations()
+    torch.testing.assert_close(new.current_obs[:, :58], old.current_obs)
+    torch.testing.assert_close(new.privileged_obs_buf[:, :316], old.privileged_obs_buf)
+    expected = new.actions[:, new.LEG_JOINT_IDS] * .25
+    torch.testing.assert_close(new.current_obs[:, -12:], expected)
+    torch.testing.assert_close(new.privileged_obs_buf[:, -12:], expected)
+    torch.testing.assert_close(new.obs_buf[:, -60:], expected.repeat(1, 5))
 
 
 def test_only_privileged_frame_gains_twenty_wheel_features(make_env):

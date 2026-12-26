@@ -51,20 +51,22 @@ def test_recovery_rejects_traversal_objective():
         parse_args(["--group", "g7_v3"])
 
 
-@pytest.fixture
-def recovery_student(tmp_path):
-    from experiments.g7_v3.config import POLICY, configure_environment
+@pytest.fixture(params=["g7_v3", "g7_v4"])
+def recovery_student(tmp_path, request):
+    from experiments.registry import get_experiment
     from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
 
     cfg = SimpleNamespace(**{k: SimpleNamespace() for k in (
         "env", "asset", "commands", "control", "domain_rand", "init_state", "normalization", "rewards", "terrain",
     )})
     cfg.commands.ranges = SimpleNamespace()
-    configure_environment(cfg)
+    group = get_experiment(request.param)
+    group.configure_environment(cfg)
     schema = cfg.env.observation_config
     policy = ActorCriticMoECTS(
-        **POLICY, num_actor_obs=230, num_critic_obs=256, num_one_step_obs=46, num_actions=12,
-        history_length=5, observation_dims=[3, 3, 12, 12, 4, 12],
+        **group.POLICY, num_actor_obs=cfg.env.num_observations, num_critic_obs=cfg.env.num_privileged_obs,
+        num_one_step_obs=cfg.env.num_one_step_observations, num_actions=12,
+        history_length=5, observation_dims=[t["dim"] for t in schema["proprioceptive_terms"]],
         actor_hidden_dims=[16], critic_hidden_dims=[16], teacher_encoder_hidden_dims=[16],
         student_encoder_hidden_dims=[16],
     ).eval()
@@ -76,7 +78,7 @@ def recovery_student(tmp_path):
         recovery=dict(vars(cfg.recovery), episode_length_s=cfg.env.episode_length_s,
                       leg_limits=[[-.54, .54], [-.155, 2.455], [-2.41, -.79]] * 4),
     )
-    return policy, schema, control, tmp_path / "g7_v3.pt"
+    return policy, schema, control, tmp_path / (group.KEY + ".pt")
 
 
 @pytest.mark.parametrize("saturate", [True, False])
@@ -86,7 +88,8 @@ def test_recovery_export_replays_history_targets_and_damping(recovery_student, s
     from rsl_rl.utils.cts_observations import CTSObservationHistory
 
     policy, schema, control, path = recovery_student
-    policy.actor_normalizer.update(torch.arange(920.).reshape(4, 230) / 100.)
+    width = policy.num_actor_obs
+    policy.actor_normalizer.update(torch.arange(4 * width, dtype=torch.float).reshape(4, width) / 100.)
     if saturate:
         with torch.no_grad():
             experts = policy.actor.moe.experts.experts
@@ -102,6 +105,7 @@ def test_recovery_export_replays_history_targets_and_damping(recovery_student, s
     legs = [i for i in range(16) if i % 4 != 3]
     q0 = torch.tensor(control["default_dof_pos"])
     target = q0[legs]
+    previous = torch.zeros(16)
     gravity, omega = torch.tensor([0., 1., 0.]), torch.tensor([.1, .2, .3])
     lower, upper = torch.tensor(control["recovery"]["leg_limits"]).T
     for age in range(40):
@@ -109,10 +113,17 @@ def test_recovery_export_replays_history_targets_and_damping(recovery_student, s
         q[3::4] = 10. + age
         dq = torch.arange(16.) / 5
         dq[-1] = 70.
-        frame = torch.cat((omega, gravity, q[legs] - q0[legs], dq[legs], dq[3::4], target - q0[legs]))
+        if width == 350:
+            positions = q - q0
+            positions[3::4] = 0.
+            frame = torch.cat((omega * .25, gravity, torch.zeros(3), positions, dq * .05, previous,
+                               torch.tensor([2. / 11.]), target - q0[legs]))
+        else:
+            frame = torch.cat((omega, gravity, q[legs] - q0[legs], dq[legs], dq[3::4], target - q0[legs]))
         with torch.no_grad():
             expected = policy.act_inference(history.update(frame[None]))[0].clamp(-1., 1.)
         actions, torques = runtime.step(omega, gravity, [0.] * 3, q, dq)
+        previous[legs] = actions
         torch.testing.assert_close(history.buffer, runtime.observations.buffer)
         torch.testing.assert_close(actions, expected)
         if age == 0:
@@ -141,7 +152,8 @@ def test_recovery_rejects_missing_or_unsafe_limits(recovery_student):
 
     policy, schema, control, _ = recovery_student
     control["recovery"]["torque_limits"][0] = 151.
-    for expected in ("torque_limits", "matching observation"):
+    missing = "must output 16 actions" if policy.num_actor_obs == 350 else "matching observation"
+    for expected in ("torque_limits", missing):
         exported = CTSStudentExporter(policy, schema, control)
         with pytest.raises(ValueError, match=expected):
             NezhaCTSPolicyRuntime(None, control["default_dof_pos"], control["p_gains"],

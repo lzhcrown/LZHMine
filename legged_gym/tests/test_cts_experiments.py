@@ -17,7 +17,7 @@ from experiments.g12_v2 import genesis as archived_v2
 from experiments.registry import (
     ALL_MOE_EXPERIMENT_KEYS, DEFAULT_EXPERIMENT, EXPERIMENT_KEYS, G12_V12_ABLATION_KEYS,
     G12_V13_ABLATION_KEYS, G12_V13_MOE_GROUPS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
-    clone_config, configure_experiment, export_path, get_experiment,
+    RECOVERY_EXPERIMENT_KEYS, clone_config, configure_experiment, export_path, get_experiment,
 )
 from experiments.common import export_main, inference_experiment_config
 from legged_gym.evaluation.experts import act_with_expert_weights
@@ -39,7 +39,7 @@ EXPECTED_MOE = {
 DUAL_VALUE_GROUPS = ("g12_v4", "g12_v1", "g12_v2", "g12_v12", "g12_v12_random_dual", "g12_v12_label_dual")
 VALUE_CONTROL_GROUPS = (*DUAL_VALUE_GROUPS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
                         "g12_v12_single", "g12_v12_label_single")
-TRAINED_GROUPS = ("g7_v2", *VALUE_CONTROL_GROUPS, *G12_V13_MOE_GROUPS)
+TRAINED_GROUPS = ("g7_v2", *VALUE_CONTROL_GROUPS, *G12_V13_MOE_GROUPS, "g12_v14")
 MANEUVER_THRESHOLDS = dict(
     maneuver_turn_max_speed=.10, maneuver_turn_min_yaw=.20, maneuver_lateral_min_speed=.10,
 )
@@ -119,7 +119,7 @@ def test_registered_courses_keep_moe_structure_and_independent_run_metadata(actu
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
         assert value["policy"]["latent_dim"] == 32
         assert value["policy"]["teacher_encoder_hidden_dims"] == [512, 256]
-        assert value["runner"]["save_interval"] == (100 if key == "g7_v3" else 1000)
+        assert value["runner"]["save_interval"] == (100 if key in RECOVERY_EXPERIMENT_KEYS else 1000)
         assert value["algorithm"]["teacher_env_ratio"] == 0.75
     assert config_dict(cpu_task_registry, base) == initial
 
@@ -182,14 +182,17 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == {
-        "g7_v1", "g7_v2", "g7_v3", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
-        "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+        "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
+        "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", "g12_v14",
+        PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
         "g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual",
         "g12_v13_mlp", "g12_v13_student_moe", "g12_v13_actor_moe", "g12_v13_student_actor_moe",
         "g12_v13_critic_moe", "g12_v13_student_critic_moe", "g12_v13_actor_critic_moe",
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
+    recovery_v4 = get_experiment("g7_v4").TASK_NAME
+    v14_task = get_experiment("g12_v14").TASK_NAME
     platform_task = get_experiment("g12_v1").TASK_NAME
     mixed_task = get_experiment("g12_v2").TASK_NAME
     stop_task = get_experiment("g12_v3").TASK_NAME
@@ -206,6 +209,8 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     v13_task = get_experiment("g12_v13").TASK_NAME
     assert cpu_task_registry.get_task_class(native_task) is NativeEnv
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
+    assert cpu_task_registry.get_task_class(recovery_v4) is RecoveryEnv
+    assert cpu_task_registry.get_task_class(v14_task) is MixedEnv
     assert cpu_task_registry.get_task_class(platform_task) is MixedEnv
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert cpu_task_registry.get_task_class(stop_task) is MixedEnv
@@ -220,7 +225,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v11_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v12_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v13_task) is MixedEnv
-    specialized_tasks = {native_task, recovery_task, platform_task, mixed_task, stop_task, height_task,
+    specialized_tasks = {native_task, recovery_task, recovery_v4, v14_task, platform_task, mixed_task, stop_task, height_task,
                          single_task, v5_task, v6_task, v7_task, v8_task, v9_task, v10_task, v11_task, v12_task, v13_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in (*G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS)}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
@@ -469,9 +474,9 @@ def training_args():
     )
 
 
+@pytest.mark.parametrize("key", RECOVERY_EXPERIMENT_KEYS)
 def test_recovery_training_logs_actual_falls_and_exports_student(
-        tmp_path, actual_config_module, monkeypatch):
-    key = "g7_v3"
+        tmp_path, actual_config_module, monkeypatch, key):
     experiment = get_experiment(key)
     with pytest.raises(ValueError, match="Dog27 Recovery"):
         inference_experiment_config(key, {"train_config": {"runner": {"experiment_key": key}}})
@@ -749,24 +754,26 @@ def experiment_checkpoints(tmp_path_factory):
         get_experiment("g12_v4").configure_environment(mixed_cfg)
         v13_cfg = clone_config(module.NezhaMoECTSCfg())
         get_experiment("g12_v13").configure_environment(v13_cfg)
+        v14_cfg = clone_config(module.NezhaMoECTSCfg())
+        get_experiment("g12_v14").configure_environment(v14_cfg)
         v13_policy_defaults = vars(clone_config(module.NezhaMoECTSCfgPPO().policy))
 
     class MixedVectorEnv(FakeVectorEnv):
-        num_one_step_obs = mixed_cfg.env.num_one_step_observations
-        num_obs = mixed_cfg.env.num_observations
-        num_privileged_obs = mixed_cfg.env.num_privileged_obs
+        env_cfg = mixed_cfg.env
 
         def __init__(self):
+            self.num_one_step_obs = self.env_cfg.num_one_step_observations
+            self.num_obs = self.env_cfg.num_observations
+            self.num_privileged_obs = self.env_cfg.num_privileged_obs
             super().__init__()
-            self.observation_config = mixed_cfg.env.observation_config
+            self.observation_config = self.env_cfg.observation_config
             self.high_platform_mask = torch.arange(self.num_envs) % 2 == 0
 
     class V13VectorEnv(MixedVectorEnv):
-        num_privileged_obs = v13_cfg.env.num_privileged_obs
+        env_cfg = v13_cfg.env
 
-        def __init__(self):
-            super().__init__()
-            self.observation_config = v13_cfg.env.observation_config
+    class V14VectorEnv(MixedVectorEnv):
+        env_cfg = v14_cfg.env
 
     result = {}
     specifications = {key: get_experiment(key).POLICY for key in TRAINED_GROUPS}
@@ -785,7 +792,9 @@ def experiment_checkpoints(tmp_path_factory):
             run_name="original_" + label,
             wandb_tags=["saved-checkpoint", label], wandb_notes="Prior run metadata",
         )
-        if key in G12_V13_MOE_GROUPS:
+        if key == "g12_v14":
+            env = V14VectorEnv()
+        elif key in G12_V13_MOE_GROUPS:
             env = V13VectorEnv()
         else:
             env = MixedVectorEnv() if key in VALUE_CONTROL_GROUPS else FakeVectorEnv()
@@ -846,7 +855,7 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
     checkpoint = cts_checkpoint.load_cts_checkpoint(path)
     expected = expected_structure(key)
     assert {field: checkpoint["policy_config"][field] for field in STRUCTURE_FIELDS} == expected
-    dual_value = key in DUAL_VALUE_GROUPS or key in G12_V13_MOE_GROUPS
+    dual_value = key in DUAL_VALUE_GROUPS or key in G12_V13_MOE_GROUPS or key == "g12_v14"
     assert checkpoint["policy_config"]["critic_task_count"] == (2 if dual_value else 1)
     if key in G12_V13_MOE_GROUPS:
         assert (original.env.num_obs, original.env.num_privileged_obs) == (232, 316)
@@ -876,7 +885,7 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
     events = EventAccumulator(restored.log_dir).Reload()
     tags = events.Tags()["scalars"]
     assert "Loss/mean_latent_loss" in tags
-    if key in VALUE_CONTROL_GROUPS or key in G12_V13_MOE_GROUPS:
+    if key in VALUE_CONTROL_GROUPS or key in G12_V13_MOE_GROUPS or key == "g12_v14":
         for task in ("ordinary", "high_platform"):
             assert events.Scalars(f"Value/{task}/samples")[-1].value > 0
     for prefix, count in (
@@ -938,11 +947,15 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
     for step in range(3):
         if step == 2:
             runtime.reset()
+        if key == "g12_v14":
+            expected_target = runtime.previous_actions.reshape(4, 4)[:, :3].flatten() * .25
         actions, torques = runtime.step(
             [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.5, 0.0, 0.0],
             [0.0] * 16, [0.1 * step] * 16,
         )
         assert actions.shape == torques.shape == (16,)
+        if key == "g12_v14":
+            torch.testing.assert_close(runtime.observations.buffer[0, -1, -12:], expected_target)
         assert torch.isfinite(actions).all() and torch.isfinite(torques).all()
         assert runtime.expert_probabilities().shape == (expected["expert_num"],)
     for type_field, count_field in (

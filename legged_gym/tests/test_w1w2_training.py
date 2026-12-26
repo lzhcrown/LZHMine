@@ -19,7 +19,7 @@ from test_platform_rewards import robot
 def env(robot, actual_config_module):
     base_cls = type(robot).__base__
     cts_cls = load_classes(
-        "envs/nezha/nezha_moe_cts_env.py", NezhaRobot=type(robot), torch=torch,
+        "envs/nezha/nezha_moe_cts_env.py", NezhaRobot=type(robot), torch=torch, UNIFIED_PROFILE=obs.UNIFIED_PROFILE,
         contact_history_features=obs.contact_history_features, normalize_height_command=obs.normalize_height_command,
         build_privileged_observations=obs.build_privileged_observations, build_proprioception=obs.build_proprioception,
     )["NezhaMoECTSEnv"]

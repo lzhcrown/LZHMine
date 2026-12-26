@@ -50,7 +50,7 @@ from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V
                                   PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
                                   PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
                                   PLATFORM_V10_EXPERIMENT, PLATFORM_V11_EXPERIMENT, PLATFORM_V12_EXPERIMENT,
-                                  PLATFORM_V13_EXPERIMENT, clone_config,
+                                  PLATFORM_V13_EXPERIMENT, PLATFORM_V14_EXPERIMENT, clone_config,
                                   validate_experiment_revision)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
@@ -363,7 +363,7 @@ class TaskRegistry:
                 PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
                 PLATFORM_V6_EXPERIMENT, PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
                 PLATFORM_V10_EXPERIMENT, PLATFORM_V11_EXPERIMENT, PLATFORM_V12_EXPERIMENT, PLATFORM_V13_EXPERIMENT,
-                *G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS),
+                PLATFORM_V14_EXPERIMENT, *G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

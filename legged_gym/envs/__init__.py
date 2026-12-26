@@ -6,12 +6,13 @@ from legged_gym.envs.nezha.w1w2_env import W1W2NezhaEnv
 from legged_gym.envs.nezha.mixed_course_env import MixedCourseNezhaEnv
 from legged_gym.envs.nezha.recovery_env import NezhaRecoveryEnv
 from legged_gym.utils.task_registry import task_registry
-from experiments.registry import (EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V3_EXPERIMENT,
-                                  MIXED_COURSE_EXPERIMENT_KEYS,
+from experiments.registry import (EXPERIMENT_KEYS, G7_V1_EXPERIMENT,
+                                  MIXED_COURSE_EXPERIMENT_KEYS, RECOVERY_EXPERIMENT_KEYS,
                                   clone_config, configure_experiment, get_experiment)
 
 
-_env_classes = {G7_V1_EXPERIMENT: W1W2NezhaEnv, G7_V3_EXPERIMENT: NezhaRecoveryEnv,
+_env_classes = {G7_V1_EXPERIMENT: W1W2NezhaEnv,
+                **dict.fromkeys(RECOVERY_EXPERIMENT_KEYS, NezhaRecoveryEnv),
                 **dict.fromkeys(MIXED_COURSE_EXPERIMENT_KEYS, MixedCourseNezhaEnv)}
 for _key in EXPERIMENT_KEYS:
     _experiment = get_experiment(_key)

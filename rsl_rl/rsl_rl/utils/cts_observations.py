@@ -11,6 +11,7 @@ import torch
 
 
 _SKILL_ID_TERM = {"name": "skill_id", "dim": 1, "scale": 1.0, "noise": 0.0, "clip": [0.0, 1.0]}
+UNIFIED_PROFILE = "nezha_locomotion_recovery_v1"
 
 
 def default_observation_config(history_length=4, wheel_indices=None):
@@ -129,6 +130,19 @@ def add_privileged_wheel_contacts(config):
         {"name": "wheel_contact", "dim": 4, "scale": 1.0, "noise": 0.0, "clip": [0.0, 1.0]},
         {"name": "wheel_contact_forces", "dim": 12, "scale": 1.0, "noise": 0.0, "clip": [-100.0, 100.0]},
     ])
+    return validate_observation_config(config)
+
+
+def unified_observation_config():
+    """G12 v13 fields plus the last issued 12 leg targets, for both control modes."""
+    config = default_observation_config(history_length=5)
+    config["observation_profile"] = UNIFIED_PROFILE
+    config["height_command"] = {"range_m": [0.40, 0.62], "default_m": 0.53}
+    for group in ("proprioceptive_terms", "privileged_terms"):
+        config[group].append({"name": "height_command", "dim": 1, "scale": 1., "noise": 0., "clip": [-1., 1.]})
+    config = add_privileged_wheel_contacts(config)
+    for group in ("proprioceptive_terms", "privileged_terms"):
+        config[group].append({"name": "applied_target", "dim": 12, "scale": 1., "noise": 0., "clip": [-100., 100.]})
     return validate_observation_config(config)
 
 

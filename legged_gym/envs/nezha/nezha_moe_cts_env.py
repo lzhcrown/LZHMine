@@ -10,6 +10,7 @@ from legged_gym.envs.nezha.nezha_robot import NezhaRobot
 from rsl_rl.modules.teacher_map_attention import height_grid_xy, validate_height_grid
 from rsl_rl.utils.cts_observations import (
     CTSObservationHistory,
+    UNIFIED_PROFILE,
     build_privileged_observations,
     build_proprioception,
     contact_history_features,
@@ -211,6 +212,11 @@ class NezhaMoECTSEnv(NezhaRobot):
         self.measured_heights = self._get_heights()
         self.base_height = (self.root_states[:, 2:3] - self.measured_heights).mean(dim=-1)
 
+    def _applied_leg_target(self):
+        """Issued leg target relative to the default pose, before transport delay."""
+        # _store_actions already clips requests and reset_idx clears them.
+        return self.actions[:, self.LEG_JOINT_IDS] * self.cfg.control.action_scale
+
     def _raw_observations(self):
         raw = {
             "base_lin_vel": self.base_lin_vel,
@@ -234,6 +240,8 @@ class NezhaMoECTSEnv(NezhaRobot):
             )
         if "height_command" in self.observation_config:
             raw["height_command"] = normalize_height_command(self.commands[:, 4:5], self.observation_config)
+        if self.observation_config.get("observation_profile") == UNIFIED_PROFILE:
+            raw["applied_target"] = self._applied_leg_target()
         if self.uses_skill_id:
             raw["skill_id"] = self.high_platform_mask[:, None].to(dtype=self.dof_pos.dtype)
         return raw

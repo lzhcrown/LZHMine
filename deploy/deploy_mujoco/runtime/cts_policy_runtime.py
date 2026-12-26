@@ -5,10 +5,12 @@ from typing import Sequence, Tuple
 
 import torch
 
-from rsl_rl.utils.cts_observations import CTSObservationHistory, build_proprioception, normalize_height_command
+from rsl_rl.utils.cts_observations import (
+    CTSObservationHistory, UNIFIED_PROFILE, build_proprioception, normalize_height_command,
+)
 from rsl_rl.utils.cts_checkpoint import normalize_policy_config, validate_checkpoint_policy
 from rsl_rl.utils.recovery_observations import (
-    LEG_INDICES, RECOVERY_PROFILE, WHEEL_INDICES, recovery_proprioceptive_signals, recovery_target,
+    LEG_INDICES, RECOVERY_PROFILE, WHEEL_INDICES, expand_leg_actions, recovery_proprioceptive_signals, recovery_target,
 )
 
 NUM_DOFS = 16
@@ -17,9 +19,9 @@ NUM_DOFS = 16
 class NezhaCTSPolicyRuntime:
     """Keep history outside TorchScript and reuse Nezha's hybrid torque law.
 
-    Observation preprocessing is read from the exported model. In particular,
-    the locomotion policy masks wheel angles and the recovery policy omits
-    them. Both policies retain measured wheel velocities.
+    Observation preprocessing is read from the exported model. Unified
+    policies mask wheel angles and retain measured wheel velocities in
+    both control modes. Legacy recovery policies omit wheel angles.
     """
 
     def __init__(
@@ -49,8 +51,10 @@ class NezhaCTSPolicyRuntime:
         self.observation_config = json.loads(self.policy.get_observation_config_json())
         self.control_config = json.loads(self.policy.get_control_config_json())
         self.recovery = self.control_config.get("recovery")
-        if (self.recovery is not None) != (self.observation_config.get("observation_profile") == RECOVERY_PROFILE):
-            raise ValueError("Recovery requires matching observation and control metadata from the new g7_v3")
+        profile = self.observation_config.get("observation_profile")
+        self.unified = profile == UNIFIED_PROFILE
+        if not self.unified and (self.recovery is not None) != (profile == RECOVERY_PROFILE):
+            raise ValueError("Recovery requires matching observation and control metadata")
         self.num_actions = 12 if self.recovery is not None else NUM_DOFS
         if hasattr(self.policy, "get_num_actions") and self.policy.get_num_actions() != self.num_actions:
             raise ValueError(f"Exported policy must output {self.num_actions} actions for its control profile")
@@ -238,7 +242,7 @@ class NezhaCTSPolicyRuntime:
             if tensor.shape != (width,):
                 raise ValueError("Runtime input has shape {}; expected [{}]".format(tuple(tensor.shape), width))
         angular, gravity, command, position, velocity = tensors
-        if self.recovery is not None:
+        if self.recovery is not None and not self.unified:
             raw = recovery_proprioceptive_signals(
                 angular, gravity, position, velocity, self.default_dof_pos, self.safe_target,
             )
@@ -251,6 +255,15 @@ class NezhaCTSPolicyRuntime:
             "joint_vel": velocity.unsqueeze(0),
             "actions": self.previous_actions.unsqueeze(0),
         }
+        if self.unified:
+            if self.recovery is not None:
+                raw["velocity_commands"] = torch.zeros_like(raw["velocity_commands"])
+                height_command = None  # Always use the fixed training clearance during recovery.
+                raw["actions"] = expand_leg_actions(raw["actions"])
+                target = self.safe_target - self._leg_default
+            else:
+                target = self.previous_actions[..., LEG_INDICES] * self.action_scale
+            raw["applied_target"] = target.unsqueeze(0)
         if "height_command" in self.observation_config:
             spec = self.observation_config["height_command"]
             height = spec["default_m"] if height_command is None else float(height_command)

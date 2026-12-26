@@ -12,6 +12,12 @@ WHEEL_INDICES = (3, 7, 11, 15)
 LEG_INDICES = tuple(i for i in range(16) if i not in WHEEL_INDICES)
 
 
+def expand_leg_actions(actions):
+    """Insert a zero after each leg's three commands for the passive wheel."""
+    legs = actions.unflatten(-1, (4, 3))
+    return torch.nn.functional.pad(legs, (0, 1)).flatten(-2)
+
+
 def recovery_observation_config():
     def term(name, dim, noise=0.0):
         return dict(name=name, dim=dim, scale=1.0, noise=noise, clip=[-1.e6, 1.e6])

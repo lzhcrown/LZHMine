@@ -17,6 +17,7 @@ from legged_gym.evaluation.patch_env import PatchEvaluationEnv, project_wheel_cy
 from legged_gym.evaluation.patch_terrain import PatchEvaluationTerrain
 from legged_gym.evaluation.env import EvaluationEnv
 from legged_gym.evaluation.metrics import VectorEpisodeMetrics
+from legged_gym.evaluation.w1w2_env import W1W2PatchEvaluationEnv
 
 def bare_env(n=4, quota=1):
     env = EvaluationEnv.__new__(EvaluationEnv)
@@ -140,6 +141,18 @@ def advance(env, x, y=None):
 
 
 class PatchEvaluationEnvTests(unittest.TestCase):
+    def test_dog27_patch_evaluation_omits_training_only_reward_methods(self):
+        env = W1W2PatchEvaluationEnv.__new__(W1W2PatchEvaluationEnv)
+        env.cfg = NS(rewards=NS(dog27={"curriculum_tracking_scale": 2.}))
+        env.num_envs, env.device, env.dt = 2, "cpu", .02
+        env.reward_scales = {"action_rate_l2": -.1}
+        env.platform_scales, env.wf_curriculum = {}, None
+        env.rew_buf = torch.ones(2)
+        env._prepare_reward_function()
+        env.compute_reward()
+        self.assertEqual(env.reward_names, [])
+        self.assertFalse(env.rew_buf.any())
+
     def test_angle_trace_records_approach_and_terminal_state_before_reset(self):
         env = patch_env()
         ids = torch.tensor([0])

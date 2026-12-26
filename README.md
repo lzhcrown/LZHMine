@@ -106,6 +106,47 @@ tensorboard --logdir logs/nezha_moe_cts/g7_v3/
 
 TensorBoard 的 `Recovery/recovered` 按所有已完成回合的末帧统计 Dog27 恢复率，含初始接近直立的样本。可用 `student_recovered`、`teacher_recovered` 和 `flat_recovered`、`stairs_recovered`、`slope_recovered` 分组查看。`Recovery/student_fallen_success_rate` 另按接管时确实倒地的学生回合统计，要求最后连续 1 s 满足 Nezha 的净高、倾角、关节误差、接触和速度阈值。这一额外指标不参与奖励，在斜坡上仍按重力方向判断倾角。Isaac Gym 回放支持 `mixed`、`flat`、`stairs`、`slope`，少于三个环境时混合回放逐回合轮换地形。MuJoCo 恢复回放使用平地。
 
+### G7 v4 和 G12 v14 统一观测对照实验
+
+[g7_v4](experiments/g7_v4/config.py) 单独训练摔倒恢复，[g12_v14](experiments/g12_v14/config.py) 训练常规地形、楼梯和高台。两者读取[同一份观测定义](rsl_rl/rsl_rl/utils/cts_observations.py)，分别沿用 `g7_v3` 和 `g12_v13` 的奖励、控制、地形、域随机化和优化器设置。两次训练独立保存参数。
+
+| 输入 | 两个实验的统一定义 |
+|---|---|
+| 学生每帧 70 维 | 机身角速度 3、投影重力 3、速度指令 3、相对关节角 16、关节速度 16、上一步动作 16、目标净高 1、上次下发的腿部目标角相对参考角的偏差 12 |
+| 学生历史 350 维 | 每个观测项按从旧到新排列 5 帧。重置时用首帧填满该环境的历史。 |
+| 教师和 Critic 单帧 328 维 | 保留 v13 的 316 维特权观测，末尾追加同一组 12 维腿部目标偏差。沿用 v13 的 187 点高度扫描、三次物理子步接触力历史和当前轮地接触特征。 |
+
+两组速度均按 FL、FR、RL、RR 排列，每腿依次为髋、大腿、小腿、轮。轮子位置列固定为零，轮速保留在从零计数的 3、7、11、15 列。两组学生均使用 v13 的逐项噪声、裁剪和缩放。关节速度训练噪声幅度为 2 rad/s，裁剪到 ±100 rad/s 后乘 0.05。特权观测不加噪。网络内部保留原实验的设置，只有恢复策略使用运行统计归一化，训练时学生的腿部位置还保留原编码器偏置随机化。
+
+恢复任务速度指令为零，净高指令固定为 0.53 m。12 个腿动作填入 16 维动作历史，四个轮动作槽填零。恢复的目标偏差取限速后的目标减参考角，运动的目标偏差取裁剪后的腿动作乘 0.25。两者都记录随机传输延迟之前的下发目标。恢复仍输出 12 个腿动作并对轮子施加被动阻尼，运动仍输出 16 个轮腿动作。
+
+两份原始基线检查点均使用 4096 个环境、种子 10 和 20000 轮。新实验默认对齐这一预算。输入形状变化后，两组均从头训练。
+
+```bash
+.venv/bin/python experiments/g7_v4/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+.venv/bin/python experiments/g12_v14/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+```
+
+训练完成后，用相同种子和相同轮次分别对照。恢复组按实际倒地的回合统计成功率、各地形成功率和站稳用时。运动组按地形比较通过率、摔倒、超时和速度跟踪误差。下方示例每组恢复 192 回合，每种运动地形 100 回合。评测结果写入新的时间戳目录。
+
+```bash
+out="evaluations/unified_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$out"
+for group in g7_v3 g7_v4
+do
+  .venv/bin/python "experiments/$group/play.py" --headless --no_export --checkpoint 20000 \
+    --seed 10 --terrain mixed --play_num_envs 24 --recovery_episodes 8 --recovery_csv "$out/$group.csv"
+done
+for group in g12_v13 g12_v14
+do
+  .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py --group "$group" --checkpoint 20000 \
+    --seed 10 --speed 0.8 --envs-per-terrain 10 --episodes-per-terrain 100 \
+    --terrain-types flat,stairs_convex_30cm,platform_100cm --output-dir "$out/$group"
+done
+```
+
+如果同组有多份同轮次模型，回放用 `--checkpoint_path`、固定地形评测用 `--checkpoint-path` 指定具体的 `model_20000.pt`。需要导出时运行所属实验的 `export.py --checkpoint <模型路径>`。策略输入已改为 350 维，沿用旧观测布局的外部部署程序需要同步适配。
+
 ### G12 v1 和 v2 的机身净高对照
 
 | 实验 | 直接基线 | 常规地形（含上下楼梯）的变化 | 楼梯额外两项 |

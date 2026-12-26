@@ -8,8 +8,8 @@ from isaacgym import gymtorch
 from legged_gym.envs.nezha.nezha_moe_cts_env import NezhaMoECTSEnv
 from legged_gym.envs.nezha.recovery_rewards import RecoveryRewardsMixin
 from legged_gym.terrains.recovery_terrain import RecoverySpawn
-from rsl_rl.utils.cts_observations import build_privileged_observations, build_proprioception
-from rsl_rl.utils.recovery_observations import recovery_proprioceptive_signals, recovery_target
+from rsl_rl.utils.cts_observations import UNIFIED_PROFILE, build_privileged_observations, build_proprioception
+from rsl_rl.utils.recovery_observations import expand_leg_actions, recovery_proprioceptive_signals, recovery_target
 
 
 class NezhaRecoveryEnv(RecoveryRewardsMixin, NezhaMoECTSEnv):
@@ -39,6 +39,7 @@ class NezhaRecoveryEnv(RecoveryRewardsMixin, NezhaMoECTSEnv):
 
     def _init_buffers(self):
         super()._init_buffers()
+        self._unified_observations = self.observation_config.get("observation_profile") == UNIFIED_PROFILE
         expected = [f"{leg}_{joint}_joint" for leg in ("FL", "FR", "RL", "RR")
                     for joint in ("hip", "thigh", "calf", "foot")]
         if list(self.dof_names) != expected or self.num_actions != 12:
@@ -91,6 +92,8 @@ class NezhaRecoveryEnv(RecoveryRewardsMixin, NezhaMoECTSEnv):
 
     def _resample_commands(self, env_ids):
         self.commands[env_ids] = 0.
+        if self._unified_observations:
+            self.commands[env_ids, 4] = self.observation_config["height_command"]["default_m"]
 
     def _reset_root_states(self, env_ids):
         self.root_states[env_ids, :7] = self.release.sample(
@@ -131,7 +134,16 @@ class NezhaRecoveryEnv(RecoveryRewardsMixin, NezhaMoECTSEnv):
         self.wheel_contact.copy_(force.norm(dim=-1) > 0.)
         self.feet_air_time.add_(self.cfg.sim.dt).masked_fill_(self.wheel_contact, 0.)
 
+    def _applied_leg_target(self):
+        # The issued, rate-limited target, before the randomized actuator delay.
+        return self.safe_target - self.leg_reference
+
     def _raw_observations(self):
+        if self._unified_observations:
+            raw = super()._raw_observations()
+            # Passive wheels have no policy command, but their measured speeds remain observable.
+            raw["actions"] = expand_leg_actions(self.actions)
+            return raw
         raw = recovery_proprioceptive_signals(
             self.base_ang_vel, self.projected_gravity, self.dof_pos, self.dof_vel,
             self.default_dof_pos, self.safe_target)
@@ -149,7 +161,11 @@ class NezhaRecoveryEnv(RecoveryRewardsMixin, NezhaMoECTSEnv):
     def compute_observations(self):
         raw = self._raw_observations()
         self.privileged_obs_buf.copy_(build_privileged_observations(raw, self.observation_config))
-        raw["leg_pos_rel"] = raw["leg_pos_rel"] + self.encoder_bias
+        # Training-time leg encoder bias belongs only to the student's position measurements.
+        if self._unified_observations:
+            raw["joint_pos"][:, self.LEG_JOINT_IDS] += self.encoder_bias
+        else:
+            raw["leg_pos_rel"] = raw["leg_pos_rel"] + self.encoder_bias
         self.current_obs.copy_(build_proprioception(
             raw, self.observation_config, add_noise=self.add_noise, noise_level=self.cfg.noise.noise_level))
         self.obs_buf.copy_(self.observation_history.update(self.current_obs))

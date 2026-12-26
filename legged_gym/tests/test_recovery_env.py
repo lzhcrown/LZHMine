@@ -8,12 +8,13 @@ import numpy as np
 import pytest
 import torch
 
-from experiments.g7_v3.config import configure_environment
+from experiments.registry import get_experiment
 from legged_gym.terrains.recovery_terrain import RecoverySpawn, RecoveryTerrain
 from rsl_rl.utils.cts_observations import (
-    CTSObservationHistory, build_privileged_observations, build_proprioception, extract_current_observation,
+    CTSObservationHistory, UNIFIED_PROFILE, build_privileged_observations, build_proprioception,
+    contact_history_features, extract_current_observation, normalize_height_command, observation_term_slice,
 )
-from rsl_rl.utils.recovery_observations import recovery_proprioceptive_signals, recovery_target
+from rsl_rl.utils.recovery_observations import expand_leg_actions, recovery_proprioceptive_signals, recovery_target
 from rsl_rl.utils.wf_curriculum import configure_wf_timing, is_wf_profile
 from test_cts_experiments import load_config_module
 from test_dreamwaq_cts_training_rules import load_classes
@@ -36,20 +37,24 @@ def env(robot, monkeypatch, request):
                 torch_rand_float=lambda lo, hi, size, device: torch.empty(size, device=device).uniform_(lo, hi))
     cts = load_classes("envs/nezha/nezha_moe_cts_env.py", NezhaRobot=type(robot),
                        torch=torch, gymtorch=gymtorch, quat_rotate_inverse=inverse,
+                       UNIFIED_PROFILE=UNIFIED_PROFILE, contact_history_features=contact_history_features,
+                       normalize_height_command=normalize_height_command,
                        CTSObservationHistory=CTSObservationHistory,
                        build_privileged_observations=build_privileged_observations)["NezhaMoECTSEnv"]
     rewards = load_classes("envs/nezha/recovery_rewards.py", math=math, torch=torch)["RecoveryRewardsMixin"]
     cls = load_classes("envs/nezha/recovery_env.py", NezhaMoECTSEnv=cts, RecoveryRewardsMixin=rewards,
                        torch=torch, gymtorch=gymtorch, math=math, RecoverySpawn=RecoverySpawn,
+                       UNIFIED_PROFILE=UNIFIED_PROFILE, expand_leg_actions=expand_leg_actions,
                        build_privileged_observations=build_privileged_observations,
                        build_proprioception=build_proprioception, recovery_target=recovery_target,
                        recovery_proprioceptive_signals=recovery_proprioceptive_signals)["NezhaRecoveryEnv"]
     env = cls.__new__(cls)
-    env.num_envs, env.device = getattr(request, "param", 3), "cpu"
+    env.num_envs, key = getattr(request, "param", (3, "g7_v3"))
+    env.device, env.uses_skill_id = "cpu", False
     env.root_states = torch.zeros(env.num_envs, 13)
     env.root_states[:, 6] = 1.
     cfg = load_config_module(monkeypatch).NezhaMoECTSCfg()
-    configure_environment(cfg)
+    get_experiment(key).configure_environment(cfg)
     cfg.noise.add_noise = False
     for key in dir(cfg.domain_rand):
         if key.startswith("randomize_") or key == "delay":
@@ -95,6 +100,40 @@ def env(robot, monkeypatch, request):
     env._prepare_reward_function()
     env.reset()
     return env
+
+
+@pytest.mark.parametrize("env", [(3, "g7_v4")], indirect=True)
+def test_unified_recovery_keeps_wheel_rates_and_separates_commands_from_targets(env):
+    schema = env.observation_config
+    assert env.obs_buf.shape == (3, 350) and env.privileged_obs_buf.shape == (3, 328)
+    assert not env.commands[:, :3].any() and env.commands[:, 4].eq(.53).all()
+    env.episode_length_buf[:] = torch.tensor([399, 20, 20])
+    env.encoder_bias.fill_(.01)
+    env.dof_vel[:] = torch.arange(16.)
+    env.dof_pos[:, 3::4] = 123.
+    actions = torch.linspace(.6, 1., 12).expand(3, 12)
+    history, priv, _, _, _, ids, terminal = env.step(actions)
+    assert ids.tolist() == [0]
+    frame = extract_current_observation(history, 5, [term["dim"] for term in schema["proprioceptive_terms"]])
+    torch.testing.assert_close(frame, env.current_obs)
+    expected_actions = torch.zeros(16)
+    expected_actions[env.LEG_JOINT_IDS] = actions[1]
+    for data, terms in ((frame, "proprioceptive_terms"), (priv, "privileged_terms")):
+        def field(name):
+            return data[:, observation_term_slice(schema[terms], name)]
+        assert not field("velocity_commands").any()
+        torch.testing.assert_close(field("height_command"), torch.full((3, 1), 2. / 11.))
+        assert not field("joint_pos")[:, 3::4].any()
+        bias = .01 if terms == "proprioceptive_terms" else 0.
+        torch.testing.assert_close(field("joint_pos")[1, env.LEG_JOINT_IDS], torch.full((12,), bias))
+        torch.testing.assert_close(field("joint_vel")[1], torch.arange(16.) * .05)
+        torch.testing.assert_close(field("actions")[1], expected_actions)
+        torch.testing.assert_close(field("applied_target")[1], torch.full((12,), .05))
+        assert not field("actions")[0].any() and not field("applied_target")[0].any()
+    assert not history[0, -60:].any()
+    torch.testing.assert_close(terminal[0, -12:], torch.full((12,), .05))
+    torch.testing.assert_close(terminal[0, observation_term_slice(schema["privileged_terms"], "actions")],
+                               expected_actions)
 
 
 def test_reset_history_and_partial_timeout(env):
@@ -184,7 +223,7 @@ def test_classification_and_hold_exclude_upright_and_late_refall(env):
     assert outcomes["success"].tolist() == [True, False, False]
 
 
-@pytest.mark.parametrize("env", [1], indirect=True)
+@pytest.mark.parametrize("env", [(1, "g7_v3")], indirect=True)
 def test_single_slot_mixed_play_cycles_and_logs_completed_terrain(env):
     for previous, following in [(0, 1), (1, 2), (2, 0)]:
         env.episode_length_buf.fill_(399)
