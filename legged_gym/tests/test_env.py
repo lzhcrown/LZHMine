@@ -43,7 +43,7 @@ def run_env_smoke(args):
     from rsl_rl.utils.cts_observations import extract_current_observation
 
     # This smoke test exercises the WF observation and physics contract.
-    args.task = "nezha_cts_g7_all_moe"
+    args.task = "nezha_cts_g7_v2"
     args.resume = False
     args.headless = True
     args.num_envs = min(args.num_envs or 16, 16)

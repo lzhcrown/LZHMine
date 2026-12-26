@@ -1,6 +1,6 @@
 """Nezha G7 MoE trained on the W1W2 supported-stair curriculum."""
 
-from experiments.g7_all_moe.config import POLICY
+from experiments.moe_policy import POLICY
 from legged_gym.terrains.w1w2 import configure_terrain
 from legged_gym.terrains.w1w2_rewards import configure_rewards
 

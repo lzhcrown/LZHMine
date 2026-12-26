@@ -13,7 +13,7 @@ from legged_gym.scripts.validate_evaluation_capture import validate
 def capture_data():
     terrains = ["flat", "slope"]
     metadata = dict(
-        status="complete", group="g0_mlp", checkpoint="/synthetic/model_20000.pt",
+        status="complete", group="g12_v12", checkpoint="/synthetic/model_20000.pt",
         recorded_attempts=1000,
         protocol=dict(terrain_types=terrains, envs_per_terrain=20,
                       episodes_per_env=25, episodes_per_terrain=500,
@@ -121,7 +121,7 @@ def test_mislabeled_trial_index_is_rejected(capture_data, field, value):
 
 def test_repeated_capture_gets_distinct_trial_ids():
     with TemporaryDirectory() as first, TemporaryDirectory() as second:
-        row = dict(task='g7_all_moe', terrain='slope', env_id=0, episode_index=0)
+        row = dict(task='g12_v12', terrain='slope', env_id=0, episode_index=0)
         from legged_gym.evaluation.metrics import trial_id_for
         with CsvEvaluationWriter(first) as one, CsvEvaluationWriter(second) as two:
             assert trial_id_for(one.run_id, row) != trial_id_for(two.run_id, row)

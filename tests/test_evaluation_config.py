@@ -6,8 +6,9 @@ import tempfile
 import pytest
 
 from experiments.common import inference_experiment_config
-from experiments.registry import EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, get_experiment, validate_experiment_revision
-from legged_gym.evaluation.config import parse_args, resolve_checkpoint, configure_evaluation, protocol_dict
+from experiments.registry import (EXPERIMENT_KEYS, G12_V13_ABLATION_KEYS, RECOVERY_EXPERIMENT_KEYS,
+                                  get_experiment, validate_experiment_revision)
+from legged_gym.evaluation.config import parse_args, resolve_checkpoint, configure_evaluation, protocol_dict, selected_groups
 
 
 def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
@@ -36,6 +37,7 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
     ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
     ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000), ('g12_v12', 20000),
     ('g12_v13', 20000),
+    *((key, 20000) for key in G12_V13_ABLATION_KEYS),
 ])
 def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
     path = tmp_path / group / f'model_{iteration}.pt'
@@ -124,7 +126,7 @@ def test_evaluation_overrides_do_not_mutate_training_snapshot():
         commands=NS(curriculum=True, heading_command=True, curriculum_profile='legbot_wf', ranges=NS()),
         terrain=NS(generator_profile='legbot_wf', curriculum=True), sim=NS(physx=NS()))
     args = parse_args(['--envs-per-terrain', '2', '--speed', '-1'])
-    result = configure_evaluation(cfg, args, 'g0_mlp', Path('/tmp/model_20000.pt'))
+    result = configure_evaluation(cfg, args, 'g12_v12', Path('/tmp/model_20000.pt'))
     assert result.env.num_envs == 20
     assert result.evaluation.episodes_per_env == 250
     assert result.evaluation.command_vx == -1.
@@ -144,16 +146,16 @@ def test_evaluation_overrides_do_not_mutate_training_snapshot():
 @pytest.mark.parametrize('arguments', [
     ['--speed', 'nan'], ['--speed', '0'], ['--max-seconds', 'inf'], ['--max-seconds', '30.01'],
     ['--envs-per-terrain', '0'], ['--spawn-xy-jitter', '.06'],
-    ['--terrain-types', 'flat,flat'], ['--checkpoint-path', '/tmp/model.pt'],
-    ['--group', 'g7_all_moe', '--skill-id', '0'],
+    ['--terrain-types', 'flat,flat'], ['--group', 'all', '--checkpoint-path', '/tmp/model.pt'],
+    ['--group', 'g12_v12', '--skill-id', '0'],
     ['--episodes-per-terrain', '0'], ['--episodes-per-terrain', '-500'],
     ['--episodes-per-env', '0'], ['--episodes-per-env', '-1'],
     ['--envs-per-terrain', '16', '--episodes-per-terrain', '500'],
     ['--episodes-per-terrain', '500', '--episodes-per-env', '25'],
     ['--metric-successes-per-terrain', '-1'],
-    ['--expert-weights-only'],
-    ['--group', 'g0_mlp', '--expert-weights-only'],
-    ['--group', 'g7_all_moe', '--expert-weights-only', '--no-record'],
+    ['--group', 'all', '--expert-weights-only', '--no-record'],
+    ['--group', 'g7_v3', '--expert-weights-only'],
+    ['--group', 'g12_v12', '--expert-weights-only', '--no-record'],
 ])
 def test_invalid_protocol_rejected(arguments):
     with pytest.raises(SystemExit):
@@ -181,10 +183,10 @@ def test_preview_defaults_and_rejects_output_destination():
 def test_joint_angle_csv_previews_and_batch_destinations(tmp_path):
     from legged_gym.scripts.evaluate_nezha_moe_cts import child_command
     path = tmp_path / 'leg_angles.csv'
-    args = parse_args(['--joint-angles-csv', str(path), '--no-record'])
+    args = parse_args(['--group', 'all', '--joint-angles-csv', str(path), '--no-record'])
     assert protocol_dict(args)['write_files'] and args.output_dir is None
-    group = 'g0_mlp'
-    for sweep, name in ((1, 'leg_angles_g0_mlp.csv'), (2, 'leg_angles_g0_mlp_2.csv')):
+    group = 'g12_v12'
+    for sweep, name in ((1, 'leg_angles_g12_v12.csv'), (2, 'leg_angles_g12_v12_2.csv')):
         child = child_command(args, group, Path('model_20000.pt'), sweep=sweep)
         assert parse_args(child[2:]).joint_angles_csv == tmp_path / name
     single = parse_args(['--group', group, '--joint-angles-csv', str(path)])
@@ -218,13 +220,32 @@ def test_recording_defaults_to_exactly_500_attempts_per_terrain_and_model():
     assert protocol['total_attempts'] == 5000
     assert protocol['metric_successes_per_terrain'] == 10
     assert protocol['data_mode'] == 'first_successes_split'
-    assert len(LEGACY_EXPERIMENT_KEYS) * protocol['total_attempts'] == 40000
+    assert selected_groups(args.group) == ('g12_v12',)
 
 
-def test_g7_expert_only_command_round_trip():
+def test_only_explicit_all_selects_all_locomotion_groups():
+    assert selected_groups(parse_args(['--checkpoint-path', '/tmp/model.pt']).group) == ('g12_v12',)
+    batch = selected_groups(parse_args(['--group', 'all']).group)
+    assert set(batch) == set(EXPERIMENT_KEYS) - set(RECOVERY_EXPERIMENT_KEYS)
+    assert len(batch) == len(set(batch))
+    assert {'g7_v1', 'g7_v2', 'g12_v12', 'g12_v12_single', 'g12_v12_random_dual'} <= set(batch)
+
+
+@pytest.mark.parametrize('group', ['g12_v13', *G12_V13_ABLATION_KEYS])
+def test_v13_expert_capture_needs_both_deployed_gates(group):
+    assert parse_args(['--group', group]).group == group
+    args = ['--group', group, '--expert-weights-only']
+    if group in ('g12_v13', 'g12_v13_student_actor_moe'):
+        assert parse_args(args).expert_weights_only
+    else:
+        with pytest.raises(SystemExit):
+            parse_args(args)
+
+
+def test_default_expert_only_command_round_trip():
     from legged_gym.scripts.evaluate_nezha_moe_cts import child_command
-    args = parse_args(['--group', 'g7_all_moe', '--expert-weights-only'])
-    child = parse_args(child_command(args, 'g7_all_moe', Path('/tmp/model_20000.pt'), Path('/tmp/gates'))[2:])
+    args = parse_args(['--expert-weights-only'])
+    child = parse_args(child_command(args, 'g12_v12', Path('/tmp/model_20000.pt'), Path('/tmp/gates'))[2:])
     assert protocol_dict(args) == protocol_dict(child)
     assert protocol_dict(args)['data_mode'] == 'expert_weights_only'
 
@@ -234,7 +255,7 @@ def test_terrain_total_and_batch_child_command_preserve_exact_quota(slots):
     from legged_gym.scripts.evaluate_nezha_moe_cts import child_command
     args = parse_args(['--terrain-types', 'flat,slope', '--envs-per-terrain', str(slots),
                        '--episodes-per-terrain', '500', '--metric-successes-per-terrain', '7'])
-    child = parse_args(child_command(args, 'g7_all_moe', Path('/tmp/model_20000.pt'),
+    child = parse_args(child_command(args, 'g12_v12', Path('/tmp/model_20000.pt'),
                                     Path('/tmp/formal-capture'))[2:])
     for resolved in (args, child):
         assert resolved.envs_per_terrain * resolved.episodes_per_env == 500
@@ -247,7 +268,7 @@ def test_terrain_total_and_batch_child_command_preserve_exact_quota(slots):
 def test_explicit_per_slot_quota_remains_available_and_round_trips(mode):
     from legged_gym.scripts.evaluate_nezha_moe_cts import child_command
     args = parse_args(mode + ['--envs-per-terrain', '16', '--episodes-per-env', '3'])
-    child = parse_args(child_command(args, 'g7_all_moe', Path('/tmp/model_20000.pt'),
+    child = parse_args(child_command(args, 'g12_v12', Path('/tmp/model_20000.pt'),
                                     Path('/tmp/legacy-capture'))[2:])
     assert child.episodes_per_env == 3
     assert child.episodes_per_terrain == 48
@@ -261,12 +282,13 @@ def test_preview_single_and_batch_never_create_capture_files(tmp_path, monkeypat
     monkeypatch.setattr(entry, 'resolve_checkpoint', lambda args, group: tmp_path / group / 'model_20000.pt')
     single = Mock(return_value=0)
     monkeypatch.setattr(entry, 'evaluate_one', single)
-    assert entry.main(['--group', 'g0_mlp', '--no-record', '--viewer']) == 0
+    assert entry.main(['--group', 'g12_v12', '--no-record', '--viewer']) == 0
     assert single.call_args.args[-1] is None
     child = Mock(return_value=NS(returncode=0))
     monkeypatch.setattr(entry.subprocess, 'run', child)
     assert entry.main(['--group', 'all', '--no-record', '--viewer', '--episodes-per-env', '2']) == 0
-    assert child.call_count == 8
+    groups = selected_groups('all')
+    assert child.call_count == len(groups)
     for call in child.call_args_list:
         command = call.args[0]
         assert '--no-record' in command and '--viewer' in command
@@ -275,8 +297,8 @@ def test_preview_single_and_batch_never_create_capture_files(tmp_path, monkeypat
 
     # With no explicit count, visit every group before restarting the first.
     child.reset_mock()
-    child.side_effect = [NS(returncode=0)] * len(LEGACY_EXPERIMENT_KEYS) + [NS(returncode=130)]
+    child.side_effect = [NS(returncode=0)] * len(groups) + [NS(returncode=130)]
     assert entry.main(['--group', 'all', '--no-record', '--viewer']) == 130
     children = [parse_args(call.args[0][2:]) for call in child.call_args_list]
-    assert [args.group for args in children] == [*LEGACY_EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS[0]]
+    assert [args.group for args in children] == [*groups, groups[0]]
     assert all(args.episodes_per_env == 1 for args in children)

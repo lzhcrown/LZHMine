@@ -15,6 +15,7 @@ configure_runtime(isaac_gym=True)
 import isaacgym  # noqa: F401 - Isaac Gym must be imported before torch.
 import torch
 
+from experiments.registry import DEFAULT_TASK_NAME
 from legged_gym.envs import *  # noqa: F401,F403 - registers tasks
 from legged_gym.utils import get_args, task_registry
 from legged_gym.scripts._joint_angles import open_joint_angles
@@ -32,7 +33,6 @@ from rsl_rl.utils.cts_checkpoint import (
 from rsl_rl.utils.cts_export import CTSStudentExporter
 
 
-TASK_NAME = "nezha_cts_g1_student_moe"
 PLAY_ARGUMENTS = [
     {"name": "--checkpoint_path", "type": str, "help": "Explicit CTS model_<iteration>.pt path."},
     {"name": "--command_x", "type": float, "help": "Default 1.0 m/s for traversal; zero for recovery."},
@@ -129,7 +129,7 @@ def _configure_traversal_play(env_cfg, args):
     return play_env, height
 
 
-def play(args, task_name=TASK_NAME, export_path=None,
+def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
          expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, archived_group=None):
     from experiments.common import inference_experiment_config
     from experiments.registry import validate_archived_checkpoint

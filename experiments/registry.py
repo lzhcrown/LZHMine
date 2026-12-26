@@ -5,11 +5,6 @@ import importlib
 from pathlib import Path
 
 
-G12_V4_ABLATION_KEYS = (
-    "g0_mlp", "g1_student_moe", "g2_actor_moe", "g3_student_actor_moe",
-    "g4_critic_moe", "g5_student_critic_moe", "g6_actor_critic_moe",
-)
-LEGACY_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, "g7_all_moe")
 G7_V1_EXPERIMENT = "g7_v1"
 G7_V2_EXPERIMENT = "g7_v2"
 G7_V3_EXPERIMENT = "g7_v3"
@@ -29,6 +24,18 @@ PLATFORM_V11_EXPERIMENT = "g12_v11"
 PLATFORM_V12_EXPERIMENT = "g12_v12"
 PLATFORM_V13_EXPERIMENT = "g12_v13"
 G12_V12_ABLATION_KEYS = ("g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual")
+# Bits identify the Student encoder, Actor and Critic, in that order.
+G12_V13_MOE_GROUPS = {
+    "g12_v13_mlp": "M000",
+    "g12_v13_student_moe": "M100",
+    "g12_v13_actor_moe": "M010",
+    "g12_v13_student_actor_moe": "M110",
+    "g12_v13_critic_moe": "M001",
+    "g12_v13_student_critic_moe": "M101",
+    "g12_v13_actor_critic_moe": "M011",
+    PLATFORM_V13_EXPERIMENT: "M111",
+}
+G12_V13_ABLATION_KEYS = tuple(key for key in G12_V13_MOE_GROUPS if key != PLATFORM_V13_EXPERIMENT)
 # Earlier v2 runs used both two- and three-output critics with the same student layout.
 G12_V2_DUAL_REVISIONS = (
     "w1w2_platform", "m20_posture_1p2", "v4_thigh_calf_smoothness_platform_collision",
@@ -78,13 +85,15 @@ G12_W1W2_REVISIONS = {
     PLATFORM_V12_EXPERIMENT: ("v9_dog27_stair_progress_stall_0p25",),
     PLATFORM_V13_EXPERIMENT: ("v12_privileged_wheel_contacts",),
     **{key: (key + "_critic",) for key in G12_V12_ABLATION_KEYS},
+    **{key: ("v13_matched_" + G12_V13_MOE_GROUPS[key],) for key in G12_V13_ABLATION_KEYS},
 }
-MIXED_COURSE_EXPERIMENT_KEYS = (*G12_V4_ABLATION_KEYS, *G12_W1W2_REVISIONS)
+MIXED_COURSE_EXPERIMENT_KEYS = tuple(G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                          *G12_W1W2_REVISIONS)
-EXPERIMENT_KEYS = LEGACY_EXPERIMENT_KEYS + COURSE_EXPERIMENT_KEYS
-ALL_MOE_EXPERIMENT_KEYS = ("g7_all_moe",) + COURSE_EXPERIMENT_KEYS
-DEFAULT_EXPERIMENT = "g1_student_moe"
+                          *MIXED_COURSE_EXPERIMENT_KEYS)
+EXPERIMENT_KEYS = COURSE_EXPERIMENT_KEYS
+ALL_MOE_EXPERIMENT_KEYS = tuple(key for key in COURSE_EXPERIMENT_KEYS if key not in G12_V13_ABLATION_KEYS)
+DEFAULT_EXPERIMENT = PLATFORM_V12_EXPERIMENT
+DEFAULT_TASK_NAME = "nezha_cts_" + DEFAULT_EXPERIMENT
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = REPO_ROOT / "deploy/deploy_mujoco/nezha/policy"
 # Inference alias -> (training key, accepted revisions). Unversioned snapshots use None.
@@ -145,13 +154,6 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
     if key == source == G7_V3_EXPERIMENT:
         if runner.get("experiment_revision") != get_experiment(key).RUNNER["experiment_revision"]:
             raise ValueError("Expected the Dog27 Recovery g7_v3 revision. Use a new 12-action checkpoint.")
-    if key in G12_V4_ABLATION_KEYS:
-        saved_revision = runner.get("experiment_revision")
-        if allow_archived and source in (key, None) and saved_revision is None:
-            if checkpoint.get("policy_config", {}).get("critic_task_count", 1) == 1:
-                return
-        if source == key and saved_revision != get_experiment(key).RUNNER["experiment_revision"]:
-            raise ValueError(f"Expected the G12 v4 course revision for {key}, got {saved_revision!r}.")
     if source == key and key in G12_W1W2_REVISIONS:
         revision = get_experiment(key).RUNNER["experiment_revision"]
         saved_revision = runner.get("experiment_revision")
@@ -161,8 +163,7 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
             raise ValueError(f"Expected a {key} {revision} checkpoint. This checkpoint uses an earlier revision.")
     if key is None or key == source:
         return
-    variants = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *MIXED_COURSE_EXPERIMENT_KEYS)
-    if key in variants or source in variants:
+    if key in COURSE_EXPERIMENT_KEYS or source in COURSE_EXPERIMENT_KEYS:
         raise ValueError(f"Expected a checkpoint from {key}, got {source!r}.")
 
 

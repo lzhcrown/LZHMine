@@ -16,7 +16,7 @@ configure_runtime()
 
 import torch
 
-from experiments.registry import DEFAULT_EXPERIMENT, export_path
+from experiments.registry import DEFAULT_EXPERIMENT, export_path, get_experiment
 from rsl_rl.utils.cts_checkpoint import (
     load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_actor, validate_checkpoint_policy,
 )
@@ -24,7 +24,7 @@ from rsl_rl.utils.cts_export import CTSStudentExporter
 
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-EXPERIMENT = "nezha_moe_cts/g1_student_moe"
+EXPERIMENT = get_experiment(DEFAULT_EXPERIMENT).RUNNER["experiment_name"]
 DEFAULT_EXPORT_PATH = export_path(DEFAULT_EXPERIMENT)
 
 
@@ -128,7 +128,7 @@ def parse_args(default_experiment=EXPERIMENT, default_output=None):
 
 
 if __name__ == "__main__":
-    from experiments.registry import EXPERIMENT_KEYS, get_experiment
+    from experiments.registry import EXPERIMENT_KEYS
 
     args = parse_args()
     matching = [get_experiment(key) for key in EXPERIMENT_KEYS

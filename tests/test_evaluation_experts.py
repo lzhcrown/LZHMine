@@ -52,7 +52,7 @@ def capture(directory):
         for attempt in range(2):
             metrics.start([0, 1], position_world=[[0., 0., 0.]] * 2, velocity_world=[[1., 0., 0.]] * 2,
                 goal_direction_xy=[[1., 0.]] * 2, mass_kg=[20., 20.], gravity_m_s2=9.81,
-                metadata=[dict(task='g7_all_moe', checkpoint='model.pt', terrain=terrain, terrain_id=i,
+                metadata=[dict(task='g12_v12', checkpoint='model.pt', terrain=terrain, terrain_id=i,
                                episode_index=attempt, eval_seed=10, entry_time_s=.1, exit_time_s=.14,
                                trial_elapsed_s=.14, travel_direction=1, selected_side='all')
                           for i, terrain in enumerate(['flat', 'slope'])])
@@ -68,7 +68,7 @@ def capture(directory):
             all_rows.extend(rows)
             assert not writer.pending
         writer.write_summary(all_rows)
-        metadata = dict(status='complete', group='g7_all_moe', checkpoint='model.pt', recorded_attempts=4,
+        metadata = dict(status='complete', group='g12_v12', checkpoint='model.pt', recorded_attempts=4,
             expert_counts=counts, run_id=writer.run_id, trial_annotation_schema=1,
             protocol=dict(data_mode='expert_weights_only', metric_successes_per_terrain=1,
                           terrain_types=['flat', 'slope'], envs_per_terrain=1, episodes_per_env=2,

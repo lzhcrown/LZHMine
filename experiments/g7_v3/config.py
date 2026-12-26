@@ -2,14 +2,14 @@
 
 from types import SimpleNamespace
 
-from experiments.g7_all_moe.config import POLICY as G7_POLICY
+from experiments.moe_policy import POLICY as MOE_POLICY
 from experiments.registry import G7_V3_EXPERIMENT
 
 
 KEY = G7_V3_EXPERIMENT
 TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
-POLICY = dict(G7_POLICY, init_noise_std=0.6, actor_obs_normalization=True, critic_obs_normalization=True)
+POLICY = dict(MOE_POLICY, init_noise_std=0.6, actor_obs_normalization=True, critic_obs_normalization=True)
 ALGORITHM = dict(learning_rate=5.e-4, entropy_coef=0.005, max_grad_norm=0.5)
 RUNNER = {
     "experiment_key": KEY,

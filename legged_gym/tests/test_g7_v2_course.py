@@ -19,7 +19,7 @@ def test_course_uses_only_original_wf_platforms_at_every_level(actual_config_mod
     platform.configure_environment(cfg)
     configure_wf_platform(mixed)
 
-    assert platform.POLICY == get_experiment("g7_all_moe").POLICY
+    assert platform.POLICY == get_experiment("g7_v1").POLICY
     assert (cfg.env.num_one_step_observations, cfg.env.num_observations, cfg.env.num_privileged_obs) == (57, 228, 295)
     assert cfg.terrain.curriculum_rule == mixed.terrain.curriculum_rule == "dreamwaq"
     assert (cfg.terrain.num_rows, cfg.terrain.num_cols, cfg.terrain.difficulty_reference_rows) == (20, 20, 10)

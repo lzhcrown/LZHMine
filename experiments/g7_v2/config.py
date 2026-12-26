@@ -1,6 +1,6 @@
 """Train a G7 policy on the original WF pit and block curricula."""
 
-from experiments.g7_all_moe.config import POLICY
+from experiments.moe_policy import POLICY
 from experiments.registry import G7_V2_EXPERIMENT
 from experiments.wf_platform import configure_environment as configure_wf_platform
 

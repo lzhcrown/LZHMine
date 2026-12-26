@@ -44,6 +44,7 @@ from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.g12_v2 import training as genesis_training
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
                                   RECOVERY_EXPERIMENT_KEYS, G12_W1W2_REVISIONS, G12_V12_ABLATION_KEYS,
+                                  G12_V13_ABLATION_KEYS,
                                   MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
                                   PLATFORM_V4_EXPERIMENT,
                                   PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
@@ -362,7 +363,7 @@ class TaskRegistry:
                 PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
                 PLATFORM_V6_EXPERIMENT, PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
                 PLATFORM_V10_EXPERIMENT, PLATFORM_V11_EXPERIMENT, PLATFORM_V12_EXPERIMENT, PLATFORM_V13_EXPERIMENT,
-                *G12_V12_ABLATION_KEYS),
+                *G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

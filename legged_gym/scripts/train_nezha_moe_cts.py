@@ -9,11 +9,12 @@ else:
 configure_runtime(isaac_gym=True)
 
 import isaacgym  # noqa: F401 - Gym must initialize before torch
+from experiments.registry import DEFAULT_TASK_NAME
 from legged_gym.envs import *  # noqa: F401,F403 - registers the task
 from legged_gym.utils import get_args, task_registry
 
 
-def train(args, task_name="nezha_cts_g1_student_moe"):
+def train(args, task_name=DEFAULT_TASK_NAME):
     modes = [bool(getattr(args, key, False)) for key in ("init_from", "resume", "from_scratch")]
     if sum(modes) > 1:
         raise ValueError("Choose only one of --init_from, --resume or --from_scratch")

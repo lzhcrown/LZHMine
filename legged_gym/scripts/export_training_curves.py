@@ -1,6 +1,7 @@
-"""Export G12 v12 TensorBoard scalars after training, without Isaac Gym or PyTorch.
+"""Export G12 TensorBoard scalars after training, without Isaac Gym or PyTorch.
 
-Run from the project root. Each run gets an unfiltered CSV. The comparison
+Run from the project root. Select --suite v13 for the eight MoE configurations
+or keep the default v12 A-E controls. Each run gets an unfiltered CSV. The comparison
 tables align runs by TensorBoard step, with one column per run. Repeat --tag
 to choose comparison curves instead of the defaults. Missing points stay blank.
 """
@@ -14,6 +15,14 @@ from pathlib import Path
 
 from tensorboard.backend.event_processing.event_file_loader import LegacyEventFileLoader
 
+if __package__:
+    from ._bootstrap import configure_runtime
+else:
+    from _bootstrap import configure_runtime
+
+configure_runtime()
+from experiments.registry import G12_V13_MOE_GROUPS
+
 
 GROUPS = {
     "g12_v12_single": "A",
@@ -22,6 +31,7 @@ GROUPS = {
     "g12_v12_random_dual": "D",
     "g12_v12_label_dual": "E",
 }
+SUITES = {"v12": GROUPS, "v13": G12_V13_MOE_GROUPS}
 DEFAULT_TAGS = (
     "Train/teacher_reward", "Train/student_reward", "Train/ordinary_reward", "Train/high_platform_reward",
     "Loss/value", "Loss/mean_latent_loss",
@@ -37,13 +47,13 @@ DEFAULT_TAGS = (
 )
 
 
-def discover(root):
+def discover(root, groups=GROUPS):
     """Keep distinct run directories separate, including restarts with the same seed."""
     for folder in sorted({p.parent for p in root.rglob("events.out.tfevents.*") if p.is_file()}):
         config = folder / "config.json"
         training = json.loads(config.read_text(encoding="utf-8")).get("training", {}) if config.exists() else {}
         key = training.get("runner", {}).get("experiment_key") or folder.parent.name
-        if key in GROUPS:
+        if key in groups:
             yield folder, key, training.get("seed", "")
 
 
@@ -72,20 +82,21 @@ def write_table(path, header, rows):
         writer.writerows(rows)
 
 
-def export(root, output, tags):
-    runs = list(discover(root))
+def export(root, output, tags, suite="v12"):
+    groups = SUITES[suite]
+    runs = list(discover(root, groups))
     if not runs:
-        raise ValueError("No G12 v12 A-E event logs under {}".format(root))
+        raise ValueError("No G12 {} event logs under {}".format(suite, root))
     if output.exists() and any(output.iterdir()):
         raise ValueError("Choose an empty output directory to preserve existing exports")
     index, columns = [], []
     comparisons = {tag: [] for tag in tags}
-    for folder, key, seed in sorted(runs, key=lambda r: (GROUPS[r[1]], r[0])):
+    for folder, key, seed in sorted(runs, key=lambda r: (groups[r[1]], r[0])):
         rows = read_scalars(folder)
         if not rows:
             print("No scalar events in", folder)
             continue
-        group = GROUPS[key]
+        group = groups[key]
         run_id = "{}_seed{}_run{:03d}".format(group, seed if seed != "" else "NA", len(index) + 1)
         steps = sorted(rows)
         names = sorted({name for row in rows.values() for name in row})
@@ -116,12 +127,19 @@ def export(root, output, tags):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", choices=tuple(SUITES), default="v12")
     parser.add_argument("--log-dir", type=Path, default=Path("logs/nezha_moe_cts"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--tag", action="append", help="Exact comparison tag, e.g. Value/high_platform/normalized_rmse")
     args = parser.parse_args()
-    destination = args.output_dir or Path("logs/g12_v12_csv") / datetime.now().strftime("%Y%m%d_%H%M%S")
+    destination = args.output_dir or Path(f"logs/g12_{args.suite}_csv") / datetime.now().strftime("%Y%m%d_%H%M%S")
+    tags = DEFAULT_TAGS
+    if args.suite == "v13":
+        tags = tuple(tag for tag in tags if not tag.startswith("Routing/")) + (
+            "Experts/gate_entropy", "ActorExperts/gate_entropy", "CriticExperts/gate_entropy",
+            "Perf/total_timesteps", "Perf/fps",
+        )
     try:
-        export(args.log_dir.resolve(), destination.resolve(), args.tag or DEFAULT_TAGS)
+        export(args.log_dir.resolve(), destination.resolve(), args.tag or tags, args.suite)
     except (OSError, ValueError) as error:
         parser.error(str(error))

@@ -1,4 +1,4 @@
-"""G7-to-platform initialization and mixed WF command integration without Isaac Gym."""
+"""Platform initialization and mixed WF command integration without Isaac Gym."""
 
 import json
 import sys
@@ -8,10 +8,12 @@ import pytest
 import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
+from experiments.common import inference_experiment_config
 from experiments.g12_v1 import maneuver as maneuver_v1
 from experiments.wf_platform import configure_environment as configure_wf_platform
 from experiments.registry import (
-    PLATFORM_V1_EXPERIMENT, clone_config, configure_experiment, get_experiment, validate_experiment_revision,
+    G12_V13_ABLATION_KEYS, PLATFORM_V1_EXPERIMENT, clone_config, configure_experiment, get_experiment,
+    validate_experiment_revision,
 )
 from legged_gym.scripts.export_nezha_moe_cts import export
 from legged_gym.terrains.platform_rewards import (
@@ -19,7 +21,7 @@ from legged_gym.terrains.platform_rewards import (
 )
 from rsl_rl.modules.frozen_terrain_encoder import TerrainEncoder, terrain_encoder_checkpoint
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
-from rsl_rl.utils.cts_checkpoint import validate_checkpoint_policy
+from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_policy
 from rsl_rl.utils.cts_observations import add_skill_id, default_observation_config, observation_dimensions
 from rsl_rl.utils.wf_curriculum import WFCurriculum
 from test_cts_checkpoint_restoration import (
@@ -89,6 +91,7 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
     ("g12_v11", ("ordinary", "high_platform")),
     ("g12_v12", ("ordinary", "high_platform")),
     ("g12_v13", ("ordinary", "high_platform")),
+    *((key, ("ordinary", "high_platform")) for key in G12_V13_ABLATION_KEYS),
 ])
 def test_from_scratch_logs_only_the_configured_terrain_values(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, tasks):
@@ -115,11 +118,27 @@ def test_from_scratch_logs_only_the_configured_terrain_values(
     for index, name in enumerate(tasks):
         samples = (labels == index).sum().item() * runner.num_steps_per_env
         assert events.Scalars(f"Value/{name}/samples")[-1].value == samples
+    if key in ("g12_v13", *G12_V13_ABLATION_KEYS):
+        # Follow the evaluation loader, including the environment saved by the training entry point.
+        path = tmp_path / "model_1.pt"
+        runner.save(path)
+        checkpoint = load_cts_checkpoint(path)
+        task, expected = inference_experiment_config(key, checkpoint)
+        validate_checkpoint_policy(checkpoint, expected, inference=True)
+        cfg, _ = cpu_task_registry.get_cfgs(task)
+        cpu_task_registry.restore_environment_config(cfg, checkpoint["environment_config"])
+        assert cfg.env.num_privileged_obs == 316
+        assert cfg.env.observation_config == checkpoint["observation_config"]
+        policy = policy_from_checkpoint(checkpoint)
+        with torch.inference_mode():
+            actions = policy.act_inference(env.get_observations())
+            assert actions.shape == (env.num_envs, env.num_actions)
+            assert torch.isfinite(actions).all()
 
 
 @pytest.mark.parametrize(("key", "source_key"), [
     ("g12_v1", "g12_v9"), ("g12_v2", "g12_v12"),
-    ("g7_v2", "g7_all_moe"), (PLATFORM_V1_EXPERIMENT, "g12_v3"),
+    ("g7_v2", None), (PLATFORM_V1_EXPERIMENT, "g12_v3"),
     ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
     ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
     ("g12_v1", "g12_v1"), ("g12_v2", "g12_v1"), ("g12_v8", "g12_v1"), ("g12_v8", "g12_v3"),
@@ -138,12 +157,13 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         configure_previous_v2(source_cfg)
     elif source_key == "g12_v2":
         configure_archived_v2(source_cfg)
-    elif source_key != "g7_all_moe":
+    elif source_key is not None:
         get_experiment(source_key).configure_environment(source_cfg)
     source_cfg.rewards.scales.stand_still = -3.1  # distinguish the restored source settings
-    source_settings = config_dict(cpu_task_registry, configure_experiment(
-        actual_config_module.NezhaMoECTSCfgPPO(), source_key,
-    ))
+    source_train = actual_config_module.NezhaMoECTSCfgPPO()
+    if source_key is not None:
+        source_train = configure_experiment(source_train, source_key)
+    source_settings = config_dict(cpu_task_registry, source_train)
     if key == source_key == "g12_v1":
         source_settings["runner"]["experiment_revision"] = "v3_slope_maneuver_ordinary_smoothing_0p01"
     elif source_key == "g12_v1" and key == "g12_v8":
@@ -159,7 +179,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     source = MoECTSOnPolicyRunner(CpuPlatformEnv(source_cfg), source_settings)
     path = tmp_path / "source.pt"
     source.save(path)
-    if source_key == "g7_all_moe":
+    if source_key is None:
         # Exercise the on-disk schema from before the extension and platform split.
         checkpoint = torch.load(path, map_location="cpu", weights_only=False)
         saved_terrain = checkpoint["environment_config"]["terrain"]

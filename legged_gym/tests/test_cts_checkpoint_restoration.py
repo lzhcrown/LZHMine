@@ -114,15 +114,16 @@ def test_resume_rejects_retired_platform_checkpoint_with_compatible_policy(cpu_t
         cpu_task_registry._validate_experiment_checkpoint(train_namespace(target, "unused.pt"), checkpoint)
 
 
-def test_original_g7_keeps_legacy_resume_label_compatibility(cpu_task_registry):
+def test_wf_platform_resume_rejects_checkpoint_missing_task_identity(cpu_task_registry):
     target = all_moe_config()
-    target["runner"]["experiment_key"] = "g7_all_moe"
+    target["runner"].update(get_experiment("g7_v2").RUNNER)
     source = copy.deepcopy(target)
     source["runner"].pop("experiment_key")
-    cpu_task_registry._validate_experiment_checkpoint(
-        train_namespace(target, "unused.pt"),
-        {"policy_config": source["policy"], "train_config": source},
-    )
+    with pytest.raises(ValueError, match="experiment_key|checkpoint from"):
+        cpu_task_registry._validate_experiment_checkpoint(
+            train_namespace(target, "unused.pt"),
+            {"policy_config": source["policy"], "train_config": source},
+        )
 
 
 def test_v6_checkpoint_requires_task_observations_only_for_archived_revision(actual_config_module, tmp_path):

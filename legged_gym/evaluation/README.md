@@ -1,6 +1,12 @@
-# Isaac Gym 八组 CTS 学生策略原始数据采集
+# Isaac Gym CTS 学生策略原始数据采集
 
 本目录使用 CTS 学生策略、Nezha 控制器和固定评估地形。楼梯与高台评估从接近障碍到在另一侧平稳落地的完整过程。平地、粗糙地面和斜坡沿用 `wheel_gym_CQ` 的四轮投影穿越判据。
+
+默认只评测 `g12_v12`。用 `--group <实验名> --checkpoint-path <模型路径>` 指定单次训练。楼梯课程和高台专训分别用 `g7_v1` 和 `g7_v2`。倾倒恢复组 `g7_v3` 使用独立入口 `experiments/g7_v3/play.py`。
+
+`--group all` 批量运行所有已注册的运动组，包含上述两个专训组和全部 G12 组，跳过倾倒恢复。运行前请确保每组都有唯一匹配的检查点。只比较 G12 v12 的 A～E 五组时，请逐组指定 `g12_v12_single`、`g12_v12_label_single`、`g12_v12`、`g12_v12_random_dual` 和 `g12_v12_label_dual`。
+
+G12 v13 的七组 MoE 消融与完整模型 `g12_v13` 均支持常规评测。只采集两套部署门控权重的 `--expert-weights-only` 适用于 `g12_v13` 和 `g12_v13_student_actor_moe`。其余六组可用 `--joint-angles-csv` 记录动作及已有的部署门控权重。使用 MLP 的模块没有专家权重列。
 
 ## 观看：不采集数据
 
@@ -9,15 +15,15 @@
 ```bash
 cd /home/crown/LZHMine
 
-# 八组依次观看同一块 30 cm 凸形楼梯，每组尝试 3 次
+# 各运动组使用各自最新的检查点评测同一块 30 cm 凸形楼梯，每组尝试 3 次
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group all --checkpoint 20000 --viewer --no-record \
+  --group all --checkpoint -1 --viewer --no-record \
   --terrain-types stairs_convex_30cm --envs-per-terrain 1 \
   --episodes-per-env 3 --speed 1.0 --max-seconds 30
 
-# 只看 G1 的 45 cm 高台
+# 只看 G12 v12 的 45 cm 高台
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group g1_student_moe --checkpoint 20000 --viewer --no-record \
+  --group g12_v12 --checkpoint 20000 --viewer --no-record \
   --terrain-types platform_45cm --episodes-per-env 3 --speed 1.0
 
 # G12 v1 分别观看单阶高 35 cm 的凸形楼梯和顶面 5×5 m、高 50 cm 的方台
@@ -34,27 +40,23 @@ done
 
 # 单组同时展示十种地形，每种一个机器人
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group g0_mlp --checkpoint 20000 --viewer --no-record --episodes-per-env 3
+  --group g12_v12 --checkpoint 20000 --viewer --no-record --episodes-per-env 3
 ```
 
 `--viewer --no-record` 打开窗口，终端逐轮显示结果。每种地形默认有一个机器人。每轮从出生开始，成功、跌倒或用完 30 仿真秒就结束。单个模型默认持续观看，每个机器人结束后从自己的起点开始下一轮。**N/B** 切换机器人，**空格**暂停或继续，**Esc、关闭窗口或 Ctrl+C** 退出。暂停期间仿真时钟停止。
 
-指定 `--episodes-per-env 3` 可让每个机器人各跑三轮后结束，也可用 `--episodes-per-terrain` 分配每种地形的总次数。多模型预览（`--group all` 或 `residual`）默认每组每个机器人跑一轮，再轮到下一组，所有组轮转播放。显式指定次数时，各组完成配额后整条命令退出。无窗口的 `--no-record` 默认每个机器人跑一轮。预览默认只在终端显示结果。
+指定 `--episodes-per-env 3` 可让每个机器人各跑三轮后结束，也可用 `--episodes-per-terrain` 分配每种地形的总次数。多模型预览（`--group all`）默认每组每个机器人跑一轮，再轮到下一组，所有组轮转播放。显式指定次数时，各组完成配额后整条命令退出。无窗口的 `--no-record` 默认每个机器人跑一轮。预览默认只在终端显示结果。
 
-如果要依次完整观看每种地形上的八组模型，可在 Bash 中运行下面的循环：一次只有一个机器人、一种地形、一组模型，完成后进入下一组，再进入下一种地形。Esc 或 Ctrl+C 中止循环。
+在 Bash 中运行下面的循环，可逐个观看每种地形上的各组模型。每次只显示一个机器人，当前地形的所有组都完成后再进入下一种地形。Esc 或 Ctrl+C 中止循环。
 
 ```bash
 for terrain in flat stairs_concave_{35,25,30}cm stairs_convex_{35,25,30}cm platform_45cm rough slope; do
   .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-    --group all --checkpoint 20000 --viewer --no-record \
+    --group all --checkpoint -1 --viewer --no-record \
     --terrain-types "$terrain" --envs-per-terrain 1 --episodes-per-env 1 \
     --speed 1.0 --max-seconds 30 || break
 done
 ```
-
-`--group all` 依次运行原 G0–G7 组名集合。新版 G0–G6 的同课程全 MoE 对照组为 `g12_v4`。做这一组结构对照时，用 `--group <组名> --checkpoint-path <本次训练的模型路径>` 逐组运行。
-
-组名可用 `g0_mlp`、`g1_student_moe`、`g2_actor_moe`、`g3_student_actor_moe`、`g4_critic_moe`、`g5_student_critic_moe`、`g6_actor_critic_moe`、`g7_all_moe`，或 `all`。楼梯课程、高台专训与 G12 混合训练分别使用 `--group g7_v1`、`--group g7_v2` 和 `--group g12_v1`。只看一个高台时指定单个名称，例如 `--terrain-types platform_110cm`。
 
 评测 G12 v5 动作平滑设置对楼梯通过能力的影响时，用 `--group g12_v5 --checkpoint-path <本次训练的模型路径>` 选择微调模型，并与初始化它的 v4 模型使用相同的地形、指令和种子。使用 `--terrain-types stairs_convex_35cm,stairs_concave_35cm` 可比较两种固定楼梯。
 
@@ -92,7 +94,7 @@ G7 楼梯课程策略使用 `--group g7_v1`。独立评测使用固定速度和�
 
 每行的速度指令、原始动作和专家权重对应控制步开始时的同一次决策，目标角取自控制器，实际速度、轮子接触力和关节角取自该步结束时的物理状态。接触力按控制步末的最新物理采样记录。每轮 0 秒行记录初始状态和速度指令，尚未执行的动作、目标角、接触力和专家权重留空。
 
-关闭窗口或按 Esc 时会保存已经采样的行。输出路径应使用新文件名。单模型的所有地形和轮次写入同一个文件。多模型批次以文件名区分模型，例如 `angles_g0_mlp.csv`。连续轮转第二次播放该组时写入 `angles_g0_mlp_2.csv`。
+关闭窗口或按 Esc 时会保存已经采样的行。输出路径应使用新文件名。单模型的所有地形和轮次写入同一个文件。多模型批次以文件名区分模型，例如 `angles_g12_v12.csv`。连续轮转第二次播放该组时写入 `angles_g12_v12_2.csv`。
 
 ## 采集：观看确认后手动执行
 
@@ -100,22 +102,22 @@ G7 楼梯课程策略使用 `--group g7_v1`。独立评测使用固定速度和�
 # 检查模型路径和新协议，不启动仿真
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py --dry-run
 
-# 八组×十种地形，每组每地形 500 次，总共 40000 次完整尝试
+# G12 v12 在十种地形上各尝试 500 次，共 5000 次
 # 每种地形 20 个并行槽，每槽自动重复 25 轮
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group all --checkpoint 20000 --envs-per-terrain 20 --episodes-per-terrain 500 \
+  --group g12_v12 --checkpoint 20000 --envs-per-terrain 20 --episodes-per-terrain 500 \
   --metric-successes-per-terrain 10 \
   --spawn-xy-jitter 0.02 --speed 0.8 --seed 10 --max-seconds 30 \
-  --output-dir evaluations/cts_20000_protocol14_500_success10_seed10
+  --output-dir evaluations/g12_v12_20000_protocol14_500_success10_seed10
 
 # 重新校验某组 CSV
 .venv/bin/python legged_gym/scripts/validate_evaluation_capture.py \
-  evaluations/cts_20000_protocol14_500_success10_seed10/g1_student_moe
+  evaluations/g12_v12_20000_protocol14_500_success10_seed10
 ```
 
 去掉 `--no-record` 即为采集模式。默认无窗口，每组每地形 500 次、20 个并行槽。`--episodes-per-terrain` 指定每种地形的总次数，须能被 `--envs-per-terrain` 整除。例如 500 次分给 10 个槽，每槽跑 50 轮。也可用 `--episodes-per-env` 指定每槽次数。输出目录需为新目录。
 
-正式命令速度设为 0.8 m/s、每次最多 30 s，出生位置在 X/Y 方向各加 ±2 cm 的可复现随机偏移；八组使用相同种子与偏移序列。若要复用固定出生条件，将 `--spawn-xy-jitter 0.02` 改为 `0`。重复次数不改变地形形状，不代表重新生成 500 种地形。
+正式命令速度设为 0.8 m/s、每次最多 30 s，出生位置在 X/Y 方向各加 ±2 cm 的可复现随机偏移。比较多组时请使用相同种子与偏移序列。若要复用固定出生条件，将 `--spawn-xy-jitter 0.02` 改为 `0`。重复次数不改变地形形状，不代表重新生成 500 种地形。
 
 每组模型仍运行十种地形各 500 次（共 5000 次），每轮保存尝试结果用于成功率。详细指标仅保留每组、每种地形按完成顺序的前 10 次成功，同一个控制步完成时按环境编号排序；`--metric-successes-per-terrain` 可修改该配额，设为 0 时仅保存结果。某地形不足 10 次成功时保存实际成功次数，不额外增加尝试。成功但计量窗口为零的轮次仍占一个成功名额并保留零样本标记，不补选或把缺失指标填零。
 
@@ -123,26 +125,26 @@ G7 楼梯课程策略使用 `--group g7_v1`。独立评测使用固定速度和�
 
 默认读取 `logs/<组名>/model_20000.pt`，也支持 `logs/nezha_moe_cts/<组名>/<运行目录>/model_20000.pt`。`--log-root` 可指定其他根目录；`--checkpoint -1` 选择各组最大数字轮次。相同轮次存在多个运行时拒绝自动选择，需指定 `--checkpoint-path`。加载时检查学生、Actor、Critic 的结构与专家数量，恢复 checkpoint 的观测 schema、环境及控制参数。另一台电脑的机器人资源路径会映射到本仓库的同名 `resources/` 路径，并记录资源 SHA256。
 
-输出目录必须不存在，避免覆盖之前数据。八组依次在独立进程运行，使用相同评估种子、地形、速度和尝试次数；单组出错即停止批处理，保留已有文件和状态。缺少任何一组模型时在启动前报错。所有 CSV 自动逐行校验，结果写入 `data_validation.json`。
+输出目录必须不存在，避免覆盖之前数据。指定 `--group all` 后，各组依次在独立进程运行，共用评估种子、地形、速度和尝试次数。单组出错即停止批处理，保留已有文件和状态。缺少任何一组模型时在启动前报错。所有 CSV 自动逐行校验，结果写入 `data_validation.json`。
 
 ## 固定协议
 
-### G7 Student / Actor 专家权重
+### G12 v12 Student / Actor 专家权重
 
-仅采集 G7 两个部署模块的专家权重，可运行：
+下面的命令只采集 G12 v12 两个部署模块的专家权重。
 
 ```bash
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group g7_all_moe --checkpoint 20000 --expert-weights-only \
+  --group g12_v12 --checkpoint 20000 --expert-weights-only \
   --envs-per-terrain 20 --episodes-per-terrain 500 \
   --metric-successes-per-terrain 10 \
   --spawn-xy-jitter 0.02 --speed 0.8 --seed 10 --max-seconds 30 \
-  --output-dir evaluations/g7_student_actor_experts_20000_seed10
+  --output-dir evaluations/g12_v12_student_actor_experts_20000_seed10
 ```
 
-每组地形仍运行 500 次，仅保留其前 10 次成功的完整计量窗口；不足 10 次则保留实际次数。每种地形分别写入 `experts/<地形>/student_weights.csv`、`experts/<地形>/actor_weights.csv`。G7 每个模块各有 8 个专家，对应 `expert_00_weight`～`expert_07_weight`，每行权重之和约为 1。两个模块的专家编号各自独立。
+每组地形仍运行 500 次，仅保留其前 10 次成功的完整计量窗口；不足 10 次则保留实际次数。每种地形分别写入 `experts/<地形>/student_weights.csv`、`experts/<地形>/actor_weights.csv`。G12 v12 每个模块各有 8 个专家，对应 `expert_00_weight`～`expert_07_weight`，每行权重之和约为 1。两个模块的专家编号各自独立。
 
-权重来自生成实际动作的同一次前向计算，时间戳是控制区间起点的观测时刻；每行同时记录区间起止时间、`control_step`、`trial_id`、模型与地形。首次检测到进入测试区的区间仍排除，之后包含终止控制区间。此模式不计算 Critic，也不重复输出功率、COT、速度跟踪等详细采样文件；保留所有轮次结果、索引、通过时间和成功率。采集结束自动校验概率和、地形标注、时钟、样本数和成功轮次筛选。`--expert-weights-only` 仅允许 G7，不能与 `--no-record` 同用。
+权重来自生成实际动作的同一次前向计算，时间戳是控制区间起点的观测时刻；每行同时记录区间起止时间、`control_step`、`trial_id`、模型与地形。首次检测到进入测试区的区间仍排除，之后包含终止控制区间。此模式不计算 Critic，也不重复输出功率、COT、速度跟踪等详细采样文件；保留所有轮次结果、索引、通过时间和成功率。采集结束自动校验概率和、地形标注、时钟、样本数和成功轮次筛选。`--expert-weights-only` 要求 Student 和 Actor 均为 MoE，且不能与 `--no-record` 同用。
 
 默认的十种地形含 45 cm 高台。其余高度可通过 `--terrain-types` 显式选择。楼梯名称中的 `concave` 表示先下后上，`convex` 表示先上后下。
 
@@ -191,7 +193,7 @@ G7 楼梯课程策略使用 `--group g7_v1`。独立评测使用固定速度和�
 | `metadata.json` | 模型/资源/源代码 SHA256、环境配置、地形参数、关节名称映射、dt、协议及运行状态 |
 | `data_validation.json` | CSV 连续性、子步与控制步对应、终止状态、样本数、指令和有限值校验结果 |
 
-批次根目录还有 `batch.json` 和包含八组计数的 `event_counts.csv`。每次单组采集生成唯一 `run_id`，同时写入 `metadata.json`。轮次表和四类指标 CSV 每行都有 `run_id`、`trial_id`，ID 格式为 `<run_id>/<模型组>/<地形>/env0000/ep0000`；环境编号与环境内轮次从 0 开始。终止结果以 `episodes.csv` / `trial_index.csv` 为准。新模式不再输出 `physics.csv`、`trajectory.csv`，也不在每条采样行重复写大段 metadata JSON；历史全量文件仍可用校验器检查。`j00`～`j15` 与 `metadata.json.joint_names` 顺序一致，含四个轮关节。
+批次根目录还有 `batch.json` 和包含各组计数的 `event_counts.csv`。每次单组采集生成唯一 `run_id`，同时写入 `metadata.json`。轮次表和四类指标 CSV 每行都有 `run_id`、`trial_id`，ID 格式为 `<run_id>/<模型组>/<地形>/env0000/ep0000`；环境编号与环境内轮次从 0 开始。终止结果以 `episodes.csv` / `trial_index.csv` 为准。新模式不再输出 `physics.csv`、`trajectory.csv`，也不在每条采样行重复写大段 metadata JSON；历史全量文件仍可用校验器检查。`j00`～`j15` 与 `metadata.json.joint_names` 顺序一致，含四个轮关节。
 
 后续筛选时，在 `trial_index.csv` 选择 `metrics_selected=True` 的轮次，再按 `trial_id` 提取各指标文件的全部行。`success_rank` 是该地形按完成顺序的成功序号；`recorded_control_samples` / `recorded_physics_samples` 为实际保留样本数，原 `control_sample_count` / `physics_sample_count` 为计量窗口内步数。所有尝试均有索引，只有选中的成功轮次有详细指标。进一步选择最佳单次时保留所选 ID 和筛选依据，成功率仍使用全部 500 次完整尝试。
 

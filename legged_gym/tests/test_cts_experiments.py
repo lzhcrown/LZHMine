@@ -1,4 +1,4 @@
-"""Exercise all eight CTS ablations through configuration, resume and export."""
+"""Exercise registered CTS courses through configuration, resume and export."""
 
 import copy
 import importlib.util
@@ -15,10 +15,12 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 from experiments.g12_v1 import maneuver as archived_v1
 from experiments.g12_v2 import genesis as archived_v2
 from experiments.registry import (
-    EXPERIMENT_KEYS, G12_V4_ABLATION_KEYS, G12_V12_ABLATION_KEYS, LEGACY_EXPERIMENT_KEYS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+    ALL_MOE_EXPERIMENT_KEYS, DEFAULT_EXPERIMENT, EXPERIMENT_KEYS, G12_V12_ABLATION_KEYS,
+    G12_V13_ABLATION_KEYS, G12_V13_MOE_GROUPS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
     clone_config, configure_experiment, export_path, get_experiment,
 )
 from experiments.common import export_main, inference_experiment_config
+from legged_gym.evaluation.experts import act_with_expert_weights
 from legged_gym.terrains.platform_rewards import platform_v1_reward_scales
 from deploy.deploy_mujoco.runtime import NezhaCTSPolicyRuntime
 from legged_gym.scripts import export_nezha_moe_cts as export_script
@@ -29,34 +31,33 @@ from test_cts_runner import (
 )
 
 
-GROUPS = {
-    "g0_mlp": ("mlp", "mlp", "mlp"),
-    "g1_student_moe": ("moe", "mlp", "mlp"),
-    "g2_actor_moe": ("mlp", "moe", "mlp"),
-    "g3_student_actor_moe": ("moe", "moe", "mlp"),
-    "g4_critic_moe": ("mlp", "mlp", "moe"),
-    "g5_student_critic_moe": ("moe", "mlp", "moe"),
-    "g6_actor_critic_moe": ("mlp", "moe", "moe"),
-    "g7_all_moe": ("moe", "moe", "moe"),
+EXPECTED_MOE = {
+    "student_encoder_type": "moe", "expert_num": 8,
+    "actor_type": "moe", "actor_expert_num": 8,
+    "critic_type": "moe", "critic_expert_num": 8,
 }
-DUAL_VALUE_GROUPS = ("g12_v4", "g12_v1", "g12_v2")
-VALUE_CONTROL_GROUPS = (*DUAL_VALUE_GROUPS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT)
+DUAL_VALUE_GROUPS = ("g12_v4", "g12_v1", "g12_v2", "g12_v12", "g12_v12_random_dual", "g12_v12_label_dual")
+VALUE_CONTROL_GROUPS = (*DUAL_VALUE_GROUPS, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
+                        "g12_v12_single", "g12_v12_label_single")
+TRAINED_GROUPS = ("g7_v2", *VALUE_CONTROL_GROUPS, *G12_V13_MOE_GROUPS)
 MANEUVER_THRESHOLDS = dict(
     maneuver_turn_max_speed=.10, maneuver_turn_min_yaw=.20, maneuver_lateral_min_speed=.10,
 )
-STRUCTURE_FIELDS = (
-    "student_encoder_type", "expert_num", "actor_type", "actor_expert_num",
-    "critic_type", "critic_expert_num",
-)
+STRUCTURE_FIELDS = tuple(EXPECTED_MOE)
 
 
-def expected_policy(key):
-    student, actor, critic = ("moe", "moe", "moe") if key in VALUE_CONTROL_GROUPS else GROUPS[key]
-    return {
-        "student_encoder_type": student, "expert_num": 8 if student == "moe" else 0,
-        "actor_type": actor, "actor_expert_num": 8 if actor == "moe" else 0,
-        "critic_type": critic, "critic_expert_num": 8 if critic == "moe" else 0,
-    }
+def expected_structure(key):
+    expected = EXPECTED_MOE.copy()
+    if key in G12_V13_ABLATION_KEYS:
+        for name, type_field, count_field in (
+            ("student", "student_encoder_type", "expert_num"),
+            ("actor", "actor_type", "actor_expert_num"),
+            ("critic", "critic_type", "critic_expert_num"),
+        ):
+            if name not in key.split("_"):
+                expected[type_field] = "mlp"
+                expected[count_field] = 0
+    return expected
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -99,47 +100,40 @@ def config_dict(cpu_task_registry, value):
     return copy.deepcopy(sys.modules[helpers_name].class_to_dict(value))
 
 
-def test_complete_factorial_only_changes_structure_and_run_metadata(actual_config_module, cpu_task_registry):
-    assert tuple(LEGACY_EXPERIMENT_KEYS) == tuple(GROUPS)
+def test_registered_courses_keep_moe_structure_and_independent_run_metadata(actual_config_module, cpu_task_registry):
+    assert DEFAULT_EXPERIMENT == "g12_v12"
+    assert export_script.EXPERIMENT == get_experiment(DEFAULT_EXPERIMENT).RUNNER["experiment_name"]
+    assert export_script.DEFAULT_EXPORT_PATH == export_path(DEFAULT_EXPERIMENT)
     base = actual_config_module.NezhaMoECTSCfgPPO()
     initial = config_dict(cpu_task_registry, base)
-    assert tuple(G12_V4_ABLATION_KEYS) == tuple(GROUPS)[:-1]
-    common = []
-    for key in (*G12_V4_ABLATION_KEYS, "g12_v4"):
+    for key in EXPERIMENT_KEYS:
         experiment = get_experiment(key)
         assert experiment.TASK_NAME == "nezha_cts_" + key
-        structure = expected_policy("g7_all_moe" if key == "g12_v4" else key)
-        assert {f: experiment.POLICY[f] for f in STRUCTURE_FIELDS} == structure
+        expected = expected_structure(key)
+        assert (key in ALL_MOE_EXPERIMENT_KEYS) == (expected == EXPECTED_MOE)
+        assert {f: experiment.POLICY[f] for f in STRUCTURE_FIELDS} == expected
         value = config_dict(cpu_task_registry, configure_experiment(base, key))
-        assert {field: value["policy"][field] for field in STRUCTURE_FIELDS} == structure
-        assert value["policy"]["critic_task_count"] == 2
-        assert value["runner"]["experiment_revision"] == get_experiment("g12_v4").RUNNER["experiment_revision"]
+        assert {field: value["policy"][field] for field in STRUCTURE_FIELDS} == expected
         assert value["runner"]["experiment_key"] == key
         assert value["runner"]["experiment_name"] == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
-        for field in STRUCTURE_FIELDS:
-            value["policy"].pop(field)
-        for field in experiment.RUNNER:
-            value["runner"].pop(field)
-        common.append(value)
-    assert all(value == common[0] for value in common)
+        assert value["policy"]["latent_dim"] == 32
+        assert value["policy"]["teacher_encoder_hidden_dims"] == [512, 256]
+        assert value["runner"]["save_interval"] == (100 if key == "g7_v3" else 1000)
+        assert value["algorithm"]["teacher_env_ratio"] == 0.75
     assert config_dict(cpu_task_registry, base) == initial
-    assert common[0]["policy"]["latent_dim"] == 32
-    assert common[0]["policy"]["teacher_encoder_hidden_dims"] == [512, 256]
-    assert common[0]["runner"]["save_interval"] == 1000
-    assert common[0]["algorithm"]["teacher_env_ratio"] == 0.75
 
 
 def test_mutating_one_experiment_cannot_change_other_or_shared_defaults(actual_config_module):
     base = actual_config_module.NezhaMoECTSCfgPPO()
-    configs = {key: configure_experiment(base, key) for key in GROUPS}
-    changed = configs["g0_mlp"]
+    configs = {key: configure_experiment(base, key) for key in VALUE_CONTROL_GROUPS}
+    changed = configs[DEFAULT_EXPERIMENT]
     for field in ("actor_hidden_dims", "critic_hidden_dims", "student_encoder_hidden_dims"):
         getattr(changed.policy, field).append(17)
     changed.runner.wandb_tags.append("temporary-test-tag")
     changed.algorithm.learning_rate = 0.2
     for key, config in configs.items():
-        if key == "g0_mlp":
+        if key == DEFAULT_EXPERIMENT:
             continue
         assert config.policy.actor_hidden_dims == [512, 256, 128]
         assert config.policy.critic_hidden_dims == [512, 256, 128]
@@ -148,7 +142,7 @@ def test_mutating_one_experiment_cannot_change_other_or_shared_defaults(actual_c
         assert config.algorithm.learning_rate == base.algorithm.learning_rate == 1e-3
     assert base.policy.actor_hidden_dims == [512, 256, 128]
     assert actual_config_module.NezhaMoECTSCfgPPO().policy.critic_hidden_dims == [512, 256, 128]
-    assert "temporary-test-tag" not in get_experiment("g0_mlp").RUNNER["wandb_tags"]
+    assert "temporary-test-tag" not in get_experiment(DEFAULT_EXPERIMENT).RUNNER["wandb_tags"]
 
 
 def test_real_task_registration_preserves_environment_and_training_isolation(
@@ -187,10 +181,12 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     tasks = {get_experiment(key).TASK_NAME for key in EXPERIMENT_KEYS}
     assert len(tasks) == len(EXPERIMENT_KEYS)
     assert tasks <= set(cpu_task_registry.task_classes)
-    assert set(EXPERIMENT_KEYS) == set(GROUPS) | {
+    assert set(EXPERIMENT_KEYS) == {
         "g7_v1", "g7_v2", "g7_v3", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
         "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
         "g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual",
+        "g12_v13_mlp", "g12_v13_student_moe", "g12_v13_actor_moe", "g12_v13_student_actor_moe",
+        "g12_v13_critic_moe", "g12_v13_student_critic_moe", "g12_v13_actor_critic_moe",
     }
     native_task = get_experiment("g7_v1").TASK_NAME
     recovery_task = get_experiment("g7_v3").TASK_NAME
@@ -226,10 +222,11 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v13_task) is MixedEnv
     specialized_tasks = {native_task, recovery_task, platform_task, mixed_task, stop_task, height_task,
                          single_task, v5_task, v6_task, v7_task, v8_task, v9_task, v10_task, v11_task, v12_task, v13_task}
-    ablation_tasks = {get_experiment(key).TASK_NAME for key in (*G12_V4_ABLATION_KEYS, *G12_V12_ABLATION_KEYS)}
+    ablation_tasks = {get_experiment(key).TASK_NAME for key in (*G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS)}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)
     assert all(cpu_task_registry.get_task_class(task) is FakeVectorEnv for task in tasks - specialized_tasks - ablation_tasks)
-    general_env, general_train = cpu_task_registry.get_cfgs(get_experiment("g7_all_moe").TASK_NAME)
+    general_env = actual_config_module.NezhaMoECTSCfg()
+    _, general_train = cpu_task_registry.get_cfgs(native_task)
     platform_env, platform_train = cpu_task_registry.get_cfgs(platform_task)
     v2_env, v2_train = cpu_task_registry.get_cfgs(get_experiment("g7_v2").TASK_NAME)
     recovery_env, recovery_train = cpu_task_registry.get_cfgs(recovery_task)
@@ -442,20 +439,15 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
         assert cfg.runner.experiment_name == "nezha_moe_cts/" + key
         assert export_path(key).endswith("/nezha/policy/" + key + ".pt")
     assert not getattr(general_env.rewards, "platform_scales", None)
-    for key in G12_V4_ABLATION_KEYS:
-        env, train = cpu_task_registry.get_cfgs(get_experiment(key).TASK_NAME)
-        assert config_dict(cpu_task_registry, env) == expected_v4
-        assert {field: getattr(train.policy, field) for field in STRUCTURE_FIELDS} == expected_policy(key)
-        assert train.policy.critic_task_count == 2
     assert general_env.env.num_one_step_observations == 57
     assert getattr(general_train.policy, "critic_task_count", 1) == 1
-    env, train = cpu_task_registry.get_cfgs(get_experiment("g0_mlp").TASK_NAME)
+    env, train = cpu_task_registry.get_cfgs(v12_task)
     env.commands.ranges.lin_vel_x[0] = -99.0
     env.terrain.wf_sub_terrains.clear()
     train.policy.student_encoder_hidden_dims.append(17)
-    for key in (*G12_V4_ABLATION_KEYS, "g12_v4"):
+    for key in (*G12_V12_ABLATION_KEYS, "g12_v12"):
         fresh_env, fresh_train = cpu_task_registry.get_cfgs(get_experiment(key).TASK_NAME)
-        assert config_dict(cpu_task_registry, fresh_env) == expected_v4
+        assert config_dict(cpu_task_registry, fresh_env) == expected_v12
         assert fresh_train.policy.student_encoder_hidden_dims == [512, 256, 256]
 
 
@@ -679,7 +671,7 @@ def test_v1_uses_wf_for_unversioned_inference_but_requires_current_revision_to_r
     with pytest.raises(ValueError, match="earlier revision"):
         validate_experiment_revision(key, checkpoint)
     task, policy = inference_experiment_config(key, checkpoint)
-    assert task == get_experiment("g7_all_moe").TASK_NAME
+    assert task == get_experiment("g7_v2").TASK_NAME
     assert policy["critic_task_count"] == 2
     runner["experiment_revision"] = group.REVISION
     validate_experiment_revision(key, checkpoint)
@@ -752,8 +744,12 @@ def experiment_checkpoints(tmp_path_factory):
     """Run real PPO and distillation before exercising persistence boundaries."""
     root = tmp_path_factory.mktemp("cts_experiment_checkpoints")
     with pytest.MonkeyPatch.context() as patch:
-        mixed_cfg = load_config_module(patch).NezhaMoECTSCfg()
+        module = load_config_module(patch)
+        mixed_cfg = clone_config(module.NezhaMoECTSCfg())
         get_experiment("g12_v4").configure_environment(mixed_cfg)
+        v13_cfg = clone_config(module.NezhaMoECTSCfg())
+        get_experiment("g12_v13").configure_environment(v13_cfg)
+        v13_policy_defaults = vars(clone_config(module.NezhaMoECTSCfgPPO().policy))
 
     class MixedVectorEnv(FakeVectorEnv):
         num_one_step_obs = mixed_cfg.env.num_one_step_observations
@@ -765,39 +761,38 @@ def experiment_checkpoints(tmp_path_factory):
             self.observation_config = mixed_cfg.env.observation_config
             self.high_platform_mask = torch.arange(self.num_envs) % 2 == 0
 
+    class V13VectorEnv(MixedVectorEnv):
+        num_privileged_obs = v13_cfg.env.num_privileged_obs
+
+        def __init__(self):
+            super().__init__()
+            self.observation_config = v13_cfg.env.observation_config
+
     result = {}
-    trained_groups = (*GROUPS, *VALUE_CONTROL_GROUPS)
-    specifications = {key: get_experiment(key).POLICY for key in trained_groups}
+    specifications = {key: get_experiment(key).POLICY for key in TRAINED_GROUPS}
     for field in ("expert_num", "actor_expert_num", "critic_expert_num"):
-        specifications[field + "_4"] = {**expected_policy("g7_all_moe"), field: 4}
-    for key in ("g1_student_moe", "g3_student_actor_moe"):
-        specifications["legacy_" + key] = expected_policy(key)
+        specifications[field + "_4"] = {**EXPECTED_MOE, field: 4}
     for i, (label, policy_config) in enumerate(specifications.items()):
         torch.manual_seed(100 + i)
         settings = runner_config()
+        if label in G12_V13_MOE_GROUPS:
+            settings["policy"].update(v13_policy_defaults)
         settings["policy"].update(policy_config)
-        if label in trained_groups:
-            settings["runner"].update(get_experiment(label).RUNNER)
-        elif label == "legacy_g3_student_actor_moe":
-            settings["runner"]["experiment_key"] = "g3_student_actor_moe"
+        # Expert-count controls must have the same experiment key as their target.
+        key = label if label in TRAINED_GROUPS else "g7_v2"
+        settings["runner"].update(get_experiment(key).RUNNER)
         settings["runner"].update(
             run_name="original_" + label,
             wandb_tags=["saved-checkpoint", label], wandb_notes="Prior run metadata",
         )
-        env = MixedVectorEnv() if label in (*G12_V4_ABLATION_KEYS, *VALUE_CONTROL_GROUPS) else FakeVectorEnv()
+        if key in G12_V13_MOE_GROUPS:
+            env = V13VectorEnv()
+        else:
+            env = MixedVectorEnv() if key in VALUE_CONTROL_GROUPS else FakeVectorEnv()
         runner = MoECTSOnPolicyRunner(env, settings)
         runner.learn(1)
         path = root / (label + ".pt")
         runner.save(path)
-        if label.startswith("legacy_"):
-            checkpoint = cts_checkpoint.load_cts_checkpoint(path)
-            for section in (checkpoint["policy_config"], checkpoint["train_config"]["policy"]):
-                for field in ("student_encoder_type", "critic_type", "critic_expert_num"):
-                    section.pop(field, None)
-                if label == "legacy_g1_student_moe":
-                    section.pop("actor_type", None)
-                    section.pop("actor_expert_num", None)
-            torch.save(checkpoint, path)
         result[label] = (path, runner)
     return result
 
@@ -807,15 +802,18 @@ MISMATCHES = (
     ("g12_v2", "g12_v1", "experiment_key|checkpoint from"),
     ("g12_v4", PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, "experiment_key|checkpoint from"),
     (PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, "g12_v4", "experiment_key|checkpoint from"),
-    ("g0_mlp", "g1_student_moe", "checkpoint from g0_mlp"),
-    ("g1_student_moe", "g0_mlp", "checkpoint from g1_student_moe"),
-    ("g0_mlp", "g2_actor_moe", "checkpoint from g0_mlp"),
-    ("g2_actor_moe", "g0_mlp", "checkpoint from g2_actor_moe"),
-    ("g0_mlp", "g4_critic_moe", "checkpoint from g0_mlp"),
-    ("g4_critic_moe", "g0_mlp", "checkpoint from g4_critic_moe"),
-    ("g7_all_moe", "expert_num_4", "expert_num"),
-    ("g7_all_moe", "actor_expert_num_4", "actor_expert_num"),
-    ("g7_all_moe", "critic_expert_num_4", "critic_expert_num"),
+    ("g12_v12", "g12_v12_single", "experiment_key|checkpoint from"),
+    ("g12_v12_single", "g12_v12", "experiment_key|checkpoint from"),
+    ("g12_v12_label_single", "g12_v12_single", "experiment_key|checkpoint from"),
+    ("g12_v12_label_dual", "g12_v12", "experiment_key|checkpoint from"),
+    ("g12_v12", "g12_v12_random_dual", "experiment_key|checkpoint from"),
+    ("g12_v12_random_dual", "g12_v12", "experiment_key|checkpoint from"),
+    ("g12_v13", "g12_v13_mlp", "experiment_key|checkpoint from"),
+    ("g12_v13_student_actor_moe", "g12_v13", "experiment_key|checkpoint from"),
+    ("g12_v13_actor_moe", "g12_v13_actor_critic_moe", "experiment_key|checkpoint from"),
+    ("g7_v2", "expert_num_4", "expert_num"),
+    ("g7_v2", "actor_expert_num_4", "actor_expert_num"),
+    ("g7_v2", "critic_expert_num_4", "critic_expert_num"),
 )
 
 
@@ -841,15 +839,18 @@ def test_explicit_resume_rejects_mismatched_structure_before_allocating_or_resto
     assert not hasattr(args, "cts_resume_path")
 
 
-@pytest.mark.parametrize("key", (*GROUPS, *VALUE_CONTROL_GROUPS))
+@pytest.mark.parametrize("key", TRAINED_GROUPS)
 def test_each_group_trains_resumes_both_optimizers_and_exports(
         tmp_path, monkeypatch, cpu_task_registry, experiment_checkpoints, key):
     path, original = experiment_checkpoints[key]
     checkpoint = cts_checkpoint.load_cts_checkpoint(path)
-    expected = expected_policy(key)
+    expected = expected_structure(key)
     assert {field: checkpoint["policy_config"][field] for field in STRUCTURE_FIELDS} == expected
-    dual_value = key in (*G12_V4_ABLATION_KEYS, *DUAL_VALUE_GROUPS)
+    dual_value = key in DUAL_VALUE_GROUPS or key in G12_V13_MOE_GROUPS
     assert checkpoint["policy_config"]["critic_task_count"] == (2 if dual_value else 1)
+    if key in G12_V13_MOE_GROUPS:
+        assert (original.env.num_obs, original.env.num_privileged_obs) == (232, 316)
+        assert checkpoint["policy_config"]["latent_dim"] == 32
     task, policy_cfg = inference_experiment_config(key, checkpoint)
     assert task == get_experiment(key).TASK_NAME
     cts_checkpoint.validate_checkpoint_policy(checkpoint, policy_cfg)
@@ -875,7 +876,7 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
     events = EventAccumulator(restored.log_dir).Reload()
     tags = events.Tags()["scalars"]
     assert "Loss/mean_latent_loss" in tags
-    if key in VALUE_CONTROL_GROUPS:
+    if key in VALUE_CONTROL_GROUPS or key in G12_V13_MOE_GROUPS:
         for task in ("ordinary", "high_platform"):
             assert events.Scalars(f"Value/{task}/samples")[-1].value > 0
     for prefix, count in (
@@ -910,6 +911,11 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
         assert actions.shape == (3, FakeVectorEnv.num_actions)
         assert torch.isfinite(actions).all()
         assert torch.allclose(deployed(history), actions, atol=1e-6, rtol=1e-5)
+        if key in ("g12_v13", "g12_v13_student_actor_moe"):
+            captured, weights = act_with_expert_weights(policy, history)
+            torch.testing.assert_close(captured, actions)
+            torch.testing.assert_close(weights["student"], deployed.get_expert_probabilities(history))
+            torch.testing.assert_close(weights["actor"], deployed.get_actor_expert_probabilities(history))
         for teacher in (True, False):
             values = policy.evaluate(history, privileged, is_teacher=teacher,
                                      platform_mask=torch.tensor([True, False, True]))
@@ -955,33 +961,8 @@ def test_each_group_trains_resumes_both_optimizers_and_exports(
                 NezhaCTSPolicyRuntime(str(output), expected_policy=wrong, **runtime_kwargs)
 
 
-@pytest.mark.parametrize("key", ["g1_student_moe", "g3_student_actor_moe"])
-def test_legacy_student_moe_mlp_critic_checkpoint_exports_and_refuses_mixed_course_resume(
-        tmp_path, cpu_task_registry, experiment_checkpoints, monkeypatch, key):
-    path, original = experiment_checkpoints["legacy_" + key]
-    checkpoint = cts_checkpoint.load_cts_checkpoint(path)
-    assert {field: checkpoint["policy_config"][field] for field in STRUCTURE_FIELDS} == expected_policy(key)
-    assert checkpoint["policy_config"]["critic_task_count"] == 1
-    config = training_config(key, str(path))
-    cpu_task_registry.register("test", FakeVectorEnv, SimpleNamespace(), config)
-    task, policy_cfg = inference_experiment_config(key, checkpoint)
-    assert task == get_experiment("g7_all_moe").TASK_NAME
-    cts_checkpoint.validate_checkpoint_policy(checkpoint, policy_cfg)
-    with pytest.raises(ValueError, match="checkpoint from " + key + "|revision"):
-        cpu_task_registry.make_alg_runner(
-            FakeVectorEnv(), "test", args=training_args(), log_root=None,
-        )
-    output = tmp_path / "legacy.pt"
-    monkeypatch.setattr(sys, "argv", ["export.py", "--checkpoint", str(path), "--output", str(output)])
-    export_main(key)
-    deployed = torch.jit.load(str(output))
-    history = torch.randn(3, FakeVectorEnv.num_obs)
-    with torch.inference_mode():
-        torch.testing.assert_close(deployed(history), original.get_inference_policy()(history))
-
-
 def test_dual_value_ablation_without_revision_cannot_be_replayed_as_wf(experiment_checkpoints):
-    key = "g0_mlp"
+    key = "g12_v12_label_dual"
     path, _ = experiment_checkpoints[key]
     checkpoint = cts_checkpoint.load_cts_checkpoint(path)
     runner = checkpoint["train_config"]["runner"]
@@ -1021,7 +1002,7 @@ def test_wrong_group_export_cannot_create_or_overwrite_policy(
 ])
 def test_checkpoint_cannot_relabel_saved_moe_weights_as_mlp(
         experiment_checkpoints, module_field, count_field, prefix):
-    path, _ = experiment_checkpoints["g7_all_moe"]
+    path, _ = experiment_checkpoints["g7_v2"]
     checkpoint = cts_checkpoint.load_cts_checkpoint(path)
     checkpoint["policy_config"][module_field] = "mlp"
     checkpoint["policy_config"][count_field] = 0

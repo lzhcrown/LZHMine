@@ -20,7 +20,7 @@ def read(directory, name):
 def emit(metrics, writer, env_id, episode_index, terrain, status, torque=None):
     metrics.start([env_id], position_world=[[0., 0., 0.]], velocity_world=[[1., 0., 0.]],
                   goal_direction_xy=[[1., 0.]], mass_kg=[20.], gravity_m_s2=9.81,
-                  metadata=[dict(task='g0_mlp', checkpoint='model.pt', terrain=terrain, terrain_id=env_id,
+                  metadata=[dict(task='g12_v12', checkpoint='model.pt', terrain=terrain, terrain_id=env_id,
                                  episode_index=episode_index, eval_seed=10, entry_time_s=.02, exit_time_s=.04,
                                  travel_direction=1, selected_side='all', trial_elapsed_s=.04)])
     for _ in range(4):
@@ -52,7 +52,7 @@ def capture(directory, limit=1):
                 assert before == 0 and read(directory, 'power') == []
             assert not writer.pending
         writer.write_summary(rows)
-        metadata = dict(status='complete', group='g0_mlp', checkpoint='model.pt', recorded_attempts=6,
+        metadata = dict(status='complete', group='g12_v12', checkpoint='model.pt', recorded_attempts=6,
                         run_id=writer.run_id, trial_annotation_schema=1,
                         protocol=dict(data_mode='first_successes_split', metric_successes_per_terrain=limit,
                                       terrain_types=['flat', 'slope'], envs_per_terrain=1, episodes_per_env=3,
@@ -104,7 +104,7 @@ def test_full_quota_discards_other_inflight_candidates_and_interrupts():
                                            physics_sink=writer.write_physics, trajectory_sink=writer.write_trajectories)
             metrics.start([0, 1], position_world=[[0., 0., 0.]] * 2, velocity_world=[[0., 0., 0.]] * 2,
                           goal_direction_xy=[[1., 0.]] * 2, mass_kg=[20., 20.], gravity_m_s2=9.81,
-                          metadata=[dict(task='g0_mlp', terrain='flat', entry_time_s=0., travel_direction=1)] * 2)
+                          metadata=[dict(task='g12_v12', terrain='flat', entry_time_s=0., travel_direction=1)] * 2)
             metrics.physics_step(torch.ones(2, 2), torch.ones(2, 2), torch.ones(2, 2), .005)
             assert len(writer.pending) == 2
             assert read(directory, 'power') == []

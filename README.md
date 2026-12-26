@@ -359,29 +359,43 @@ group=g12_v12_label_single
 
 也可使用 `--init_from <v12 训练检查点路径>` 替换 `--from_scratch`，新增输入的权重列初始化为零。`--resume` 仅用于继续已有的 v13 训练。
 
-### G0–G6 与 G12 v4 的网络结构对照
+### G12 v13 多层次 MoE 消融实验
 
-G0–G6 使用 G12 v4 的混合地图、课程升级条件、常规与高台奖励、速度和净高指令、控制器以及 PPO 与蒸馏配置。默认目标净高为 0.53 m，高台运动腿姿项 `run_still` 权重为 −0.07。每组保留原来的隐藏层宽度，每个 MoE 模块有 8 个专家。教师均为 MLP，Critic 均输出常规和高台两项价值，按样本所属任务选择。部署时，学生将 232 维本体与指令历史（58 维 × 4 帧）编码成 32 维潜变量。Actor 接收潜变量和当前 58 维观测，输出 16 个动作。[G12 v4 配置](experiments/g12_v4/config.py)
+以原有 `g12_v13` 为完整模型。三位编号依次对应 Student、Actor、Critic，1 表示保留原有 8 专家 MoE，0 表示换成等参数量的 MLP。所有组使用相同的 316 维特权观测、奖励、采样、课程及 PPO 配置。Critic 均以 316 维特权观测和 32 维隐变量为输入，按真实地形选择常规或高台价值头。
 
-| 训练入口所在目录 | 学生编码器 | Actor | Critic |
-|---|---|---|---|
-| `g0_mlp` | MLP | MLP | MLP |
-| `g1_student_moe` | MoE | MLP | MLP |
-| `g2_actor_moe` | MLP | MoE | MLP |
-| `g3_student_actor_moe` | MoE | MoE | MLP |
-| `g4_critic_moe` | MLP | MLP | MoE |
-| `g5_student_critic_moe` | MoE | MLP | MoE |
-| `g6_actor_critic_moe` | MLP | MoE | MoE |
-| `g12_v4` | MoE | MoE | MoE |
+| 编号 | 实验名 | Student | Actor | Critic |
+|---|---|---|---|---|
+| M000 | `g12_v13_mlp` | MLP | MLP | MLP |
+| M100 | `g12_v13_student_moe` | MoE | MLP | MLP |
+| M010 | `g12_v13_actor_moe` | MLP | MoE | MLP |
+| M110 | `g12_v13_student_actor_moe` | MoE | MoE | MLP |
+| M001 | `g12_v13_critic_moe` | MLP | MLP | MoE |
+| M101 | `g12_v13_student_critic_moe` | MoE | MLP | MoE |
+| M011 | `g12_v13_actor_critic_moe` | MLP | MoE | MoE |
+| M111 | `g12_v13` | MoE | MoE | MoE |
 
-在仓库根目录运行以下命令。将路径中的组名替换为表中对应目录，即可使用相同预算和种子训练各组。
+[替换配置](experiments/v13_ablation.py)逐模块匹配参数量，计入门控权重和偏置。每组训练参数共 3,051,736 个，导出的 Student 与 Actor 共 1,830,672 个。实际计算开销可通过训练吞吐量和部署延迟另行对照。
+
+| 模块 | MLP 隐层宽度 | 每种结构的参数量 |
+|---|---|---:|
+| Student | 1072 → 572 → 492 | 1,161,224 |
+| Actor | 1012 → 456 → 244 | 669,448 |
+| Critic | 920 → 494 → 288 | 919,192 |
+
+所有组均保留 Teacher 和隐变量蒸馏。只有 Student 使用 MoE 时才计算门控负载均衡损失。因此，Student 的消融同时衡量专家结构和配套正则项的作用。
+
+各组使用相同的种子集合和训练预算，从头训练。将 `group` 替换为表中的实验名。每组的日志保存在 `logs/nezha_moe_cts/<实验名>/`。
 
 ```bash
-.venv/bin/python experiments/g1_student_moe/train.py \
-  --from_scratch --headless --max_iterations 20000 --num_envs 4096 --seed 10 --rl_device cuda:0
+group=g12_v13_actor_moe
+.venv/bin/python "experiments/$group/train.py" --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
 ```
 
-`g7_all_moe` 及早期 G0–G6 的 WF 检查点使用 228 维学生历史和单价值输出。回放已有 WF 模型时，可在对应组的 `play.py` 中用 `--checkpoint_path` 指定旧文件。新版结构消融请从零训练，使用本表的 `g12_v4` 作为同课程全 MoE 对照。
+训练后运行以下命令，将这 8 组已有的 TensorBoard 记录按编号、种子和运行目录分别导出到 `logs/g12_v13_csv/<时间戳>/`。跨组对照表中的空白表示该次运行未记录对应指标，例如 MLP 模块没有门控熵。
+
+```bash
+.venv/bin/python legged_gym/scripts/export_training_curves.py --suite v13
+```
 
 ## Play
 
@@ -392,54 +406,8 @@ Isaac Gym 每轮从出生开始计时，上限为 **30 仿真秒**。楼梯或�
 在任一实验的 `play.py` 或固定地形评估命令中加入 `--joint-angles-csv logs/joint_angles/walk.csv`，即可在同一 CSV 逐步记录 Actor 的 16 维原始动作、12 个腿关节的目标角与实际角、4 个轮轴转角、指令与实际速度、四轮竖直接触力，以及 Student 和 Actor 的专家权重。每行带有机器人编号、回合编号和仿真时间。完整示例见[同步记录说明](legged_gym/evaluation/README.md#记录四条腿的实际关节角)。
 
 ```bash
-cd /home/crown/LZHMine
-
-# 选择对应实验：加载本组最新 checkpoint，播放并自动导出以组名命名的 .pt 文件。
-
-# G0
-.venv/bin/python experiments/g0_mlp/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G1
-.venv/bin/python experiments/g1_student_moe/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G2
-.venv/bin/python experiments/g2_actor_moe/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G3
-.venv/bin/python experiments/g3_student_actor_moe/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G4
-.venv/bin/python experiments/g4_critic_moe/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G5
-.venv/bin/python experiments/g5_student_critic_moe/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G6
-.venv/bin/python experiments/g6_actor_critic_moe/play.py \
-  --load_run -1 --checkpoint -1 \
-  --play_num_envs 1 --play_steps 5000 \
-  --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
-
-# G7
-.venv/bin/python experiments/g7_all_moe/play.py \
+# 加载本组最新检查点并导出学生策略
+.venv/bin/python experiments/g12_v12/play.py \
   --load_run -1 --checkpoint -1 \
   --play_num_envs 1 --play_steps 5000 \
   --command_x 0.5 --command_y 0.0 --command_yaw 0.0 --rl_device cuda:0
@@ -447,76 +415,31 @@ cd /home/crown/LZHMine
 
 ## 查看 TensorBoard
 
+在仓库根目录另开终端执行以下命令，浏览器访问 http://127.0.0.1:6008/ 。要查看全部实验，将日志目录改为 `logs/nezha_moe_cts`。
+
 ```bash
-cd /home/crown/LZHMine
-
-# 在另一个终端选择一条命令启动，浏览器访问对应地址。
-
-# 全部实验：http://127.0.0.1:6007/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts \
-  --host 127.0.0.1 --port 6008
-
-# G0：http://127.0.0.1:6100/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g0_mlp \
-  --host 127.0.0.1 --port 6100
-
-# G1：http://127.0.0.1:6101/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g1_student_moe \
-  --host 127.0.0.1 --port 6101
-
-# G2：http://127.0.0.1:6102/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g2_actor_moe \
-  --host 127.0.0.1 --port 6102
-
-# G3：http://127.0.0.1:6103/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g3_student_actor_moe \
-  --host 127.0.0.1 --port 6103
-
-# G4：http://127.0.0.1:6104/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g4_critic_moe \
-  --host 127.0.0.1 --port 6104
-
-# G5：http://127.0.0.1:6105/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g5_student_critic_moe \
-  --host 127.0.0.1 --port 6105
-
-# G6：http://127.0.0.1:6106/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g6_actor_critic_moe \
-  --host 127.0.0.1 --port 6106
-
-# G7：http://127.0.0.1:6107/#scalars
-.venv/bin/tensorboard \
-  --logdir /home/crown/LZHMine/logs/nezha_moe_cts/g7_all_moe \
-  --host 127.0.0.1 --port 6107
+.venv/bin/tensorboard --logdir logs/nezha_moe_cts/g12_v12 --host 127.0.0.1 --port 6008
 ```
 
 ## Isaac Gym 观看与指标原始数据采集
 
-评测器提供十种默认固定测试地形，包括单阶高 35、25、30 cm 的凹形和凸形楼梯，5×5 m、高 45 cm 的高台，以及平地、粗糙地面和 20° 斜坡。单组使用 `--viewer --no-record` 时，各机器人每轮最长运行 30 仿真秒并自动重试。楼梯和高台以机器人走过中央阶面或台面并在另一侧平地持续稳定支撑为成功。模型默认读取 `logs/<组名>/model_20000.pt`。下列 `--group all` 命令使用原 G0–G7 组名集合。评测新版 G0–G6 与 G12 v4 的对照时，请用 `--group <组名> --checkpoint-path <本次训练的模型路径>` 逐组指定检查点。
+固定地形评测默认使用 `g12_v12`。十种默认地形包括单阶高 35、25、30 cm 的凹形和凸形楼梯，5×5 m、高 45 cm 的高台，以及平地、粗糙地面和 20° 斜坡。楼梯和高台要求机器人到达中央阶面或台面，再到另一侧平地稳定落地。多个运行含同轮次模型时，用 `--checkpoint-path` 指定实际检查点文件。
 
 ```bash
-# 只看八组通过 30 cm 凸形楼梯，不写采集文件
+# 观看学生通过 30 cm 凸形楼梯，不写采集文件
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group all --checkpoint 20000 --viewer --no-record \
+  --group g12_v12 --checkpoint 20000 --viewer --no-record \
   --terrain-types stairs_convex_30cm --episodes-per-env 3
 
-# 正式采集：每组每地形 500 次，20 个并行槽各 25 轮，共 40000 次
+# 每种地形 500 次，20 个并行槽各 25 轮
 .venv/bin/python legged_gym/scripts/evaluate_nezha_moe_cts.py \
-  --group all --checkpoint 20000 --envs-per-terrain 20 --episodes-per-terrain 500 \
+  --group g12_v12 --checkpoint 20000 --envs-per-terrain 20 --episodes-per-terrain 500 \
   --metric-successes-per-terrain 10 \
   --spawn-xy-jitter 0.02 --speed 0.8 --seed 10 --max-seconds 30 \
-  --output-dir evaluations/cts_20000_protocol14_500_success10_seed10
+  --output-dir evaluations/g12_v12_20000_500_success10_seed10
 ```
 
-观看时相机跟随机器人，N/B 切换目标，空格暂停，Esc 结束。正式采集的每组 5000 次尝试全部写入结果及索引；仅每种地形前 10 次成功保留详细指标，分别写入 `power.csv`、`cot.csv`、`tracking.csv`、`stability.csv`。`success_rate.csv` 统计全部尝试的成功率。各表以唯一 `trial_id` 关联，失败和超额成功不保存详细轨迹。地形名、八组名称、观看和采集完整命令见 [使用说明](legged_gym/evaluation/README.md)。
+观看时相机跟随机器人，N/B 切换目标，空格暂停，Esc 结束。采集示例将 5000 次尝试写入结果及索引，`success_rate.csv` 汇总成功率。每种地形前 10 次成功保留详细指标，分别写入 `power.csv`、`cot.csv`、`tracking.csv`、`stability.csv`。各表以 `trial_id` 关联。更多地形和采集选项见[使用说明](legged_gym/evaluation/README.md)。
 
 ## ROS 2 Humble / Gazebo 仿真
 

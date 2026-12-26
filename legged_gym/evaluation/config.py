@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
-from experiments.registry import ALL_MOE_EXPERIMENT_KEYS, EXPERIMENT_KEYS, LEGACY_EXPERIMENT_KEYS, RECOVERY_EXPERIMENT_KEYS, REPO_ROOT, get_experiment
+from experiments.registry import (DEFAULT_EXPERIMENT, EXPERIMENT_KEYS,
+                                  RECOVERY_EXPERIMENT_KEYS, REPO_ROOT, get_experiment)
 from .presets import (PATCH_TERRAIN_TYPES, PATCH_SUPPORTED_TERRAIN_TYPES, PATCH_SIZE_M, PATCH_PLATFORM_LENGTH_M,
                       PATCH_CORRIDOR_WIDTH_M, PATCH_SLOPE_ANGLE_DEG, PATCH_SLOPE_LENGTH_M, PATCH_SLOPE_WIDTH_M)
 from .timing import MAX_ATTEMPT_SECONDS
@@ -14,8 +15,8 @@ from .timing import MAX_ATTEMPT_SECONDS
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description='Capture CTS student evaluation formula inputs to CSV in Isaac Gym.')
-    parser.add_argument('--group', choices=('all',) + EXPERIMENT_KEYS, default='all',
-                        help='Select one experiment or all eight original g0-g7 groups.')
+    parser.add_argument('--group', choices=('all',) + EXPERIMENT_KEYS, default=DEFAULT_EXPERIMENT,
+                        help='Select one experiment (default: %(default)s) or all non-recovery groups.')
     parser.add_argument('--log-root', type=Path, default=REPO_ROOT / 'logs')
     parser.add_argument('--checkpoint-path', type=Path, help='Explicit checkpoint; requires one --group.')
     parser.add_argument('--checkpoint', type=int, default=20000, help='Iteration for every group; -1 selects latest numeric checkpoint.')
@@ -64,9 +65,13 @@ def parse_args(argv=None):
     if args.metric_successes_per_terrain < 0:
         parser.error('metric-successes-per-terrain must be nonnegative')
     groups = selected_groups(args.group)
-    if args.expert_weights_only and (
-            not set(groups).issubset(ALL_MOE_EXPERIMENT_KEYS) or args.no_record):
-        parser.error('--expert-weights-only requires a supported MoE student/actor group and recording enabled')
+    if args.expert_weights_only:
+        # Capture uses only the two deployed modules, independent of the Critic.
+        for key in groups:
+            policy = get_experiment(key).POLICY
+            if (args.no_record or policy['student_encoder_type'] != 'moe'
+                    or policy['actor_type'] not in ('moe', 'task_moe')):
+                parser.error('--expert-weights-only requires a supported MoE student/actor group and recording enabled')
     if args.record_residual and args.no_record:
         parser.error('--record-residual requires recording enabled')
     if not math.isfinite(args.residual_scale) or not 0 <= args.residual_scale <= 1:
@@ -131,7 +136,7 @@ def parse_args(argv=None):
 
 def selected_groups(group):
     if group == 'all':
-        return LEGACY_EXPERIMENT_KEYS
+        return tuple(key for key in EXPERIMENT_KEYS if key not in RECOVERY_EXPERIMENT_KEYS)
     return (group,)
 
 

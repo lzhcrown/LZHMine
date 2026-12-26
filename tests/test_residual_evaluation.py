@@ -22,10 +22,10 @@ def read(path):
 
 
 def test_new_capture_options_round_trip_to_child_process():
-    args = parse_args(['--group', 'g7_all_moe', '--expert-weights-only', '--record-residual',
+    args = parse_args(['--group', 'g12_v12', '--expert-weights-only', '--record-residual',
                        '--residual-scale', '0', '--detail-selection', 'trial_ids',
                        '--detail-trial-indices', '2,0'])
-    child = parse_args(child_command(args, 'g7_all_moe', '/tmp/model.pt', '/tmp/out')[2:])
+    child = parse_args(child_command(args, 'g12_v12', '/tmp/model.pt', '/tmp/out')[2:])
     assert protocol_dict(args) == protocol_dict(child)
     assert args.detail_trial_indices == (0, 2)
 
