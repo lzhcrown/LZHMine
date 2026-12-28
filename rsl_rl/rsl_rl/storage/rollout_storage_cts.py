@@ -10,6 +10,24 @@ and gather only the current batch rather than duplicating the full rollout.
 import torch
 
 
+def normalize_task_advantages(advantages, task_ids, task_count):
+    """Standardize each reward stream independently, pooling both CTS roles.
+
+    A mini-batch can omit a task or contain a single sample from it. Use the
+    usual sample standard deviation for larger groups and zero for singletons.
+    """
+    labels = task_ids.reshape(-1)
+    masks = torch.arange(task_count, device=labels.device)[:, None] == labels
+    counts = masks.sum(dim=1)
+    values = advantages.reshape(-1)
+    # A float32 reduction can shift a constant group's mean by one ULP.
+    # Dividing that shift by its own RMS would create a spurious PPO signal.
+    means = (masks * values).sum(dim=1, dtype=torch.float64) / counts.clamp_min(1)
+    centered = values - means.to(values.dtype)[labels]
+    variances = (masks * centered.square()).sum(dim=1) / (counts - 1).clamp_min(1)
+    return (centered / (variances.sqrt()[labels] + 1.0e-8)).reshape_as(advantages)
+
+
 class RolloutStorageCTS:
     class Transition:
         def __init__(self):
@@ -107,7 +125,7 @@ class RolloutStorageCTS:
         if self.step != self.num_transitions_per_env:
             raise RuntimeError("A complete CTS rollout is required before learning")
 
-    def compute_returns(self, last_values, gamma, lam, normalize_advantage=True):
+    def compute_returns(self, last_values, gamma, lam, normalize_advantage=True, advantage_task_count=None):
         self._require_full()
         advantage = torch.zeros_like(last_values)
         for step in reversed(range(self.num_transitions_per_env)):
@@ -117,7 +135,9 @@ class RolloutStorageCTS:
             advantage = delta + gamma * lam * not_terminal * advantage
             self.returns[step].copy_(advantage + self.values[step])
         self.advantages.copy_(self.returns - self.values)
-        if normalize_advantage:
+        if normalize_advantage and advantage_task_count is not None:
+            self.advantages.copy_(normalize_task_advantages(self.advantages, self.task_ids, advantage_task_count))
+        elif normalize_advantage:
             self.advantages.sub_(self.advantages.mean()).div_(self.advantages.std() + 1.0e-8)
 
     def _permuted_slices(self, sample_count, num_mini_batches):

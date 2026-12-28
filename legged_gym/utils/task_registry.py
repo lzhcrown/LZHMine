@@ -44,7 +44,7 @@ from legged_gym.terrains.wf import PLATFORM_TYPES
 from experiments.g12_v2 import training as genesis_training
 from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
                                   RECOVERY_EXPERIMENT_KEYS, G12_W1W2_REVISIONS, G12_V12_ABLATION_KEYS,
-                                  G12_V13_ABLATION_KEYS,
+                                  G12_V13_ABLATION_KEYS, G13_V1_EXPERIMENT,
                                   MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
                                   PLATFORM_V4_EXPERIMENT,
                                   PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
@@ -101,7 +101,7 @@ class TaskRegistry:
         if experiment_key != source_key and (
                 experiment_key in COURSE_EXPERIMENT_KEYS or source_key in COURSE_EXPERIMENT_KEYS or saved_platform_task):
             hint = " Use --init_from to change training tasks."
-            if (G7_V1_EXPERIMENT in (experiment_key, source_key)
+            if (G7_V1_EXPERIMENT in (experiment_key, source_key) or G13_V1_EXPERIMENT in (experiment_key, source_key)
                     or getattr(train_cfg.policy, "teacher_frozen_terrain", False)
                     or checkpoint.get("policy_config", {}).get("teacher_frozen_terrain", False)):
                 hint = " Use the matching experiment entry point."
@@ -116,6 +116,8 @@ class TaskRegistry:
     @staticmethod
     def _restore_asset_path(env_cfg):
         """Relocate a stale checkout path without replacing an existing asset."""
+        if hasattr(env_cfg, "joint_recovery"):
+            TaskRegistry._restore_asset_path(env_cfg.joint_recovery)
         asset = getattr(env_cfg, "asset", None)
         configured_path = getattr(asset, "file", None)
         if configured_path is None:
@@ -141,6 +143,8 @@ class TaskRegistry:
         path = getattr(args, "cts_init_from", None) or getattr(args, "init_from", None)
         if path is None:
             return None
+        if getattr(train_cfg.policy, "recovery_conditioned", False):
+            raise ValueError("g13_v1 uses a mode-conditioned actor. Use --from_scratch or --resume with g13_v1.")
         if getattr(train_cfg.policy, "teacher_frozen_terrain", False):
             raise ValueError("--init_from is unsupported for frozen terrain policies")
         if train_cfg.runner.resume or getattr(args, "from_scratch", False):
@@ -363,7 +367,7 @@ class TaskRegistry:
                 PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
                 PLATFORM_V6_EXPERIMENT, PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
                 PLATFORM_V10_EXPERIMENT, PLATFORM_V11_EXPERIMENT, PLATFORM_V12_EXPERIMENT, PLATFORM_V13_EXPERIMENT,
-                PLATFORM_V14_EXPERIMENT, *G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS),
+                PLATFORM_V14_EXPERIMENT, G13_V1_EXPERIMENT, *G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

@@ -24,6 +24,14 @@ def train(args, task_name=DEFAULT_TASK_NAME):
         raise ValueError("max_iterations must be positive")
     args.task = task_name
     env, env_cfg = task_registry.make_env(name=args.task, args=args)
+    try:
+        return _train_env(args, env, env_cfg)
+    finally:
+        if hasattr(env, "close"):
+            env.close()
+
+
+def _train_env(args, env, env_cfg):
     runner, cfg = task_registry.make_alg_runner(env, name=args.task, args=args)
     print("Experiment={} | Task={}".format(getattr(cfg.runner, "experiment_key", "legacy"), args.task))
     if getattr(cfg.runner, "genesis_training", False):
@@ -48,7 +56,15 @@ def train(args, task_name=DEFAULT_TASK_NAME):
         policy.student_encoder_type, policy.expert_num, policy.actor_type, policy.actor_expert_num,
         critic_description, runner.log_dir,
     ))
-    if getattr(env, "high_platform_mask", None) is not None:
+    if getattr(env, "recovery_mask", None) is not None:
+        labels = env.get_critic_task_ids()
+        for task, name in enumerate(runner.alg.critic_task_names):
+            mask = labels == task
+            print("{} | Active envs={}/{} | Teacher={} | Student={}".format(
+                name, mask.sum().item(), env.num_envs, mask[runner.alg.teacher_env_idxs.to(mask.device)].sum().item(),
+                mask[runner.alg.student_env_idxs.to(mask.device)].sum().item(),
+            ))
+    elif getattr(env, "high_platform_mask", None) is not None:
         mask = env.high_platform_mask
         print("High-platform reward | Active envs={}/{} | Teacher={} | Student={}".format(
             mask.sum().item(), env.num_envs, mask[runner.alg.teacher_env_idxs.to(mask.device)].sum().item(),

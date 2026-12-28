@@ -47,6 +47,9 @@ class NezhaCTSPolicyRuntime:
         ).eval()
         if not hasattr(self.policy, "get_architecture") or self.policy.get_architecture() != "nezha_moe_cts":
             raise ValueError("Expected a nezha_moe_cts student export")
+        if hasattr(self.policy, "get_recovery_conditioned") and self.policy.get_recovery_conditioned():
+            raise ValueError("This runtime does not select recovery_active or switch G13 action decoders. "
+                             "Use experiments/g13_v1/play.py for motion or --recovery in Isaac Gym.")
         self.architecture = "nezha_moe_cts"
         self.observation_config = json.loads(self.policy.get_observation_config_json())
         self.control_config = json.loads(self.policy.get_control_config_json())

@@ -8,6 +8,13 @@ GATE_CLOCK = ['control_step', 'time_start_s', 'time_end_s', 'control_dt_s',
               'trial_time_start_s', 'trial_time_end_s']
 
 
+def motion_mode(policy, observations):
+    """All traversal evaluations explicitly request motion, including on platforms."""
+    if getattr(policy, "recovery_conditioned", False):
+        return {"recovery_active": observations.new_zeros(observations.shape[0], dtype=torch.bool)}
+    return {}
+
+
 def weight_columns(count):
     return ['expert_%02d_weight' % index for index in range(count)]
 
@@ -40,7 +47,8 @@ def apply_residual_scale(policy, multiplier):
 def act_with_expert_weights(policy, observations, height_scan=None):
     if policy.student_encoder_type != 'moe' or policy.actor_type not in ('moe', 'task_moe'):
         raise ValueError('Expert capture requires MoE Student and Actor')
-    actions, student, actor, _, _ = policy.act_inference_with_diagnostics(observations, height_scan)
+    actions, student, actor, _, _ = policy.act_inference_with_diagnostics(
+        observations, height_scan, **motion_mode(policy, observations))
     return actions, {'student': student, 'actor': actor}
 
 

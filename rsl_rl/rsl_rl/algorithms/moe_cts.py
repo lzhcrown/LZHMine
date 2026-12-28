@@ -8,12 +8,15 @@ import math
 import torch
 from torch import nn, optim
 
-from rsl_rl.storage.rollout_storage_cts import RolloutStorageCTS
+from rsl_rl.storage.rollout_storage_cts import RolloutStorageCTS, normalize_task_advantages
+from rsl_rl.utils.recovery_observations import WHEEL_INDICES
 
 
 # Keep the original order for checkpoints and experiments without named outputs.
 TASK_NAMES = ("ordinary", "high_platform", "maneuver")
 TERRAIN_TASK_NAMES = ("stairs", "high_platform", "ordinary")
+RECOVERY_TASK_NAMES = ("ordinary", "high_platform", "recovery")
+RECOVERY_TASK_ID = RECOVERY_TASK_NAMES.index("recovery")
 
 
 class MoECTS:
@@ -41,7 +44,13 @@ class MoECTS:
         if task_gate_supervision_coef and actor_critic.actor_type != "task_moe":
             raise ValueError("task_gate_supervision_coef requires a task_moe Actor")
         self.critic_task_names = TASK_NAMES[:actor_critic.critic_task_count]
-        if critic_task_names is not None:
+        self.recovery_conditioned = getattr(actor_critic, "recovery_conditioned", False)
+        if self.recovery_conditioned:
+            if (actor_critic.critic_task_count != 3
+                    or (critic_task_names is not None and tuple(critic_task_names) != RECOVERY_TASK_NAMES)):
+                raise ValueError("Joint recovery requires ordinary, high_platform, recovery values in this order")
+            self.critic_task_names = RECOVERY_TASK_NAMES
+        elif critic_task_names is not None:
             if (actor_critic.critic_task_count != 3
                     or tuple(critic_task_names) not in (TASK_NAMES, TERRAIN_TASK_NAMES)):
                 raise ValueError("critic_task_names must match a supported three-value task order")
@@ -115,6 +124,22 @@ class MoECTS:
         elif task_ids is not None:
             raise ValueError("Explicit task IDs require a three-value critic")
 
+    def _actor_routing(self, task_ids):
+        # Only the recovery bit enters the shared Actor, never the terrain label.
+        return {"recovery_active": task_ids == RECOVERY_TASK_ID} if self.recovery_conditioned else {}
+
+    def _action_sum(self, terms, task_ids):
+        # Passive wheels have no stochastic action in the recovery environment.
+        # Remove their density from both sides of PPO's ratio, entropy and KL.
+        if self.recovery_conditioned:
+            terms = self.actor_critic.mask_recovery_wheels(terms, task_ids == RECOVERY_TASK_ID)
+        return terms.sum(dim=-1)
+
+    def _log_prob(self, actions, task_ids):
+        if not self.recovery_conditioned:
+            return self.actor_critic.get_actions_log_prob(actions)
+        return self._action_sum(self.actor_critic.distribution.log_prob(actions), task_ids)
+
     @torch.no_grad()
     def act(self, obs, critic_obs, platform_mask=None, task_ids=None):
         if self.transition.actions is not None:
@@ -125,12 +150,13 @@ class MoECTS:
         for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False)):
             history, privileged = obs[indices], critic_obs[indices]
             labels = platform_mask[indices] if platform_mask is not None else None
+            tasks = task_ids[indices] if task_ids is not None else None
             actor_mask = labels if is_teacher and self.actor_critic.actor_type == "task_moe" else None
-            actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher, platform_mask=actor_mask)
+            actions = self.actor_critic.act(history, privileged, is_teacher=is_teacher, platform_mask=actor_mask,
+                                            **self._actor_routing(tasks))
             results.append((
-                actions, self.actor_critic.evaluate(history, privileged, is_teacher, labels,
-                                                    task_ids=task_ids[indices] if task_ids is not None else None),
-                self.actor_critic.get_actions_log_prob(actions),
+                actions, self.actor_critic.evaluate(history, privileged, is_teacher, labels, task_ids=tasks),
+                self._log_prob(actions, tasks),
                 self.actor_critic.action_mean, self.actor_critic.action_std,
             ))
         names = ("actions", "values", "actions_log_prob", "action_mean", "action_sigma")
@@ -174,7 +200,8 @@ class MoECTS:
             for indices, is_teacher in ((self.teacher_env_idxs, True), (self.student_env_idxs, False))
         ], dim=0)
         self.storage.compute_returns(last_values, self.gamma, self.lam,
-                                     not self.normalize_advantage_per_mini_batch)
+                                     not self.normalize_advantage_per_mini_batch,
+                                     len(self.critic_task_names) if self.recovery_conditioned else None)
 
     def _batch_results(self, batch):
         split = batch["teacher_count"]
@@ -185,25 +212,28 @@ class MoECTS:
             labels = batch["platform_mask"][selection] if "platform_mask" in batch else None
             task_ids = batch["task_ids"][selection] if "task_ids" in batch else None
             actor_mask = labels if is_teacher and self.actor_critic.actor_type == "task_moe" else None
-            self.actor_critic.act(obs, privileged, is_teacher=is_teacher, platform_mask=actor_mask)
+            self.actor_critic.act(obs, privileged, is_teacher=is_teacher, platform_mask=actor_mask,
+                                  **self._actor_routing(task_ids))
             results.append((
-                self.actor_critic.get_actions_log_prob(batch["actions"][selection]),
+                self._log_prob(batch["actions"][selection], task_ids),
                 self.actor_critic.evaluate(obs, privileged, is_teacher, labels, task_ids=task_ids),
                 self.actor_critic.action_mean, self.actor_critic.action_std,
-                self.actor_critic.entropy,
+                (self._action_sum(self.actor_critic.distribution.entropy(), task_ids)
+                 if self.recovery_conditioned else self.actor_critic.entropy),
                 self.actor_critic.actor_gate_weights,
                 self.actor_critic.critic_gate_weights,
                 self.actor_critic.action_residual,
             ))
         return [torch.cat(parts, dim=0) for parts in zip(*results)]
 
-    def _adapt_learning_rate(self, means, stds, old_means, old_stds):
+    def _adapt_learning_rate(self, means, stds, old_means, old_stds, task_ids=None):
         if self.desired_kl is None or self.schedule != "adaptive":
             return
         with torch.no_grad():
-            kl = (torch.log(stds / old_stds + 1.0e-5)
-                  + (old_stds.square() + (old_means - means).square()) / (2 * stds.square())
-                  - 0.5).sum(dim=-1).mean().item()
+            kl_terms = (torch.log(stds / old_stds + 1.0e-5)
+                        + (old_stds.square() + (old_means - means).square()) / (2 * stds.square())
+                        - 0.5)
+            kl = self._action_sum(kl_terms, task_ids).mean().item()
         if kl > self.desired_kl * 2:
             self.learning_rate = max(1.0e-5, self.learning_rate / 1.5)
         elif 0 < kl < self.desired_kl / 2:
@@ -227,6 +257,9 @@ class MoECTS:
             if not bool(selected_valid.any()):
                 continue
             routing = {}
+            if self.recovery_conditioned:
+                # Recovery samples occupy fixed slots throughout training.
+                routing = self._actor_routing(batch["task_ids"][selection][selected_valid])
             if is_teacher and self.actor_critic.actor_type == "task_moe":
                 # Valid pairs belong to one episode, whose task is fixed at reset.
                 routing["platform_mask"] = batch["platform_mask"][selection][selected_valid]
@@ -237,8 +270,10 @@ class MoECTS:
             )
             difference = current_means[selection][selected_valid] - previous_means
             squared_error = squared_error + difference.square().sum()
-        denominator = current_means.shape[-1] * valid_count.clamp_min(1)
-        return squared_error / denominator, valid_count
+        denominator = current_means.shape[-1] * valid_count
+        if self.recovery_conditioned:
+            denominator -= len(WHEEL_INDICES) * (valid & (batch["task_ids"] == RECOVERY_TASK_ID)).sum()
+        return squared_error / denominator.clamp_min(1), valid_count
 
     def update(self):
         totals = {key: 0.0 for key in (
@@ -287,10 +322,13 @@ class MoECTS:
                 residual_abs_max = max(residual_abs_max, correction.abs().max().item())
                 scales = self.actor_critic.actor.residual_action_scales
                 residual_saturated += (correction.abs() >= .95 * scales).sum().item()
-            self._adapt_learning_rate(means, stds, batch["mu"], batch["sigma"])
+            self._adapt_learning_rate(means, stds, batch["mu"], batch["sigma"], batch.get("task_ids"))
             advantages = batch["advantages"].squeeze(-1)
             if self.normalize_advantage_per_mini_batch:
-                advantages = (advantages - advantages.mean()) / (advantages.std() + 1.0e-8)
+                if self.recovery_conditioned:
+                    advantages = normalize_task_advantages(advantages, batch["task_ids"], num_tasks)
+                else:
+                    advantages = (advantages - advantages.mean()) / (advantages.std() + 1.0e-8)
             ratio = torch.exp(log_probs - batch["actions_log_prob"].squeeze(-1))
             losses = torch.maximum(-advantages * ratio,
                                    -advantages * ratio.clamp(1 - self.clip_param, 1 + self.clip_param))

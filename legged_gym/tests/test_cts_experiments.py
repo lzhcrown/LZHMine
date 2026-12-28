@@ -183,7 +183,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert tasks <= set(cpu_task_registry.task_classes)
     assert set(EXPERIMENT_KEYS) == {
         "g7_v1", "g7_v2", "g7_v3", "g7_v4", "g12_v1", "g12_v2", "g12_v3", "g12_v4", "g12_v5", "g12_v6",
-        "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", "g12_v14",
+        "g12_v7", "g12_v8", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13", "g12_v14", "g13_v1",
         PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
         "g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual",
         "g12_v13_mlp", "g12_v13_student_moe", "g12_v13_actor_moe", "g12_v13_student_actor_moe",
@@ -193,6 +193,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     recovery_task = get_experiment("g7_v3").TASK_NAME
     recovery_v4 = get_experiment("g7_v4").TASK_NAME
     v14_task = get_experiment("g12_v14").TASK_NAME
+    joint_task = get_experiment("g13_v1").TASK_NAME
     platform_task = get_experiment("g12_v1").TASK_NAME
     mixed_task = get_experiment("g12_v2").TASK_NAME
     stop_task = get_experiment("g12_v3").TASK_NAME
@@ -211,6 +212,8 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(recovery_task) is RecoveryEnv
     assert cpu_task_registry.get_task_class(recovery_v4) is RecoveryEnv
     assert cpu_task_registry.get_task_class(v14_task) is MixedEnv
+    from experiments.g13_v1.env import JointNezhaEnv
+    assert cpu_task_registry.get_task_class(joint_task) is JointNezhaEnv
     assert cpu_task_registry.get_task_class(platform_task) is MixedEnv
     assert cpu_task_registry.get_task_class(mixed_task) is MixedEnv
     assert cpu_task_registry.get_task_class(stop_task) is MixedEnv
@@ -225,7 +228,7 @@ def test_real_task_registration_preserves_environment_and_training_isolation(
     assert cpu_task_registry.get_task_class(v11_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v12_task) is MixedEnv
     assert cpu_task_registry.get_task_class(v13_task) is MixedEnv
-    specialized_tasks = {native_task, recovery_task, recovery_v4, v14_task, platform_task, mixed_task, stop_task, height_task,
+    specialized_tasks = {native_task, recovery_task, recovery_v4, v14_task, joint_task, platform_task, mixed_task, stop_task, height_task,
                          single_task, v5_task, v6_task, v7_task, v8_task, v9_task, v10_task, v11_task, v12_task, v13_task}
     ablation_tasks = {get_experiment(key).TASK_NAME for key in (*G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS)}
     assert all(cpu_task_registry.get_task_class(task) is MixedEnv for task in ablation_tasks)

@@ -25,6 +25,7 @@ PLATFORM_V11_EXPERIMENT = "g12_v11"
 PLATFORM_V12_EXPERIMENT = "g12_v12"
 PLATFORM_V13_EXPERIMENT = "g12_v13"
 PLATFORM_V14_EXPERIMENT = "g12_v14"
+G13_V1_EXPERIMENT = "g13_v1"
 G12_V12_ABLATION_KEYS = ("g12_v12_single", "g12_v12_label_single", "g12_v12_random_dual", "g12_v12_label_dual")
 # Bits identify the Student encoder, Actor and Critic, in that order.
 G12_V13_MOE_GROUPS = {
@@ -92,7 +93,7 @@ G12_W1W2_REVISIONS = {
 }
 MIXED_COURSE_EXPERIMENT_KEYS = tuple(G12_W1W2_REVISIONS)
 COURSE_EXPERIMENT_KEYS = (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
-                          *MIXED_COURSE_EXPERIMENT_KEYS)
+                          *MIXED_COURSE_EXPERIMENT_KEYS, G13_V1_EXPERIMENT)
 EXPERIMENT_KEYS = COURSE_EXPERIMENT_KEYS
 ALL_MOE_EXPERIMENT_KEYS = tuple(key for key in COURSE_EXPERIMENT_KEYS if key not in G12_V13_ABLATION_KEYS)
 DEFAULT_EXPERIMENT = PLATFORM_V12_EXPERIMENT
@@ -154,6 +155,8 @@ def validate_experiment_revision(key, checkpoint, *, allow_archived=False):
     """Keep task-specific checkpoints paired with their training configuration."""
     runner = checkpoint.get("train_config", {}).get("runner", {})
     source = runner.get("experiment_key")
+    if key == source == G13_V1_EXPERIMENT and runner.get("experiment_revision") != get_experiment(key).REVISION:
+        raise ValueError("Expected a g13_v1 checkpoint with independent recovery samples")
     if key == source and key in RECOVERY_EXPERIMENT_KEYS:
         if runner.get("experiment_revision") != get_experiment(key).RUNNER["experiment_revision"]:
             raise ValueError(f"Expected the Dog27 Recovery {key} revision. Use a new 12-action checkpoint.")

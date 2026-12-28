@@ -7,6 +7,7 @@ import torch
 from rsl_rl.utils.cts_observations import (
     default_observation_config, observation_dimensions, validate_observation_config, validate_teacher_task_scan,
 )
+from rsl_rl.utils.recovery_observations import WHEEL_INDICES
 
 
 ARCHITECTURE = "nezha_moe_cts"
@@ -19,6 +20,7 @@ STRUCTURE_KEYS = (
     "student_encoder_type", "expert_num", "actor_type", "actor_expert_num",
     "critic_type", "critic_expert_num",
     "critic_task_count", "critic_label_input", "critic_random_routing",
+    "recovery_conditioned",
     "teacher_map_attention", "teacher_frozen_terrain", "student_frozen_terrain",
     "residual_enabled", "residual_hidden_dims", "residual_action_scales",
 )
@@ -35,6 +37,25 @@ def validate_critic_task_count(task_count, critic_type, critic_label_input=False
         raise ValueError("critic_label_input requires a one- or two-output MoE critic")
     if critic_random_routing and (critic_type != "moe" or task_count != 2 or critic_label_input):
         raise ValueError("critic_random_routing requires a two-output MoE critic without critic_label_input")
+
+
+def validate_recovery_wheels(observation_config):
+    if tuple(observation_config.get("wheel_indices", ())) != WHEEL_INDICES:
+        raise ValueError("recovery_conditioned requires wheel_indices [3, 7, 11, 15]")
+
+
+def validate_recovery_conditioning(enabled, actor_type, task_count, num_actions,
+                                   residual_enabled, student_frozen_terrain, observation_config=None):
+    if not isinstance(enabled, bool):
+        raise ValueError("recovery_conditioned must be a boolean")
+    if not enabled:
+        return
+    if actor_type != "moe" or task_count != 3 or num_actions != 16:
+        raise ValueError("recovery_conditioned requires a shared 16-action MoE actor and critic_task_count=3")
+    if residual_enabled or student_frozen_terrain:
+        raise ValueError("recovery_conditioned does not support residual actions or a student height scan")
+    if observation_config is not None:
+        validate_recovery_wheels(observation_config)
 
 
 def normalize_policy_config(policy_config):
@@ -98,6 +119,10 @@ def normalize_policy_config(policy_config):
         policy["residual_action_scales"] = [float(scale) for scale in scales]
     elif scales is not None:
         raise ValueError("Disabled residual must not configure action scales")
+    validate_recovery_conditioning(
+        policy.setdefault("recovery_conditioned", False), policy["actor_type"], task_count,
+        policy.get("num_actions", 16), enabled, policy["student_frozen_terrain"],
+    )
     return policy
 
 
@@ -245,6 +270,8 @@ def validate_cts_checkpoint(checkpoint):
             raise ValueError("Checkpoint residual action scales disagree with metadata")
     spec = checkpoint["observation_config"]
     validate_observation_config(spec)
+    if policy["recovery_conditioned"]:
+        validate_recovery_wheels(spec)
     runner = checkpoint.get("train_config", {}).get("runner", {})
     legacy_v6 = runner.get("experiment_key") == "g12_v6" and runner.get("experiment_revision") is None
     if task_actor or legacy_v6:
@@ -267,6 +294,12 @@ def validate_cts_checkpoint(checkpoint):
     for key, value in expected.items():
         if policy[key] != value:
             raise ValueError("Checkpoint observation schema disagrees with policy " + key)
+    if policy["actor_type"] == "moe":
+        width = sum(dims) + policy.get("latent_dim", 32) + int(policy["recovery_conditioned"])
+        for layer in ("experts.backbone", "gating_network.0"):
+            weight = state.get("actor.moe.{}.network.0.weight".format(layer))
+            if not isinstance(weight, torch.Tensor) or weight.ndim != 2 or weight.size(1) != width:
+                raise ValueError("Checkpoint recovery_conditioned or actor input width disagrees with saved weights")
     if policy["critic_type"] == "moe":
         width = privileged_dim + policy.get("latent_dim", 32) + int(policy["critic_label_input"])
         for layer in ("experts.backbone", "gating_network.0"):
@@ -291,4 +324,5 @@ def policy_from_checkpoint(checkpoint, device="cpu"):
                               observation_config=checkpoint["observation_config"]).to(device)
     policy.load_state_dict(checkpoint["model_state_dict"], strict=True)
     policy.observation_config = copy.deepcopy(checkpoint["observation_config"])
+    policy.control_config = copy.deepcopy(checkpoint.get("control_config", {}))
     return policy.eval()

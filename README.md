@@ -147,6 +147,45 @@ done
 
 如果同组有多份同轮次模型，回放用 `--checkpoint_path`、固定地形评测用 `--checkpoint-path` 指定具体的 `model_20000.pt`。需要导出时运行所属实验的 `export.py --checkpoint <模型路径>`。策略输入已改为 350 维，沿用旧观测布局的外部部署程序需要同步适配。
 
+### G13 v1 常规运动、高台与摔倒恢复联合训练
+
+[实验配置](experiments/g13_v1/config.py)沿用 G12 v14 的运动课程，把 G7 v4 的原生恢复环境作为独立样本来源。三组共用一套 MoE-CTS 和一个 Actor。运动中摔倒只触发原运动任务的失败结算和重置，恢复回合始终从 G7 v4 的随机释放姿态开始。训练不包含运动跌倒后的制动、等待或接管。
+
+| 任务 | 价值输出 | 环境数 | 教师 / 学生 | Actor 恢复标志 |
+|---|---|---:|---:|---|
+| 常规运动和楼梯 | 0 | 2652 | 1989 / 663 | 关 |
+| 高台和凹台 | 1 | 624 | 468 / 156 | 关 |
+| 独立恢复 | 2 | 820 | 615 / 205 | 开 |
+
+表中给出默认 4096 个环境的分配。修改 `--num_envs` 后恢复数量取总数的五分之一向上取整，其他环境按 G12 原地图分配。每轮采集 24 步。PPO 在每个任务内分别归一化优势，价值函数按动作执行前的任务编号取值。两个原生 PhysX 场景各占一个进程，使用同一设备。恢复进程的随机种子为主种子加一。训练加 `--viewer` 只显示运动场景。
+
+学生读取 70 维 × 5 帧，教师和 Critic 读取 328 维特权单帧。沿用 G12 v14 固定缩放和 PPO 配置。共享 Actor 的输入为 32 维隐变量、70 维当前帧和 1 位恢复标志，常规运动和高台没有额外地形标签。Critic 用 32 维隐变量和 328 维特权观测输出三个值。学生编码器、Actor 和 Critic 各有 8 个专家。
+
+```bash
+# 首次从零训练，每 1000 轮保存一次
+.venv/bin/python experiments/g13_v1/train.py --from_scratch --headless --num_envs 4096 --max_iterations 20000 --seed 10
+.venv/bin/tensorboard --logdir logs/nezha_moe_cts/g13_v1/
+
+# 示例，从同版第 10000 轮检查点再训练 10000 轮
+.venv/bin/python experiments/g13_v1/train.py --resume --checkpoint 10000 --headless --max_iterations 10000 --seed 10
+```
+
+新 Actor 比两份基线多一个输入，不能直接使用它们的 `--init_from`。可先用 `--num_envs 64 --max_iterations 1 --no_wandb` 验证服务器上的双进程和 CUDA 共享是否正常。监控三组 `Value/<任务>/teacher_samples`、`Value/<任务>/student_samples`、`Loss/value_<任务>` 和 `Train/<任务>_reward`。恢复沿用 G7 v4 的平地、楼梯、坡地、10 项奖励、0.30 s 接管缓冲和 8 s 回合。`Recovery/student_fallen_success_rate` 的分母是接管时确实倒地的学生回合数，分子是其中在回合末连续站稳至少 1 s 的回合数。
+
+以下 Isaac Gym 命令默认读取最新模型。可用 `--checkpoint_path` 指定检查点。恢复评测和运动评测分开进行。
+
+```bash
+.venv/bin/python experiments/g13_v1/play.py --stair_direction up --stair_level 6 --command_x 0.6 --no_export
+.venv/bin/python experiments/g13_v1/play.py --platform_shape block --platform_height 1.0 --command_x 0.8 --no_export
+.venv/bin/python experiments/g13_v1/play.py --recovery --terrain flat --recovery_pose back --no_export
+.venv/bin/python experiments/g13_v1/play.py --recovery --headless --terrain mixed --play_num_envs 24 --recovery_episodes 8 --seed 10 --no_export --recovery_csv "logs/g13_v1_recovery_$(date +%Y%m%d_%H%M%S).csv"
+.venv/bin/python experiments/g13_v1/export.py
+```
+
+导出的 `deploy/deploy_mujoco/nezha/policy/g13_v1.pt` 需要两个输入。调用 `policy(history, recovery_active)` 时，历史为浮点型 `[N,350]`，恢复标志为布尔型 `[N,1]` 或 `[N]`。返回 `[N,16]`。运动保留 G12 轮腿控制，恢复只把 12 个腿动作送入原 G7 的软限位和限速控制，四个轮动作置零、轮子被动阻尼。恢复时轮动作不参与 PPO 的概率、熵和 KL，实测轮速仍在观测内。配套 JSON 的 `control_config.joint_recovery` 保存恢复控制参数。
+
+这套接口需要外部控制器提供恢复标志并切换动作解码。当前可用 Isaac Gym 分项验证，旧 MuJoCo、Gazebo 和实机控制器尚未接入联合策略的自动跌倒保护和恢复流程。
+
 ### G12 v1 和 v2 的机身净高对照
 
 | 实验 | 直接基线 | 常规地形（含上下楼梯）的变化 | 楼梯额外两项 |

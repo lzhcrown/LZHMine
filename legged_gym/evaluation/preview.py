@@ -54,6 +54,7 @@ class PreviewViewer:
 
 def run_preview(args, cfg, sim_params, physics_engine, policy, environment_class):
     import torch
+    from .experts import motion_mode
     resources = ExitStack()
     status = 'error'
     angle_path = getattr(args, 'joint_angles_csv', None)
@@ -71,14 +72,15 @@ def run_preview(args, cfg, sim_params, physics_engine, policy, environment_class
             env.render = viewer.render
         print('Preview started.', flush=True)
         with torch.inference_mode():
+            mode = motion_mode(policy, env.get_observations())
             while not env.evaluation_complete:
                 start = time.monotonic()
                 observations = env.get_observations()
                 scan = env.get_student_height_scan() if policy.student_frozen_terrain else None
                 if trace is None:
-                    actions = policy.act_inference(observations, scan)
+                    actions = policy.act_inference(observations, scan, **mode)
                 else:
-                    actions, student, actor, _, _ = policy.act_inference_with_diagnostics(observations, scan)
+                    actions, student, actor, _, _ = policy.act_inference_with_diagnostics(observations, scan, **mode)
                     trace.begin_step(student, actor, actions, observations)
                 env.step(actions)
                 for row in env.completed_episodes:

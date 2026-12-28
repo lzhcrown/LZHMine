@@ -6,6 +6,7 @@ from itertools import count
 from pathlib import Path
 
 import torch
+from rsl_rl.utils.recovery_observations import LEG_INDICES
 
 
 TAKEOVER_GROUPS = {-1: "nonfallen", 0: "left", 1: "right", 2: "back", 3: "prone"}
@@ -27,6 +28,8 @@ def configure_recovery_play(cfg, args):
 
 def play_recovery(env, policy, args):
     observations = env.get_observations()
+    active = (observations.new_ones(env.num_envs, dtype=torch.bool)
+              if getattr(policy, "recovery_conditioned", False) else None)
     limit = args.recovery_episodes
     if limit is None and args.play_steps is None and args.headless:
         limit = 1
@@ -44,7 +47,11 @@ def play_recovery(env, policy, args):
             writer.writerow(("env_id", "episode", "release_pose", "takeover_pose", "success", "time_from_takeover_s",
                              "terrain", "recovered"))
         for step in count(1):
-            result = env.step(policy.act_inference(observations))
+            if active is None:
+                actions = policy.act_inference(observations)
+            else:
+                actions = policy.act_inference(observations, recovery_active=active)[:, LEG_INDICES]
+            result = env.step(actions)
             observations = result[0]
             outcomes = result[4].get("recovery_outcomes")
             if outcomes is not None:

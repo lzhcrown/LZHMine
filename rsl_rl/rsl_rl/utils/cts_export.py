@@ -7,6 +7,7 @@ from typing import Optional, Tuple
 
 import torch
 from torch import nn
+from rsl_rl.utils.cts_checkpoint import validate_recovery_wheels
 
 
 class CTSStudentExporter(nn.Module):
@@ -14,12 +15,23 @@ class CTSStudentExporter(nn.Module):
 
     __constants__ = ["actor_is_moe", "actor_supports_residual"]
 
+    def __new__(cls, actor_critic=None, *args, **kwargs):
+        # Separate TorchScript signatures keep a mandatory mode flag distinct
+        # from the optional height_scan used by earlier students.
+        if cls is CTSStudentExporter and getattr(actor_critic, "recovery_conditioned", False):
+            return super().__new__(RecoveryStudentExporter)
+        return super().__new__(cls)
+
     def __init__(self, actor_critic, observation_config=None, control_config=None):
         super().__init__()
         if observation_config is None:
             observation_config = getattr(actor_critic, "observation_config", None)
+        if control_config is None:
+            control_config = getattr(actor_critic, "control_config", None)
         if observation_config is None:
             raise ValueError("CTS export requires the training observation_config")
+        if actor_critic.recovery_conditioned:
+            validate_recovery_wheels(observation_config)
         dimensions = [term["dim"] for term in observation_config["proprioceptive_terms"]]
         if dimensions != actor_critic.observation_dims:
             raise ValueError("Export observation terms differ from the policy")
@@ -36,6 +48,7 @@ class CTSStudentExporter(nn.Module):
         self.num_experts = int(actor_critic.expert_num)
         self.student_encoder_type = actor_critic.student_encoder_type
         self.actor_type = actor_critic.actor_type
+        self.recovery_conditioned = actor_critic.recovery_conditioned
         self.actor_is_moe = self.actor_type in ("moe", "task_moe")
         self.actor_supports_residual = self.actor_type == "moe"
         self.actor_expert_num = int(actor_critic.actor_expert_num)
@@ -63,15 +76,19 @@ class CTSStudentExporter(nn.Module):
         mean, _, _, _, _ = self.forward_with_diagnostics(history, height_scan)
         return mean
 
-    @torch.jit.export
-    def forward_with_diagnostics(
-            self, history: torch.Tensor, height_scan: Optional[torch.Tensor] = None
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    def _encode(self, history: torch.Tensor, height_scan: Optional[torch.Tensor]):
         if history.dim() != 2 or history.shape[1] != self.num_actor_obs:
             raise ValueError("CTS student expects a batch of flattened observation histories")
         history = self.actor_normalizer(history)
         latent, student_weights = self.student_encoder(history, height_scan)
         current = history.index_select(-1, self.current_obs_indices)
+        return latent, current, student_weights
+
+    @torch.jit.export
+    def forward_with_diagnostics(
+            self, history: torch.Tensor, height_scan: Optional[torch.Tensor] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        latent, current, student_weights = self._encode(history, height_scan)
         inputs = torch.cat((latent, current), dim=-1)
         if self.actor_is_moe:
             mean, actor_weights, coarse, correction = self.actor.forward_with_diagnostics(inputs)
@@ -105,11 +122,13 @@ class CTSStudentExporter(nn.Module):
     @torch.jit.export
     def get_actor_expert_probabilities(self, history: torch.Tensor, height_scan: Optional[torch.Tensor] = None) -> torch.Tensor:
         if self.actor_is_moe:
-            history = self.actor_normalizer(history)
-            latent, _ = self.student_encoder(history, height_scan)
-            current = history.index_select(-1, self.current_obs_indices)
+            latent, current, _ = self._encode(history, height_scan)
             return self.actor.get_expert_probabilities(torch.cat((latent, current), dim=-1))
         return history.new_empty((history.shape[0], 0))
+
+    @torch.jit.export
+    def get_recovery_conditioned(self) -> bool:
+        return self.recovery_conditioned
 
     @torch.jit.export
     def get_actor_type(self) -> str:
@@ -199,6 +218,7 @@ class CTSStudentExporter(nn.Module):
             "student_frozen_terrain": self.student_frozen_terrain,
             "actor_type": self.actor_type,
             "actor_expert_num": self.actor_expert_num,
+            "recovery_conditioned": self.recovery_conditioned,
             "critic_type": self.critic_type,
             "critic_expert_num": self.critic_expert_num,
             "critic_task_count": self.critic_task_count,
@@ -214,3 +234,30 @@ class CTSStudentExporter(nn.Module):
             json.dump(metadata, stream, indent=2, ensure_ascii=False)
             stream.write("\n")
         return path
+
+
+class RecoveryStudentExporter(CTSStudentExporter):
+    """Mode is supplied per sample by the controller, outside the history."""
+
+    def _actor_inputs(self, history: torch.Tensor, recovery_active: torch.Tensor):
+        # Accept both [N] flags and the [N,1] column supplied by batched controllers.
+        if recovery_active.dim() == 2 and recovery_active.size(1) == 1:
+            recovery_active = recovery_active.squeeze(1)
+        latent, current, student_weights = self._encode(history, None)
+        return self.actor.conditioned_inputs(latent, current, recovery_active), student_weights
+
+    def forward(self, history: torch.Tensor, recovery_active: torch.Tensor) -> torch.Tensor:
+        return self.forward_with_diagnostics(history, recovery_active)[0]
+
+    @torch.jit.export
+    def forward_with_diagnostics(
+            self, history: torch.Tensor, recovery_active: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        inputs, student_weights = self._actor_inputs(history, recovery_active)
+        mean, actor_weights, coarse, correction = self.actor.forward_with_diagnostics(inputs)
+        return mean, student_weights, actor_weights, coarse, correction
+
+    @torch.jit.export
+    def get_actor_expert_probabilities(self, history: torch.Tensor, recovery_active: torch.Tensor) -> torch.Tensor:
+        inputs, _ = self._actor_inputs(history, recovery_active)
+        return self.actor.get_expert_probabilities(inputs)

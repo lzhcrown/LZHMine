@@ -13,6 +13,7 @@ import numpy as np
 
 from rsl_rl.algorithms.moe_cts import TASK_NAMES, TERRAIN_TASK_NAMES, MoECTS
 from rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
+from rsl_rl.utils.recovery_observations import LEG_INDICES
 from rsl_rl.utils.cts_checkpoint import (
     ARCHITECTURE, FORMAT_VERSION, load_cts_checkpoint, normalize_policy_config,
     resolve_map_encoder_checkpoint,
@@ -84,7 +85,11 @@ class MoECTSOnPolicyRunner:
                           critic_task_names=self.cfg.get("critic_task_names"), **self.train_cfg["algorithm"])
         self.num_steps_per_env = int(self.cfg["num_steps_per_env"])
         env_cfg = getattr(env, "cfg", None)
-        recovery = getattr(env_cfg, "recovery", None)
+        if self.alg.recovery_conditioned:
+            # Persist even the default order so a resume cannot reinterpret
+            # the third head as the legacy maneuver value.
+            self.cfg["critic_task_names"] = list(self.alg.critic_task_names)
+        recovery = getattr(getattr(env_cfg, "joint_recovery", env_cfg), "recovery", None)
         if recovery is not None:
             recovery.steps_per_iteration = self.num_steps_per_env
         # A warm start can change the rollout length. Keep both schedules on
@@ -113,8 +118,8 @@ class MoECTSOnPolicyRunner:
         self.writer = None
         self.wandb_run = None
         self._terrain_teacher_slots = None
-        # Step-level maneuver diagnostics also exist for a binary critic. Only
-        # terrain-based tasks stay constant over a whole episode.
+        # Maneuver labels can change mid-episode. Terrain and dedicated
+        # recovery slots have one reward task per episode.
         self._reward_task_names = TASK_NAMES[:2]
         if policy.critic_task_count == 3:
             self._reward_task_names = self.alg.critic_task_names
@@ -225,7 +230,9 @@ class MoECTSOnPolicyRunner:
         return {"platform_mask": platform if self.alg.actor_critic.requires_platform_mask else None}
 
     def _learn(self, count, init_at_random_ep_len):
-        if init_at_random_ep_len:
+        # JointNezhaEnv.reset() randomizes only motion clocks. Recovery must
+        # always start at release and complete its full settling interval.
+        if init_at_random_ep_len and not self.alg.recovery_conditioned:
             self.env.episode_length_buf = torch.randint_like(
                 self.env.episode_length_buf, high=int(self.env.max_episode_length),
             )
@@ -242,8 +249,8 @@ class MoECTSOnPolicyRunner:
         value_labels = None
         step_rewards = None
         if self._platform_mask() is not None:
-            split_stairs = self._reward_task_names == TERRAIN_TASK_NAMES
-            group_names.extend(TERRAIN_TASK_NAMES if split_stairs else TASK_NAMES[:2])
+            split_by_task = self._reward_task_names == TERRAIN_TASK_NAMES or self.alg.recovery_conditioned
+            group_names.extend(self._reward_task_names if split_by_task else TASK_NAMES[:2])
             if self.log_task_value_diagnostics and self.log_dir is not None:
                 value_labels = (self.alg.storage.task_ids if task_count == 3
                                 else self.alg.storage.platform_mask)
@@ -279,10 +286,10 @@ class MoECTSOnPolicyRunner:
                     if platform is not None:
                         # Snapshot labels before step() can assign a new terrain.
                         full_platform = full_episode & platform
-                        if split_stairs:
+                        if split_by_task:
                             done_groups += tuple(
                                 (name, full_episode & (critic_inputs["task_ids"] == task))
-                                for task, name in enumerate(TERRAIN_TASK_NAMES)
+                                for task, name in enumerate(self._reward_task_names)
                             )
                         else:
                             done_groups += (("ordinary", full_episode & ~platform),
@@ -367,6 +374,11 @@ class MoECTSOnPolicyRunner:
             prefix = "Value/" + name + "/"
             targets = storage.returns[..., 0][mask]
             metrics[prefix + "samples"] = targets.numel()
+            if self.alg.recovery_conditioned:
+                # Storage is teacher first, regardless of the physical slot order.
+                teachers = mask[:, :self.alg.teacher_num_envs].sum().item()
+                metrics[prefix + "teacher_samples"] = teachers
+                metrics[prefix + "student_samples"] = targets.numel() - teachers
             if not targets.numel():
                 continue
             raw_advantages = targets - storage.values[..., 0][mask]
@@ -541,7 +553,13 @@ class MoECTSOnPolicyRunner:
                 result[key] = getattr(env, key).detach().cpu().reshape(-1).tolist()
         if hasattr(env, "dof_names"):
             result["joint_names"] = list(env.dof_names)
-        if hasattr(env.cfg, "recovery"):
+        if hasattr(env.cfg, "joint_recovery"):
+            joint = env.cfg.joint_recovery
+            result["joint_recovery"] = dict(
+                _config_dict(joint.recovery), episode_length_s=joint.env.episode_length_s,
+                leg_indices=list(LEG_INDICES), clip_actions=joint.normalization.clip_actions,
+            )
+        elif hasattr(env.cfg, "recovery"):
             result["recovery"] = dict(_config_dict(env.cfg.recovery),
                                       episode_length_s=env.cfg.env.episode_length_s)
         return result

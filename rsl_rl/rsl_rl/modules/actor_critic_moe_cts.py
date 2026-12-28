@@ -12,8 +12,9 @@ from typing import Optional
 import torch
 from torch import nn
 from torch.distributions import Normal
-from rsl_rl.utils.cts_checkpoint import validate_critic_task_count
+from rsl_rl.utils.cts_checkpoint import validate_critic_task_count, validate_recovery_conditioning
 from rsl_rl.utils.cts_observations import validate_teacher_task_scan
+from rsl_rl.utils.recovery_observations import WHEEL_INDICES
 
 from .frozen_terrain_encoder import (
     FrozenTerrainEncoder, FrozenTerrainTeacherEncoder, TERRAIN_LATENT_DIM, pretrained_scan_slice,
@@ -96,6 +97,32 @@ class StudentMoEEncoder(StudentEncoderInputs):
         return self.moe.gating_network(self.fused_input(observations, height_scan))
 
 
+class RecoveryMoEActor(MoEActor):
+    """Shared locomotion/recovery actor. Only its final input is a mode flag."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        wheels = torch.zeros(16, dtype=torch.bool)
+        wheels[list(WHEEL_INDICES)] = True
+        self.register_buffer("wheel_mask", wheels, persistent=False)
+
+    def conditioned_inputs(self, latent: torch.Tensor, current: torch.Tensor,
+                           recovery_active: Optional[torch.Tensor]) -> torch.Tensor:
+        if (not isinstance(recovery_active, torch.Tensor) or recovery_active.dtype != torch.bool
+                or recovery_active.dim() != 1 or recovery_active.size(0) != current.size(0)
+                or recovery_active.device != current.device):
+            raise ValueError("recovery_active must be a boolean tensor [N] on the observations' device")
+        return torch.cat((latent, current, recovery_active[:, None].to(current.dtype)), dim=-1)
+
+    def mask_recovery_wheels(self, values: torch.Tensor, recovery_active: torch.Tensor) -> torch.Tensor:
+        return values.masked_fill(recovery_active[:, None] & self.wheel_mask, 0.0)
+
+    def forward_with_diagnostics(self, inputs: torch.Tensor):
+        mean, weights = self.moe(inputs)
+        mean = self.mask_recovery_wheels(mean, inputs[:, -1].to(torch.bool))
+        return mean, weights, mean, torch.zeros_like(mean)
+
+
 class ActorCriticMoECTS(nn.Module):
     is_recurrent = False
 
@@ -114,6 +141,7 @@ class ActorCriticMoECTS(nn.Module):
         residual_action_scales=None, critic_task_count=1,
         teacher_map_attention=False, observation_config=None, teacher_frozen_terrain=False,
         student_frozen_terrain=False, critic_label_input=False, critic_random_routing=False,
+        recovery_conditioned=False,
     ):
         super().__init__()
         if history_length < 1 or sum(observation_dims) != num_one_step_obs:
@@ -179,6 +207,9 @@ class ActorCriticMoECTS(nn.Module):
         self.critic_type = critic_type
         self.critic_expert_num = int(critic_expert_num) if critic_type == "moe" else 0
         validate_critic_task_count(critic_task_count, critic_type, critic_label_input, critic_random_routing)
+        validate_recovery_conditioning(recovery_conditioned, actor_type, critic_task_count, num_actions,
+                                       residual_enabled, student_frozen_terrain, observation_config)
+        self.recovery_conditioned = recovery_conditioned
         if critic_type == "task_mlp" and (critic_task_count != 2 or critic_expert_num != 0):
             raise ValueError("task_mlp requires critic_task_count=2 and critic_expert_num=0")
         if actor_type == "task_moe":
@@ -236,12 +267,13 @@ class ActorCriticMoECTS(nn.Module):
                 student_input_dim, student_encoder_hidden_dims, latent_dim, activation, norm_type, terrain_encoder,
             )
         if actor_type == "moe":
-            self.actor = MoEActor(self.actor_expert_num, latent_dim + num_one_step_obs,
-                                  actor_hidden_dims, num_actions, activation,
-                                  residual_enabled=residual_enabled,
-                                  num_current_obs=num_one_step_obs,
-                                  residual_hidden_dims=residual_hidden_dims,
-                                  residual_action_scales=residual_action_scales)
+            actor_cls = RecoveryMoEActor if recovery_conditioned else MoEActor
+            actor_width = latent_dim + num_one_step_obs + int(recovery_conditioned)
+            self.actor = actor_cls(self.actor_expert_num, actor_width, actor_hidden_dims, num_actions, activation,
+                                   residual_enabled=residual_enabled,
+                                   num_current_obs=num_one_step_obs,
+                                   residual_hidden_dims=residual_hidden_dims,
+                                   residual_action_scales=residual_action_scales)
         elif actor_type == "task_moe":
             self.actor = TaskMoEActor(latent_dim + num_one_step_obs, num_actions, actor_hidden_dims, activation)
         else:
@@ -277,8 +309,8 @@ class ActorCriticMoECTS(nn.Module):
     def reset(self, dones=None):
         pass
 
-    def forward(self, observations, height_scan=None):
-        return self.act_inference(observations, height_scan)
+    def forward(self, observations, height_scan=None, recovery_active=None):
+        return self.act_inference(observations, height_scan, recovery_active)
 
     def student_height_scan(self, critic_obs):
         """Select only the current preprocessed scan for the training student."""
@@ -290,6 +322,20 @@ class ActorCriticMoECTS(nn.Module):
 
     def get_current_observations(self, observations):
         return observations.index_select(-1, self.current_obs_indices)
+
+    def _actor_inputs(self, latent, observations, recovery_active):
+        current = self.get_current_observations(observations)
+        if self.recovery_conditioned:
+            return self.actor.conditioned_inputs(latent, current, recovery_active)
+        if recovery_active is not None:
+            raise ValueError("recovery_active requires a recovery_conditioned policy")
+        return torch.cat((latent, current), dim=-1)
+
+    def mask_recovery_wheels(self, values, recovery_active):
+        """Exclude the four passive wheels from samples and per-action PPO terms."""
+        if self.recovery_conditioned:
+            return self.actor.mask_recovery_wheels(values, recovery_active)
+        return values
 
     @property
     def action_mean(self):
@@ -303,7 +349,8 @@ class ActorCriticMoECTS(nn.Module):
     def entropy(self):
         return self.distribution.entropy().sum(dim=-1)
 
-    def action_mean_with_diagnostics(self, observations, critic_obs=None, is_teacher=False, platform_mask=None):
+    def action_mean_with_diagnostics(self, observations, critic_obs=None, is_teacher=False, platform_mask=None,
+                                     recovery_active=None):
         """PPO mean path; student latents retain their stop-gradient boundary."""
         if is_teacher:
             if critic_obs is None:
@@ -314,7 +361,7 @@ class ActorCriticMoECTS(nn.Module):
             # never train the student encoder through its policy gradient.
             with torch.no_grad():
                 latent, _ = self.student_moe_encoder(observations, self.student_height_scan(critic_obs))
-        inputs = torch.cat((latent, self.get_current_observations(observations)), dim=-1)
+        inputs = self._actor_inputs(latent, observations, recovery_active)
         if self.actor_type == "task_moe":
             if is_teacher:
                 mean = self.actor.forward_selected(inputs, platform_mask)
@@ -326,25 +373,25 @@ class ActorCriticMoECTS(nn.Module):
         mean = self.actor(inputs)
         return mean, inputs.new_empty((inputs.shape[0], 0)), mean, torch.zeros_like(mean)
 
-    def act(self, observations, critic_obs=None, is_teacher=False, platform_mask=None):
+    def act(self, observations, critic_obs=None, is_teacher=False, platform_mask=None, recovery_active=None):
         mean, weights, coarse, correction = self.action_mean_with_diagnostics(
-            observations, critic_obs, is_teacher, platform_mask)
+            observations, critic_obs, is_teacher, platform_mask, recovery_active)
         self.actor_gate_weights = weights
         self.coarse_action_mean = coarse
         self.action_residual = correction
         self.distribution = Normal(mean, self.std.clamp_min(1.0e-6).expand_as(mean),
                                    validate_args=False)
-        return self.distribution.sample()
+        return self.mask_recovery_wheels(self.distribution.sample(), recovery_active)
 
-    def act_inference(self, observations, height_scan=None):
-        mean, _, _, _, _ = self.act_inference_with_diagnostics(observations, height_scan)
+    def act_inference(self, observations, height_scan=None, recovery_active=None):
+        mean, _, _, _, _ = self.act_inference_with_diagnostics(observations, height_scan, recovery_active)
         return mean
 
-    def act_inference_with_diagnostics(self, observations, height_scan=None):
+    def act_inference_with_diagnostics(self, observations, height_scan=None, recovery_active=None):
         """One deployment forward for actions and all routing/residual diagnostics."""
         observations = self.actor_normalizer(observations)
         latent, student_weights = self.student_moe_encoder(observations, height_scan)
-        inputs = torch.cat((latent, self.get_current_observations(observations)), dim=-1)
+        inputs = self._actor_inputs(latent, observations, recovery_active)
         if self.actor_type in ("moe", "task_moe"):
             mean, actor_weights, coarse, correction = self.actor.forward_with_diagnostics(inputs)
         else:
@@ -397,7 +444,7 @@ class ActorCriticMoECTS(nn.Module):
         return self.student_moe_encoder.get_expert_probabilities(self.actor_normalizer(observations), height_scan)
 
     def get_actor_expert_probabilities(self, observations, critic_obs=None, is_teacher=False, height_scan=None,
-                                       platform_mask=None):
+                                       platform_mask=None, recovery_active=None):
         """Actor routing, distinct from the student's representation routing."""
         observations = self.actor_normalizer(observations)
         if critic_obs is not None:
@@ -415,5 +462,5 @@ class ActorCriticMoECTS(nn.Module):
                 if height_scan is None and critic_obs is not None:
                     height_scan = self.student_height_scan(critic_obs)
                 latent, _ = self.student_moe_encoder(observations, height_scan)
-        inputs = torch.cat((latent, self.get_current_observations(observations)), dim=-1)
+        inputs = self._actor_inputs(latent, observations, recovery_active)
         return self.actor.get_expert_probabilities(inputs)

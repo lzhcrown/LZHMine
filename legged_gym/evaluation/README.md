@@ -4,7 +4,7 @@
 
 默认只评测 `g12_v12`。用 `--group <实验名> --checkpoint-path <模型路径>` 指定单次训练。楼梯课程和高台专训分别用 `g7_v1` 和 `g7_v2`。倾倒恢复组 `g7_v3` 和 `g7_v4` 使用各自的 `experiments/<实验名>/play.py`。统一观测的恢复及运动对照命令见[训练说明](../../README.md#g7-v4-和-g12-v14-统一观测对照实验)。
 
-`--group all` 批量运行所有已注册的运动组，包含上述两个专训组和全部 G12 组，跳过倾倒恢复。运行前请确保每组都有唯一匹配的检查点。只比较 G12 v12 的 A～E 五组时，请逐组指定 `g12_v12_single`、`g12_v12_label_single`、`g12_v12`、`g12_v12_random_dual` 和 `g12_v12_label_dual`。
+`--group all` 批量运行所有已注册的运动组，包含上述两个专训组、全部 G12 组和 `g13_v1` 的运动模式。G13 的恢复评测另用 `experiments/g13_v1/play.py --recovery`。运行前请确保每组都有唯一匹配的检查点。只比较 G12 v12 的 A～E 五组时，请逐组指定 `g12_v12_single`、`g12_v12_label_single`、`g12_v12`、`g12_v12_random_dual` 和 `g12_v12_label_dual`。
 
 G12 v13 的七组 MoE 消融与完整模型 `g12_v13` 均支持常规评测。只采集两套部署门控权重的 `--expert-weights-only` 适用于 `g12_v13` 和 `g12_v13_student_actor_moe`。其余六组可用 `--joint-angles-csv` 记录动作及已有的部署门控权重。使用 MLP 的模块没有专家权重列。
 

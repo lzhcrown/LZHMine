@@ -57,7 +57,7 @@ def evaluate_one(args, group, path, output):
     from legged_gym.terrains.g12_mixed import PROFILE as MIXED_TERRAIN
     from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
     from legged_gym.evaluation.selective_writer import SelectiveCsvEvaluationWriter
-    from legged_gym.evaluation.experts import (apply_residual_scale, record_expert_step,
+    from legged_gym.evaluation.experts import (apply_residual_scale, motion_mode, record_expert_step,
                                               record_residual_step)
 
     checkpoint = load_cts_checkpoint(str(path), map_location='cpu')
@@ -152,12 +152,13 @@ def evaluate_one(args, group, path, output):
             print('Evaluating {}: {} -> {}'.format(group, path, output), flush=True)
             last_report = time.monotonic()
             with torch.inference_mode():
+                mode = motion_mode(policy, env.get_observations())
                 while not env.evaluation_complete:
                     observations = env.get_observations()
                     scan = env.get_student_height_scan() if policy.student_frozen_terrain else None
                     if args.expert_weights_only or args.record_residual or trace is not None:
                         actions, student_gate, actor_gate, pre, correction = policy.act_inference_with_diagnostics(
-                            observations, scan)
+                            observations, scan, **mode)
                         if trace is not None:
                             trace.begin_step(student_gate, actor_gate, actions, observations)
                         if args.expert_weights_only:
@@ -166,7 +167,7 @@ def evaluate_one(args, group, path, output):
                             record_residual_step(writer, env, pre, correction, actions,
                                 policy.actor.residual_action_scales if policy.residual_enabled else None)
                     else:
-                        actions = policy.act_inference(observations, scan)
+                        actions = policy.act_inference(observations, scan, **mode)
                     env.step(actions)
                     if time.monotonic() - last_report >= 10:
                         print('{}: {}/{} attempts'.format(group, len(env.completed_episodes),

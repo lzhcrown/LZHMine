@@ -26,6 +26,7 @@ from legged_gym.terrains.dreamwaq_highplatform import PROFILE as DREAMWAQ_TERRAI
 from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
 from legged_gym.terrains.g12_mixed import PROFILE as MIXED_TERRAIN
 from legged_gym.evaluation.timing import MAX_ATTEMPT_SECONDS
+from legged_gym.evaluation.experts import motion_mode
 from legged_gym.scripts.export_nezha_moe_cts import DEFAULT_EXPORT_PATH, resolve_checkpoint
 from rsl_rl.utils.cts_checkpoint import (
     load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_actor, validate_checkpoint_policy,
@@ -41,6 +42,8 @@ PLAY_ARGUMENTS = [
     {"name": "--play_steps", "type": int,
      "help": "Limit playback control steps. Headless defaults to 5000 locomotion steps or one full recovery attempt."},
     {"name": "--play_num_envs", "type": int, "default": 1},
+    {"name": "--recovery", "action": "store_true", "default": False,
+     "help": "Play independent recovery episodes with the G13 joint student."},
     {"name": "--recovery_pose", "type": str, "choices": ["random", "left", "right", "back", "prone"],
      "help": "Recovery release orientation. Episodes are scored by the actual posture at takeover."},
     {"name": "--recovery_episodes", "type": int, "help": "Completed recovery episodes per environment."},
@@ -170,6 +173,12 @@ def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
     if checkpoint.get("environment_config"):
         task_registry.restore_environment_config(env_cfg, checkpoint["environment_config"])
         task_registry._restore_asset_path(env_cfg)
+    joint = hasattr(env_cfg, "joint_recovery")
+    if getattr(args, "recovery", False):
+        if joint:
+            env_cfg = env_cfg.joint_recovery
+        elif not hasattr(env_cfg, "recovery"):
+            raise ValueError("--recovery requires a joint or recovery-only experiment")
     env_cfg.env.observation_config = checkpoint["observation_config"]
     env_cfg.env.num_envs = args.play_num_envs
     recovery = hasattr(env_cfg, "recovery")
@@ -187,13 +196,14 @@ def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
     if recovery:
         from legged_gym.scripts._recovery_play import configure_recovery_play, play_recovery
         configure_recovery_play(env_cfg, args)
-        play_env = None  # Use the registered recovery dynamics, reset and success criteria.
+        from legged_gym.envs.nezha.recovery_env import NezhaRecoveryEnv
+        play_env = NezhaRecoveryEnv
     else:
         if args.terrain not in ("plane", "heightfield", "trimesh"):
             raise ValueError("terrain must be plane, heightfield or trimesh")
         if any(getattr(args, name, None) is not None for name in
                ("recovery_pose", "recovery_episodes", "recovery_csv")):
-            raise ValueError("Recovery playback options require a recovery experiment")
+            raise ValueError("Recovery playback options require --recovery for g13_v1 or a recovery experiment")
         play_env, height = _configure_traversal_play(env_cfg, args)
     env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=env_cfg, env_class=play_env)
     env.cfg.terrain.curriculum = False
@@ -208,6 +218,7 @@ def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
         return play_recovery(env, policy, args)
     command = (args.command_x, args.command_y, args.command_yaw)
     observations = _fixed_commands(env, env.get_observations(), command)
+    mode = motion_mode(policy, observations)
     rewards = 0.0
     resets = 0
     total_steps = args.play_steps if args.play_steps is not None else (5000 if args.headless else None)
@@ -221,7 +232,8 @@ def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
             joint_angles.start()
         for step in (count() if total_steps is None else range(total_steps)):
             scan = env.get_student_height_scan() if policy.student_frozen_terrain else None
-            actions, student_weights, actor_weights, _, _ = policy.act_inference_with_diagnostics(observations, scan)
+            actions, student_weights, actor_weights, _, _ = policy.act_inference_with_diagnostics(
+                observations, scan, **mode)
             if joint_angles is not None:
                 joint_angles.begin_step(student_weights, actor_weights, actions, observations)
             if args.gate_log_interval > 0 and step % args.gate_log_interval == 0:
