@@ -47,7 +47,8 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def evaluate_one(args, group, path, output):
+def prepare_evaluation(args, group, path):
+    """Load a frozen policy and its matching terrain and simulator configuration."""
     import isaacgym  # Must precede torch.
     from isaacgym import gymapi
     import torch
@@ -56,9 +57,7 @@ def evaluate_one(args, group, path, output):
     from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, validate_checkpoint_policy, policy_from_checkpoint
     from legged_gym.terrains.g12_mixed import PROFILE as MIXED_TERRAIN
     from legged_gym.terrains.w1w2 import PROFILE as W1W2_TERRAIN
-    from legged_gym.evaluation.selective_writer import SelectiveCsvEvaluationWriter
-    from legged_gym.evaluation.experts import (apply_residual_scale, motion_mode, record_expert_step,
-                                              record_residual_step)
+    from legged_gym.evaluation.experts import apply_residual_scale
 
     checkpoint = load_cts_checkpoint(str(path), map_location='cpu')
     task_name, expected_policy = inference_experiment_config(group, checkpoint)
@@ -85,16 +84,27 @@ def evaluate_one(args, group, path, output):
     set_seed(args.seed)
     policy = policy_from_checkpoint(checkpoint, device=args.sim_device).eval()
     apply_residual_scale(policy, args.residual_scale)
-    expert_counts = ({'student': policy.expert_num, 'actor': policy.actor_expert_num}
-                     if args.expert_weights_only else {})
     sim_args = SimpleNamespace(physics_engine=gymapi.SIM_PHYSX, device=args.sim_device,
         use_gpu=args.sim_device.startswith('cuda'), subscenes=0,
         use_gpu_pipeline=args.sim_device.startswith('cuda'), num_threads=args.num_threads)
     sim_params = parse_sim_params(sim_args, {'sim': class_to_dict(cfg.sim)})
+    return cfg, policy, sim_params, env_class, checkpoint['policy_config'], saved_asset
+
+
+def evaluate_one(args, group, path, output):
+    cfg, policy, sim_params, env_class, policy_config, saved_asset = prepare_evaluation(args, group, path)
+    from isaacgym import gymapi
+    import torch
+    from legged_gym.utils.helpers import class_to_dict
+    from legged_gym.evaluation.selective_writer import SelectiveCsvEvaluationWriter
+    from legged_gym.evaluation.experts import motion_mode, record_expert_step, record_residual_step
+
     if args.no_record:
         from legged_gym.evaluation.preview import run_preview
         return run_preview(args, cfg, sim_params, gymapi.SIM_PHYSX, policy, env_class)
     output.mkdir(parents=True, exist_ok=False)
+    expert_counts = ({'student': policy.expert_num, 'actor': policy.actor_expert_num}
+                     if args.expert_weights_only else {})
     metadata = dict(status='initializing', group=group, started_utc=datetime.now(timezone.utc).isoformat(),
         run_id=uuid4().hex, trial_annotation_schema=1,
         expert_counts=expert_counts,
@@ -102,7 +112,7 @@ def evaluate_one(args, group, path, output):
         effective_residual_action_scales=(policy.actor.residual_action_scales.cpu().tolist()
                                          if policy.residual_enabled else None),
         checkpoint=str(path), checkpoint_sha256=sha256(path), protocol=protocol_dict(args),
-        environment_config=class_to_dict(cfg), policy_config=checkpoint['policy_config'],
+        environment_config=class_to_dict(cfg), policy_config=policy_config,
         original_asset_path=saved_asset, robot_asset=cfg.asset.file, robot_asset_sha256=sha256(cfg.asset.file),
         physics_dt_s=sim_params.dt, sim_device=args.sim_device, torch_version=str(torch.__version__),
         source_sha256={str(p.relative_to(REPO_ROOT)): sha256(p) for p in

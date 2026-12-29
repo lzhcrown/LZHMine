@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from experiments.g12_v4.config import POLICY, RUNNER as V4_RUNNER, configure_environment as configure_v4
+from experiments.g12_base import POLICY, configure_environment as configure_base
 from experiments.registry import PLATFORM_V11_EXPERIMENT
 
 
@@ -11,7 +11,6 @@ TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 REVISION = "v4_dog27_platform_smoothing_0p008"
 RUNNER = {
-    **V4_RUNNER,
     "experiment_key": KEY,
     "experiment_revision": REVISION,
     "experiment_name": "nezha_moe_cts/" + KEY,
@@ -24,7 +23,7 @@ RUNNER = {
 
 
 def configure_environment(cfg):
-    configure_v4(cfg)
+    configure_base(cfg)
     rewards = cfg.rewards
     # Keep v4's summation order for the existing terms and append smoothness.
     platform = rewards.platform_scales

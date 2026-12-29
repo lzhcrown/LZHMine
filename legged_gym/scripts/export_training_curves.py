@@ -1,7 +1,7 @@
 """Export G12 TensorBoard scalars after training, without Isaac Gym or PyTorch.
 
 Run from the project root. Select --suite v13 for the eight MoE configurations
-or keep the default v12 A-E controls. Each run gets an unfiltered CSV. The comparison
+or keep the default g12_v12 baseline. Each run gets an unfiltered CSV. The comparison
 tables align runs by TensorBoard step, with one column per run. Repeat --tag
 to choose comparison curves instead of the defaults. Missing points stay blank.
 """
@@ -21,16 +21,11 @@ else:
     from _bootstrap import configure_runtime
 
 configure_runtime()
-from experiments.registry import G12_V13_MOE_GROUPS
+from experiments.registry import G12_V13_MOE_GROUPS, PLATFORM_V12_EXPERIMENT
 
 
-GROUPS = {
-    "g12_v12_single": "A",
-    "g12_v12_label_single": "B",
-    "g12_v12": "C",
-    "g12_v12_random_dual": "D",
-    "g12_v12_label_dual": "E",
-}
+# Preserve the baseline's existing CSV run IDs.
+GROUPS = {PLATFORM_V12_EXPERIMENT: "C"}
 SUITES = {"v12": GROUPS, "v13": G12_V13_MOE_GROUPS}
 DEFAULT_TAGS = (
     "Train/teacher_reward", "Train/student_reward", "Train/ordinary_reward", "Train/high_platform_reward",

@@ -11,7 +11,7 @@ from rsl_rl.utils.cts_observations import add_skill_id, default_observation_conf
 
 
 def geometry_policy(attention):
-    return dict(get_experiment("g12_v1").POLICY,
+    return dict(get_experiment("g12_v12").POLICY,
                 observation_dims=[3, 3, 3, 16, 16, 16], student_frozen_terrain=True,
                 critic_type="task_mlp", critic_expert_num=0, teacher_map_attention=attention,
                 teacher_frozen_terrain=not attention)

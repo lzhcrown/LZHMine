@@ -67,7 +67,7 @@ def generate_launch_description():
     root = Path(get_resource("lzhmine_source_root", "lzhmine_gazebo")[0].strip())
     return LaunchDescription([
         DeclareLaunchArgument("terrain", default_value="stairs_25cm", description="Starting lane in the shared world"),
-        DeclareLaunchArgument("cfg", default_value="g12_v4_20000", description="Exported policy filename without .pt"),
+        DeclareLaunchArgument("cfg", default_value="g12_v12", description="Exported policy filename without .pt"),
         DeclareLaunchArgument("policy_path", default_value="", description="TorchScript path, absolute or relative to LZHMine"),
         DeclareLaunchArgument("gui", default_value="true", choices=["true", "false"]),
         OpaqueFunction(function=start, args=[share, root]),

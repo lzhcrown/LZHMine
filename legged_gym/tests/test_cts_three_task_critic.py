@@ -1,4 +1,4 @@
-"""G12 v8 shares a MoE critic but selects one task value per transition."""
+"""A shared MoE critic selects one task value per transition."""
 
 import pytest
 import torch

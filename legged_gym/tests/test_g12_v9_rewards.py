@@ -6,14 +6,15 @@ import math
 import pytest
 import torch
 
-from experiments.registry import clone_config, get_experiment
-from test_g12_v8_tasks import (
+from experiments import g12_base
+from experiments.registry import clone_config
+from test_g12_course import (
     actual_config_module, env, make_course, map_env, mixed, mixed_map_builder, prepare, robot, tick,
 )
 
 
-# The Legbot checkpoint inherited v8's stair and platform configuration.
-pytestmark = pytest.mark.parametrize("mixed", [pytest.param("g12_v8", id="archived-legbot")], indirect=True)
+# Reconstruct the archived stair and platform settings on the W1W2 course.
+pytestmark = pytest.mark.parametrize("mixed", [pytest.param("g12_v10", id="archived-legbot")], indirect=True)
 LEGACY_TASK_NAMES = ["stairs", "high_platform", "ordinary"]
 
 
@@ -39,18 +40,29 @@ LEGACY_TERMS = {
 }
 
 
+def apply_climbing_snapshot(cfg):
+    g12_base.configure_environment(cfg)
+    cfg.commands.maneuver_turn_max_speed = .10
+    cfg.commands.maneuver_turn_min_yaw = .20
+    cfg.commands.maneuver_lateral_min_speed = .10
+    rewards = cfg.rewards
+    rewards.wheel_stop_penalty_all_speeds = False
+    vars(rewards.scales).update(action_rate=-.01, smoothness=-.01, hip_action_smoothness=-.01,
+                                wheel_vel_penalty=-.03, lin_vel_z=-.5)
+    del rewards.platform_scales["collision"]
+    rewards.platform_scales.update(action_rate=-.01, smoothness=-.01, collision_hip=-1.8,
+                                   collision_trunk=-1.8, collision_thigh=-1.5, collision_calf=-1.5)
+
+
 def apply_legbot_snapshot(cfg):
-    """Restore the Legbot-specific fields of a legbot_v3_speed_curriculum snapshot on v8."""
+    apply_climbing_snapshot(cfg)
     commands = cfg.commands
-    del commands.turn_in_place_ratio, commands.lateral_ratio, commands.maneuver_terrain_types
     settings = commands.wf_settings
     platform = settings["terrain_max_command_ranges"]["high_platform"]
     commands.wf_settings = dict(settings, terrain_max_command_ranges={"high_platform": platform},
                                 command_range_curriculum=[])
     commands.resampling_time = settings["resampling_time"]
     rewards = cfg.rewards
-    del rewards.maneuver_scales, rewards.maneuver_swing_time_s, rewards.maneuver_clearance_m
-    del rewards.maneuver_min_swing_distance_m, rewards.maneuver_step_cooldown_s, rewards.maneuver_contact_loss_scale
     rewards.legbot_scales = {name: weight for name, (weight, _) in LEGACY_TERMS.items()}
     rewards.legbot = dict(
         steps_per_iteration=24,
@@ -63,13 +75,15 @@ def apply_legbot_snapshot(cfg):
 
 
 @pytest.fixture
-def legbot_env(mixed):
+def legbot_env(mixed, actual_config_module):
+    mixed.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     apply_legbot_snapshot(mixed.cfg)
     return mixed
 
 
 @pytest.fixture
-def legbot_map(map_env):
+def legbot_map(map_env, actual_config_module):
+    map_env.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     apply_legbot_snapshot(map_env.cfg)
     return map_env
 
@@ -213,16 +227,14 @@ def test_schedules_and_action_history_follow_training_and_physics_clocks(course)
     torch.testing.assert_close(terms["action_smoothness_l2"], torch.tensor([0., 0., 1.]))
 
 
-def test_v8_stair_and_platform_returns_survive_command_resampling(legbot_env, actual_config_module):
+def test_stair_and_platform_returns_survive_command_resampling(legbot_env):
     baseline = deepcopy(legbot_env)
-    baseline.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    baseline.experiment_key = "g12_v8"
-    get_experiment("g12_v8").configure_environment(baseline.cfg)
-    v8, v9 = make_course(baseline), make_legbot_course(legbot_env)
-    v8.root_states.copy_(v9.root_states)
-    assert v9.reward_scales == v8.reward_scales and v9.platform_scales == v8.platform_scales
+    del baseline.cfg.rewards.legbot_scales, baseline.cfg.rewards.legbot
+    reference, v9 = make_course(baseline), make_legbot_course(legbot_env)
+    reference.root_states.copy_(v9.root_states)
+    assert v9.reward_scales == reference.reward_scales and v9.platform_scales == reference.platform_scales
     for command in ((0., .5, 0.), (.6, 0., 0.), (0., 0., -.8), (0., 0., 0.)):
-        for e in (v8, v9):
+        for e in (reference, v9):
             e.commands[:, :3] = torch.tensor(command)
             e.commands[:, 4] = .53
             e.base_lin_vel[:, :2] = e.commands[:, :2]
@@ -234,13 +246,14 @@ def test_v8_stair_and_platform_returns_survive_command_resampling(legbot_env, ac
             e.dof_vel[:, 3] = 1.2
             e.actions[:, 0] = .2
             e.reset_buf = torch.full((3,), command == (0., 0., 0.))
-            tick(e, resample=True)
-            assert not e.commands.any()
+            # Compare Legbot's saved command against an uninterrupted W1W2 step.
+            tick(e, resample=e is v9)
+        assert not v9.commands.any()
         assert v9.get_critic_task_ids().tolist() == [2, 0, 1]
-        torch.testing.assert_close(v8.rew_buf[1:], v9.rew_buf[1:], atol=0., rtol=0.)
+        torch.testing.assert_close(reference.rew_buf[1:], v9.rew_buf[1:], atol=0., rtol=0.)
         for name in v9.episode_sums:
             if not name.startswith("legbot_"):
-                torch.testing.assert_close(v8.episode_sums[name][1:], v9.episode_sums[name][1:], atol=0., rtol=0.)
+                torch.testing.assert_close(reference.episode_sums[name][1:], v9.episode_sums[name][1:], atol=0., rtol=0.)
     for term, weight in [("track_lin_vel_xy_exp", 2.), ("track_ang_vel_z_exp", 1.)]:
         torch.testing.assert_close(v9.episode_sums["legbot_" + term], torch.tensor([4 * weight * v9.dt, 0., 0.]))
 

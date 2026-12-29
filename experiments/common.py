@@ -1,8 +1,7 @@
 """Shared CTS experiment setup and entry points with lazy runtime imports."""
 
 from experiments.registry import (
-    G7_V2_EXPERIMENT, G12_ARCHIVED_DUAL_REVISIONS, G12_V2_GENESIS_TRIPLE_REVISIONS, G12_V9_LEGBOT_REVISIONS,
-    PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
+    G12_V9_LEGBOT_REVISIONS, PLATFORM_V9_EXPERIMENT,
     export_path, get_experiment, validate_experiment_revision,
 )
 from legged_gym.scripts._bootstrap import configure_runtime
@@ -17,13 +16,7 @@ def inference_experiment_config(key, checkpoint, expected_policy=None):
     if expected_policy is None:
         expected_policy = experiment.POLICY
     revision = checkpoint.get("train_config", {}).get("runner", {}).get("experiment_revision")
-    if key == PLATFORM_V1_EXPERIMENT and revision is None:
-        # Unversioned v1 used a WF map and two critic outputs, without a height command.
-        return get_experiment(G7_V2_EXPERIMENT).TASK_NAME, expected_policy
-    if revision in G12_ARCHIVED_DUAL_REVISIONS.get(key, ()):
-        return experiment.TASK_NAME, dict(expected_policy, critic_task_count=2)
-    if ((key == PLATFORM_V2_EXPERIMENT and revision in G12_V2_GENESIS_TRIPLE_REVISIONS)
-            or (key == PLATFORM_V9_EXPERIMENT and revision in G12_V9_LEGBOT_REVISIONS)):
+    if key == PLATFORM_V9_EXPERIMENT and revision in G12_V9_LEGBOT_REVISIONS:
         return experiment.TASK_NAME, dict(expected_policy, critic_task_count=3)
     return experiment.TASK_NAME, expected_policy
 

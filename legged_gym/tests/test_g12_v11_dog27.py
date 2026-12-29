@@ -1,4 +1,4 @@
-"""Check Dog27 ordinary rewards, v4 platform returns and two-task dispatch on CPU."""
+"""Check Dog27 ordinary rewards, base platform returns and two-task dispatch on CPU."""
 
 from copy import deepcopy
 import math
@@ -6,8 +6,9 @@ import math
 import pytest
 import torch
 
+from experiments import g12_base
 from experiments.registry import clone_config, get_experiment
-from test_g12_v8_tasks import (
+from test_g12_course import (
     actual_config_module, env, make_course, map_env, mixed, mixed_map_builder, prepare, robot, tick,
 )
 
@@ -30,11 +31,11 @@ def make_dog27_course(mixed):
     return e
 
 
-def counterpart(mixed, actual_config_module, key):
+def counterpart(mixed, actual_config_module, key=None):
     baseline = deepcopy(mixed)
     baseline.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     baseline.experiment_key = key
-    get_experiment(key).configure_environment(baseline.cfg)
+    (g12_base if key is None else get_experiment(key)).configure_environment(baseline.cfg)
     baseline.command_ranges = {key: getattr(baseline.cfg.commands.ranges, key) for key in mixed.command_ranges}
     return baseline
 
@@ -211,9 +212,9 @@ def test_uphill_uses_world_vertical_speed_and_rotated_outward_command(course):
     assert not e.dog27_rewards.components(e)["commanded_uphill_progress"].any()
 
 
-def test_v4_sampler_and_two_task_labels_on_every_tile(map_env, actual_config_module, monkeypatch):
+def test_base_sampler_and_two_task_labels_on_every_tile(map_env, actual_config_module, monkeypatch):
     e = map_env
-    v4 = counterpart(e, actual_config_module, "g12_v4")
+    base = counterpart(e, actual_config_module)
     # Leave the real mixed-course sampler selection intact.
     monkeypatch.setattr(type(e).__base__, "_init_buffers", lambda self: None)
     e._leg_body_indices = lambda part: torch.arange(4)
@@ -225,11 +226,11 @@ def test_v4_sampler_and_two_task_labels_on_every_tile(map_env, actual_config_mod
         e.get_critic_task_ids()
     ids = torch.arange(e.num_envs)
     with torch.random.fork_rng(devices=[]):
-        for variant in (v4, e):
+        for variant in (base, e):
             torch.manual_seed(33)
             variant._resample_commands(ids)
-    torch.testing.assert_close(e.commands, v4.commands, atol=0., rtol=0.)
-    # v4 holds stair commands for the episode, platforms for 5 s and other commands for 10 s.
+    torch.testing.assert_close(e.commands, base.commands, atol=0., rtol=0.)
+    # base holds stair commands for the episode, platforms for 5 s and other commands for 10 s.
     e.episode_length_buf = torch.full((e.num_envs,), 250)
     torch.testing.assert_close(e._commands_due(), e.high_platform_mask)
     e.episode_length_buf.fill_(500)
@@ -243,15 +244,15 @@ def test_v4_sampler_and_two_task_labels_on_every_tile(map_env, actual_config_mod
 
 
 @pytest.mark.parametrize("resample", [False, True])
-def test_platform_changes_only_v4_action_costs_even_at_command_change(mixed, actual_config_module, resample):
-    baseline = counterpart(mixed, actual_config_module, "g12_v4")
+def test_platform_changes_only_base_action_costs_even_at_command_change(mixed, actual_config_module, resample):
+    baseline = counterpart(mixed, actual_config_module)
     baseline.cfg.rewards.platform_scales.update(action_rate=-.008, smoothness=-.008)
-    v4 = make_course(baseline)
+    base = make_course(baseline)
     v11 = make_dog27_course(mixed)
-    assert v11.platform_scales == v4.platform_scales
+    assert v11.platform_scales == base.platform_scales
     commands = ((.6, 0., 0.), (0., 0., -.8), (0., .5, 0.), (0., 0., 0.))
     for step, command in enumerate(commands, 1):
-        for e in (v4, v11):
+        for e in (base, v11):
             e.commands[:, :3] = torch.tensor(command)
             e.commands[:, 4] = .53
             e.root_states[:, 2] = .53
@@ -271,17 +272,17 @@ def test_platform_changes_only_v4_action_costs_even_at_command_change(mixed, act
             expected = torch.tensor([0., 0., -.008 * delta**2 * v11.dt * step])
             torch.testing.assert_close(v11.episode_sums[name], expected, atol=1.e-10, rtol=1.e-5)
         assert not any(value[2] for name, value in v11.episode_sums.items() if name.startswith("dog27_"))
-        # V11 appends smoothness after the existing v4 platform terms.
-        torch.testing.assert_close(v11.rew_buf[2], v4.rew_buf[2], atol=1.e-8, rtol=1.e-6)
-        for name in (*v4.platform_scales, "platform_positive_clip"):
-            torch.testing.assert_close(v11.episode_sums[name][2], v4.episode_sums[name][2], atol=1.e-8, rtol=1.e-6)
+        # V11 appends smoothness after the existing base platform terms.
+        torch.testing.assert_close(v11.rew_buf[2], base.rew_buf[2], atol=1.e-8, rtol=1.e-6)
+        for name in (*base.platform_scales, "platform_positive_clip"):
+            torch.testing.assert_close(v11.episode_sums[name][2], base.episode_sums[name][2], atol=1.e-8, rtol=1.e-6)
     # Dog27 grades the command seen by the policy, even at the switch.
     torch.testing.assert_close(v11.episode_sums["dog27_track_linear_velocity"], torch.tensor([.08, .08, 0.]))
-    # The curriculum keeps v4's independent tracking scale and resampling timing.
-    torch.testing.assert_close(v11.dog27_rewards.tracking_sum[:2], v4.episode_sums["tracking_lin_vel"][:2])
+    # The curriculum keeps base's independent tracking scale and resampling timing.
+    torch.testing.assert_close(v11.dog27_rewards.tracking_sum[:2], base.episode_sums["tracking_lin_vel"][:2])
 
 
-def test_speed_curriculum_uses_v4_tracking_scale_on_both_ground_and_stairs(course):
+def test_speed_curriculum_uses_base_tracking_scale_on_both_ground_and_stairs(course):
     e = course
     e.max_episode_length = 10
     for _ in range(e.max_episode_length):

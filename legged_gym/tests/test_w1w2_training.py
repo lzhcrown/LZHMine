@@ -7,7 +7,6 @@ import pytest
 import torch
 
 from experiments.g7_v1.config import configure_environment
-from experiments.g12_v3.config import configure_environment as configure_braking_experiment
 from experiments.registry import clone_config
 from rsl_rl.utils import cts_observations as obs
 from test_cts_experiments import actual_config_module
@@ -49,8 +48,9 @@ def test_default_clearance_command(env):
 
 
 @pytest.mark.parametrize("previous_threshold_rule", [False, True], ids=["current", "archived"])
-def test_v3_stop_command_wheel_penalty_across_horizontal_speeds(env, previous_threshold_rule):
-    configure_braking_experiment(env.cfg)
+def test_stop_command_wheel_penalty_across_horizontal_speeds(env, previous_threshold_rule):
+    env.cfg.rewards.wheel_stop_penalty_all_speeds = True
+    env.cfg.rewards.scales.wheel_vel_penalty = -.03
     if previous_threshold_rule:
         del env.cfg.rewards.wheel_stop_penalty_all_speeds
         env.cfg.rewards.wheel_stop_speed_threshold = .1

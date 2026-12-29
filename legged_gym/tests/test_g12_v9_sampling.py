@@ -10,11 +10,11 @@ from legged_gym.terrains.legbot_commands import LegbotCommands
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.wf_curriculum import default_wf_command_config
 from test_cts_runner import FakeVectorEnv, runner_config
-from test_g12_v1_sampling import actual_config_module, env, map_env, mixed, mixed_map_builder, robot
+from test_g12_course import actual_config_module, env, map_env, mixed, mixed_map_builder, robot
 from test_g12_v9_rewards import LEGACY_TASK_NAMES, legbot_env, legbot_map, make_legbot_course, tick
 
 
-pytestmark = pytest.mark.parametrize("mixed", [pytest.param("g12_v8", id="archived-legbot")], indirect=True)
+pytestmark = pytest.mark.parametrize("mixed", [pytest.param("g12_v10", id="archived-legbot")], indirect=True)
 
 
 def attach_sampler(e):
@@ -26,22 +26,22 @@ def attach_sampler(e):
     return e
 
 
-def test_v3_stairs_and_platforms_are_identical_with_matched_draws(legbot_map, actual_config_module):
-    v3 = deepcopy(legbot_map)
-    v3.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment("g12_v3").configure_environment(v3.cfg)
-    v3.command_ranges = {axis: getattr(v3.cfg.commands.ranges, axis) for axis in v3.command_ranges}
+def test_mixed_stairs_and_platforms_are_identical_with_matched_draws(legbot_map, actual_config_module):
+    base = deepcopy(legbot_map)
+    base.cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
+    get_experiment("g12_v10").configure_environment(base.cfg)
+    base.command_ranges = {axis: getattr(base.cfg.commands.ranges, axis) for axis in base.command_ranges}
     e = attach_sampler(legbot_map)
     stairs, platforms = e.stair_course.is_stair, e.high_platform_mask
     ids = (stairs | platforms).nonzero(as_tuple=True)[0]
-    assert e.cfg.commands.platform_resampling_time == v3.cfg.commands.platform_resampling_time
-    assert e.cfg.commands.standing_env_ratio == v3.cfg.commands.standing_env_ratio == .15
+    assert e.cfg.commands.platform_resampling_time == base.cfg.commands.platform_resampling_time
+    assert e.cfg.commands.standing_env_ratio == base.cfg.commands.standing_env_ratio == .15
     with torch.random.fork_rng(devices=[]):
         for seed in range(10):
-            for course in (e, v3):
+            for course in (e, base):
                 torch.manual_seed(seed)
                 course._resample_commands(ids)
-            torch.testing.assert_close(e.commands[ids], v3.commands[ids], atol=0., rtol=0.)
+            torch.testing.assert_close(e.commands[ids], base.commands[ids], atol=0., rtol=0.)
     assert (e.commands[stairs, 1].abs() > .2).any() and (e.commands[stairs, 2].abs() > 0.).any()
     assert not e.commands[platforms, 1:3].any()
     assert torch.isinf(e.legbot_commands.time_left[ids]).all()

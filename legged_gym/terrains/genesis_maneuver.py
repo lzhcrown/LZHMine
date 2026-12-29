@@ -1,7 +1,7 @@
 """Wheel Quadruped Genesis reward adapter for Nezha. No Genesis runtime needed.
 
 Port of EmberLuo/wheel_quadruped_genesis at 79a5ea6, services/rewards.py
-and services/progression.py. See experiments/g12_v2/LICENSE.genesis.
+and services/progression.py. See licenses/dependencies/wheel_quadruped_genesis-MIT.txt.
 """
 
 import math

@@ -1,7 +1,7 @@
 # Paths are relative to deploy/deploy_mujoco.
 model_path: "nezha/mjcf/scene.xml"
 # Select an exported policy here and restart the viewer.
-policy_path: "nezha/policy/g12_v2.pt"
+policy_path: "nezha/policy/g12_v12.pt"
 control_frequency_hz: 50
 initial_base_height: 0.55
 gate_log_interval: 100

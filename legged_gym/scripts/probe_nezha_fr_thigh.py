@@ -1,4 +1,4 @@
-"""Paired Isaac Gym experiment on the frozen G12 v1 right-front thigh target."""
+"""Paired Isaac Gym experiment on a frozen G12 policy's right-front thigh target."""
 
 import argparse
 import json
@@ -14,12 +14,11 @@ else:
 
 configure_runtime(isaac_gym=True)
 
-from experiments.registry import REPO_ROOT
+from experiments.registry import DEFAULT_EXPERIMENT, MIXED_COURSE_EXPERIMENT_KEYS, REPO_ROOT
 from legged_gym.evaluation.config import parse_args as evaluation_args, resolve_checkpoint
 from legged_gym.scripts.evaluate_nezha_moe_cts import prepare_evaluation, sha256, write_json
 
 
-GROUP = "g12_v1"
 TERRAINS = ("platform_100cm", "flat")
 ARMS = ("baseline", "sham", "intervention")
 STABILITY = dict(earliest_s=5.0, consecutive_s=0.4, edge_margin_m=1.1,
@@ -67,11 +66,11 @@ def run_arm(output, terrain, arm, options):
     from legged_gym.evaluation.target_probe_trace import ProbeTrace
 
     torch.set_num_threads(1)
-    args = evaluation_args(["--group", GROUP, "--checkpoint-path", str(options.checkpoint),
+    args = evaluation_args(["--group", options.group, "--checkpoint-path", str(options.checkpoint),
                             "--terrain-types", terrain, "--speed", "0.8", "--seed", str(options.seed),
                             "--sim-device", "cpu", "--num-threads", "1", "--no-record", "--episodes-per-env", "1"])
-    path = resolve_checkpoint(args, GROUP)
-    cfg, policy, sim, _, _ = prepare_evaluation(args, GROUP, path)
+    path = resolve_checkpoint(args, options.group)
+    cfg, policy, sim, _, _, _ = prepare_evaluation(args, options.group, path)
     policy.requires_grad_(False)
     output.mkdir(parents=True, exist_ok=False)
     env = PairedTargetEnv(cfg, sim, gymapi.SIM_PHYSX, "cpu", True)
@@ -106,7 +105,7 @@ def run_arm(output, terrain, arm, options):
                 step += 1
             env.substep_sink = None
         episode = env.completed_episodes[-1]
-        metadata = dict(group=GROUP, terrain=terrain, arm=arm, checkpoint=str(path),
+        metadata = dict(group=options.group, terrain=terrain, arm=arm, checkpoint=str(path),
                         checkpoint_sha256=sha256(path), seed=args.seed, command_vx_m_s=args.speed,
                         stability=STABILITY, trigger_step=trigger, pulse_steps=pulse_steps,
                         max_correction_rad=options.max_correction, control_dt_s=dt,
@@ -128,7 +127,8 @@ def run_arm(output, terrain, arm, options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", type=Path, default=REPO_ROOT / "logs/g12_v1/model_20000.pt")
+    parser.add_argument("--group", choices=MIXED_COURSE_EXPERIMENT_KEYS, default=DEFAULT_EXPERIMENT)
+    parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--terrains", nargs="+", choices=TERRAINS, default=TERRAINS)
     parser.add_argument("--seed", type=int, default=10)
@@ -139,7 +139,10 @@ def main():
         parser.error("Pulse duration and correction must be finite and positive, and seed nonnegative")
     if len(set(opts.terrains)) != len(opts.terrains):
         parser.error("Specify each terrain only once")
-    root = opts.output_dir or REPO_ROOT / "evaluations" / datetime.now().strftime("g12_v1_fr_thigh_%Y%m%d_%H%M%S")
+    selection = evaluation_args(["--group", opts.group])
+    selection.checkpoint_path = opts.checkpoint
+    opts.checkpoint = resolve_checkpoint(selection, opts.group)
+    root = opts.output_dir or REPO_ROOT / "evaluations" / datetime.now().strftime(f"{opts.group}_fr_thigh_%Y%m%d_%H%M%S")
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=False)
     ctx = multiprocessing.get_context("spawn")

@@ -1,7 +1,7 @@
 """Four-beat adaptation of wheel_quadruped_genesis swing height and contact timing.
 
 The first actual lift anchors the rhythm. The actor needs no external clock.
-See experiments/g12_v2/README.md for the reference implementation and differences.
+Source: EmberLuo/wheel_quadruped_genesis. See licenses/dependencies/wheel_quadruped_genesis-MIT.txt.
 """
 
 import math

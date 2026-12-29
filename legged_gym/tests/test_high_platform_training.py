@@ -9,25 +9,21 @@ import torch
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 from experiments.common import inference_experiment_config
-from experiments.g12_v1 import maneuver as maneuver_v1
 from experiments.wf_platform import configure_environment as configure_wf_platform
 from experiments.registry import (
-    G12_V13_ABLATION_KEYS, PLATFORM_V1_EXPERIMENT, clone_config, configure_experiment, get_experiment,
-    validate_experiment_revision,
+    G12_V13_ABLATION_KEYS, MIXED_COURSE_EXPERIMENT_KEYS, clone_config, configure_experiment, get_experiment,
 )
 from legged_gym.scripts.export_nezha_moe_cts import export
 from legged_gym.terrains.platform_rewards import (
-    platform_reward_scales, platform_v1_reward_scales, platform_v2_reward_scales,
+    platform_v1_reward_scales, platform_v2_reward_scales,
 )
 from rsl_rl.modules.frozen_terrain_encoder import TerrainEncoder, terrain_encoder_checkpoint
 from rsl_rl.runners.on_policy_runner_cts import MoECTSOnPolicyRunner
 from rsl_rl.utils.cts_checkpoint import load_cts_checkpoint, policy_from_checkpoint, validate_checkpoint_policy
 from rsl_rl.utils.cts_observations import add_skill_id, default_observation_config, observation_dimensions
 from rsl_rl.utils.wf_curriculum import WFCurriculum
-from test_cts_checkpoint_restoration import (
-    configure_archived_v2, configure_previous_v1, configure_previous_v2, restore_args,
-)
-from test_cts_experiments import MANEUVER_THRESHOLDS, actual_config_module, config_dict
+from test_cts_checkpoint_restoration import restore_args
+from test_cts_experiments import actual_config_module, config_dict
 from test_cts_initialization import all_moe_config
 from test_cts_runner import FakeVectorEnv, cpu_task_registry
 from test_platform_rewards import robot
@@ -72,7 +68,7 @@ def stage_one_artifact(tmp_path):
     ("height_scan", {"name": "wrong_map"}),
 ])
 def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_inputs(field, change):
-    policy = dict(get_experiment(PLATFORM_V1_EXPERIMENT).POLICY, num_critic_obs=296,
+    policy = dict(get_experiment("g12_v12").POLICY, num_critic_obs=296,
                   observation_dims=[3, 3, 3, 16, 16, 16], critic_type="task_mlp", critic_expert_num=0)
     schema = add_skill_id(default_observation_config(), privileged_only=True)
     term = next(term for term in schema["privileged_terms"] if term["name"] == field)
@@ -82,19 +78,10 @@ def test_archived_task_critic_rejects_same_width_checkpoint_with_wrong_teacher_i
         validate_checkpoint_policy({"policy_config": policy, "observation_config": schema}, policy)
 
 
-@pytest.mark.parametrize(("key", "tasks"), [
-    ("g12_v1", ("ordinary", "high_platform")),
-    ("g12_v2", ("ordinary", "high_platform")),
-    ("g12_v8", ("ordinary", "high_platform", "maneuver")),
-    ("g12_v9", ("ordinary", "high_platform")),
-    ("g12_v10", ("ordinary", "high_platform")),
-    ("g12_v11", ("ordinary", "high_platform")),
-    ("g12_v12", ("ordinary", "high_platform")),
-    ("g12_v13", ("ordinary", "high_platform")),
-    *((key, ("ordinary", "high_platform")) for key in G12_V13_ABLATION_KEYS),
-])
+@pytest.mark.parametrize("key", MIXED_COURSE_EXPERIMENT_KEYS)
 def test_from_scratch_logs_only_the_configured_terrain_values(
-        tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, tasks):
+        tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key):
+    tasks = ("ordinary", "high_platform")
     group = get_experiment(key)
     env_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
     group.configure_environment(env_cfg)
@@ -114,7 +101,7 @@ def test_from_scratch_logs_only_the_configured_terrain_values(
     events = EventAccumulator(runner.log_dir).Reload()
     tags = {tag for tag in events.Tags()["scalars"] if tag.startswith("Value/") and tag.endswith("/samples")}
     assert tags == {f"Value/{name}/samples" for name in tasks}
-    labels = env.get_critic_task_ids() if len(tasks) == 3 else env.high_platform_mask.long()
+    labels = env.high_platform_mask.long()
     for index, name in enumerate(tasks):
         samples = (labels == index).sum().item() * runner.num_steps_per_env
         assert events.Scalars(f"Value/{name}/samples")[-1].value == samples
@@ -137,41 +124,19 @@ def test_from_scratch_logs_only_the_configured_terrain_values(
 
 
 @pytest.mark.parametrize(("key", "source_key"), [
-    ("g12_v1", "g12_v9"), ("g12_v2", "g12_v12"),
-    ("g7_v2", None), (PLATFORM_V1_EXPERIMENT, "g12_v3"),
-    ("g12_v4", "g12_v2"), ("g12_v2", "g12_v4"), ("g12_v5", "g12_v4"), ("g12_v3", "g12_v5"),
-    ("g12_v6", "g12_v5"), ("g12_v7", "g12_v6"), ("g12_v2", "g12_v6"),
-    ("g12_v1", "g12_v1"), ("g12_v2", "g12_v1"), ("g12_v8", "g12_v1"), ("g12_v8", "g12_v3"),
-    ("g12_v2", "g12_v2"), ("g12_v2", "g12_v7"), ("g12_v2", "g12_v8"), ("g12_v7", "g12_v8"),
-    ("g12_v9", "g12_v11"), ("g12_v10", "g12_v4"), ("g12_v11", "g12_v4"), ("g12_v12", "g12_v9"),
-    ("g12_v13", "g12_v12"),
+    ("g7_v2", None), ("g12_v9", "g12_v11"), ("g12_v10", "g12_v11"),
+    ("g12_v11", "g12_v10"), ("g12_v12", "g12_v9"), ("g12_v13", "g12_v12"),
 ])
 def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_policy(
         tmp_path, monkeypatch, actual_config_module, cpu_task_registry, key, source_key):
     source_cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    if key == source_key == "g12_v1":
-        configure_previous_v1(source_cfg)
-    elif source_key == "g12_v1" and key == "g12_v8":
-        maneuver_v1.configure_environment(source_cfg)
-    elif key == source_key == "g12_v2":
-        configure_previous_v2(source_cfg)
-    elif source_key == "g12_v2":
-        configure_archived_v2(source_cfg)
-    elif source_key is not None:
+    if source_key is not None:
         get_experiment(source_key).configure_environment(source_cfg)
     source_cfg.rewards.scales.stand_still = -3.1  # distinguish the restored source settings
     source_train = actual_config_module.NezhaMoECTSCfgPPO()
     if source_key is not None:
         source_train = configure_experiment(source_train, source_key)
     source_settings = config_dict(cpu_task_registry, source_train)
-    if key == source_key == "g12_v1":
-        source_settings["runner"]["experiment_revision"] = "v3_slope_maneuver_ordinary_smoothing_0p01"
-    elif source_key == "g12_v1" and key == "g12_v8":
-        source_settings["runner"].update(maneuver_v1.RUNNER)
-    elif source_key == "g12_v2":
-        source_settings["runner"]["experiment_revision"] = (
-            "v1_genesis_maneuver_gait" if key == "g12_v2" else "m20_posture_1p2")
-        source_settings["policy"]["critic_task_count"] = 2
     for section, overrides in all_moe_config().items():
         if isinstance(overrides, dict):
             source_settings[section].update(overrides)
@@ -203,35 +168,13 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     registry_module = sys.modules[type(cpu_task_registry).__module__]
     monkeypatch.setattr(registry_module, "parse_sim_params", lambda *args: None)
     args = restore_args("init_from", path)
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13"):
+    if key in MIXED_COURSE_EXPERIMENT_KEYS:
         # Matching parameter shapes do not make task-specific checkpoints interchangeable.
         with pytest.raises(ValueError, match="earlier revision|same experiment_key"):
             cpu_task_registry._validate_experiment_checkpoint(
                 train_cfg, torch.load(path, map_location="cpu", weights_only=False))
-    if key == "g12_v2" and source_key in ("g12_v7", "g12_v8"):
-        with pytest.raises(ValueError, match="cannot discard a trained task value head"):
-            cpu_task_registry.make_env(group.TASK_NAME, args=args)
-        return
     env, restored = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key == source_key == "g12_v2":
-        # The current v2 export entry point must also handle archived dual critics.
-        artifact = tmp_path / "archived_student.pt"
-        export(Namespace(checkpoint=path, output=artifact, run=None), expected_policy=group.POLICY, experiment_key=key)
-        archived = torch.jit.load(str(artifact))
-        assert archived.get_critic_task_count() == 2
-        inputs = torch.randn(5, source.env.num_obs)
-        torch.testing.assert_close(archived(inputs), source.alg.actor_critic.act_inference(inputs))
-    if key == "g12_v3":
-        assert source_cfg.rewards.scales.wheel_vel_penalty == -.01
-        assert restored.rewards.scales.wheel_vel_penalty == -.03
-        assert restored.rewards.wheel_stop_penalty_all_speeds is True
-        assert restored.rewards.scales.hip_action_smoothness == -.01
-        expected_platform = dict(source_cfg.rewards.platform_scales, smoothness=-.015, action_rate=-.015,
-                                 collision_trunk=-2., collision_hip=-2., collision_thigh=-1.5, collision_calf=-1.5)
-        del expected_platform["collision"]
-        assert restored.rewards.platform_scales == expected_platform
-    if key == "g12_v4":
-        assert source_cfg.env.observation_config["height_command"]["default_m"] == .52
+    if key == "g12_v10":
         assert restored.rewards.base_height_target == restored.rewards.platform_base_height_target == .53
         assert restored.commands.ranges.range_height == [.53, .53]
         assert env.observation_config["height_command"] == {"range_m": [.40, .62], "default_m": .53}
@@ -239,88 +182,26 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             change.setitem(env.observation_config["height_command"], "range_m", [.40, .65])
             with pytest.raises(ValueError, match="Initialization observation schema"):
                 cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    if key == "g12_v5":
-        assert "smoothness" not in source_cfg.rewards.platform_scales
-        assert restored.rewards.platform_scales == dict(source_cfg.rewards.platform_scales, smoothness=-.01)
-        assert restored.rewards.scales.hip_action_smoothness == -.01
-        assert getattr(source_cfg.rewards.scales, "hip_action_smoothness", 0.) == 0.
-        assert config_dict(cpu_task_registry, restored.terrain) == config_dict(cpu_task_registry, source_cfg.terrain)
-    if key == "g12_v6":
-        assert not hasattr(source_cfg.rewards.scales, "thigh_calf_action_smoothness")
-        assert source_cfg.rewards.scales.wheel_vel_penalty == -.01
-        assert restored.rewards.scales.wheel_vel_penalty == -.02
-        assert restored.rewards.scales.thigh_calf_action_smoothness == -.006
-        assert restored.rewards.scales.hip_action_smoothness == -.01
-        assert restored.rewards.platform_scales == dict(source_cfg.rewards.platform_scales, collision=-1.5)
-    if key == "g12_v7":
-        assert not getattr(source_cfg.commands, "maneuver_reserved_only", False)
-        assert restored.commands.maneuver_reserved_only is True
-        assert not hasattr(restored.rewards.scales, "maneuver_tilt_high_freq")
-    if key in ("g12_v1", "g12_v2"):
-        base = "v9" if key == "g12_v1" else "v12"
-        baseline = clone_config(actual_config_module.NezhaMoECTSCfg())
-        get_experiment("g12_" + base).configure_environment(baseline)
-        assert train_cfg.runner.experiment_revision == f"{base}_dog27_base_height_0p53"
-        assert restored.rewards.base_height_target == restored.rewards.platform_base_height_target == .53
-        assert restored.rewards.scales.base_height == restored.rewards.platform_scales["base_height"] == -10.
-        baseline.rewards.scales.base_height = -10.
-        for section in ("terrain", "commands", "rewards"):
-            assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
-                cpu_task_registry, getattr(baseline, section))
-    if key == PLATFORM_V1_EXPERIMENT:
-        if source_key == "g12_v3":
-            assert source_cfg.rewards.scales.lin_vel_z == -.5
-            assert source_cfg.rewards.wheel_stop_penalty_all_speeds is True
-        elif source_key == "g12_v1":
-            assert source_cfg.rewards.scales.lin_vel_z == -.8
-            assert source_cfg.rewards.scales.maneuver_step == .04
-            assert source_cfg.rewards.scales.wheel_vel_penalty == -.02
-            assert source_cfg.rewards.maneuver_contact_loss_scale == .25
-    if key == "g12_v8":
-        assert restored.rewards.scales.lin_vel_z == -.5
-        assert restored.rewards.scales.action_rate == restored.rewards.scales.smoothness == -.01
-        assert restored.rewards.wheel_stop_penalty_all_speeds is False
-        assert restored.rewards.maneuver_contact_loss_scale == .20
-        assert restored.rewards.scales.wheel_vel_penalty == -.03
-        maneuver = restored.rewards.maneuver_scales
-        assert maneuver["action_rate"] == maneuver["smoothness"] == -.015
-        assert maneuver["wheel_vel_penalty"] == -.03
-        assert maneuver["maneuver_step"] == .15
-        assert maneuver["maneuver_orientation"] == -.20
-        assert maneuver["maneuver_ang_vel_xy"] == -.08
-        assert restored.commands.turn_in_place_ratio == restored.commands.lateral_ratio == .10
-        for field, threshold in MANEUVER_THRESHOLDS.items():
-            assert getattr(restored.commands, field) == threshold
-        assert restored.rewards.platform_scales == dict(
-            source_cfg.rewards.platform_scales, action_rate=-.01, smoothness=-.01,
-            collision_trunk=-1.8, collision_hip=-1.8)
     for section in ("terrain", "commands", "rewards"):
         assert config_dict(cpu_task_registry, getattr(restored, section)) == config_dict(
             cpu_task_registry, getattr(env_cfg, section))
 
     target, _ = cpu_task_registry.make_alg_runner(env, group.TASK_NAME, args=args, log_root=None)
-    three_values = ("g12_v7", "g12_v8")
-    dual_values = ("g12_v1", "g12_v2", "g12_v9", "g12_v10", "g12_v11", "g12_v12", "g12_v13")
-    expected_counts = {"g7_v2": 1, **dict.fromkeys(three_values, 3)}
-    assert target.policy_config["critic_task_count"] == expected_counts.get(key, 2)
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v12", "g12_v13"):
+    assert target.policy_config["critic_task_count"] == (2 if key in MIXED_COURSE_EXPERIMENT_KEYS else 1)
+    if key in ("g12_v9", "g12_v12", "g12_v13"):
         assert "critic_source_indices" not in target.initialization
         assert target.alg.critic_task_names == ("ordinary", "high_platform")
         assert restored.rewards.scales.track_linear_velocity == restored.rewards.scales.track_angular_velocity == 2.
         assert restored.rewards.scales.leg_motion_penalty == -.005
-    if key in ("g12_v2", "g12_v12", "g12_v13"):
+    if key in ("g12_v12", "g12_v13"):
         assert restored.rewards.scales.commanded_uphill_progress == 3.
         assert restored.rewards.scales.supported_stair_progress == .25
         assert restored.rewards.scales.stair_stall == -.25
-    if key in (*dual_values, *three_values):
+    if key in MIXED_COURSE_EXPERIMENT_KEYS:
         assert target.log_task_value_diagnostics
         # All shared parameters, including the expert gate, start at the same values.
         weights = target.alg.actor_critic.state_dict()
-        n_source = source.policy_config["critic_task_count"]
         for name, tensor in source.alg.actor_critic.state_dict().items():
-            if (key in three_values and n_source == 2
-                    and name.startswith("critic.moe.experts.experts.")):
-                tensor = tensor.unflatten(0, (-1, n_source))[:, [0, 1, 0]].flatten(0, 1)
             if key == "g12_v13" and name in (
                 "teacher_encoder.0.network.0.weight", "critic.moe.experts.backbone.network.0.weight",
                 "critic.moe.gating_network.0.network.0.weight",
@@ -340,7 +221,7 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
             torch.testing.assert_close(new.evaluate(probe, frame, teacher, platform),
                                        old.evaluate(probe, frame[:, :296], teacher, platform))
     target.learn(1)
-    if key in dual_values:
+    if key in MIXED_COURSE_EXPERIMENT_KEYS:
         assert target.alg.storage.platform_mask is not None
         assert target.alg.storage.task_ids is None
     assert target.current_learning_iteration == source.current_learning_iteration + 1
@@ -348,32 +229,15 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     saved = tmp_path / "platform.pt"
     target.save(saved)
     train_cfg.runner.resume_path = str(saved)
-    if key == "g12_v8":
-        # Local defaults may differ from the thresholds selected for this run.
-        env_cfg.commands.maneuver_turn_max_speed = .15
-        env_cfg.commands.maneuver_turn_min_yaw = .25
-        env_cfg.commands.maneuver_lateral_min_speed = .20
-        env_cfg.rewards.scales.wheel_vel_penalty = -.02
-        env_cfg.rewards.maneuver_contact_loss_scale = .25
-        env_cfg.rewards.scales.action_rate = env_cfg.rewards.scales.smoothness = -.015
-        env_cfg.rewards.platform_scales.update(action_rate=-.015, smoothness=-.015)
-        env_cfg.rewards.maneuver_scales.update(action_rate=-.01, smoothness=-.01)
-    if key in ("g12_v1", "g12_v2"):
-        del env_cfg.rewards.scales.base_height
-        env_cfg.rewards.base_height_target = .54
-    if key == "g12_v7":
-        env_cfg.commands.maneuver_reserved_only = False
-    if key in ("g12_v7", "g12_v8"):
-        env_cfg.rewards.maneuver_scales["maneuver_step"] += .01
-    if key in ("g12_v1", "g12_v9"):
+    if key == "g12_v9":
         env_cfg.rewards.scales.track_linear_velocity = env_cfg.rewards.scales.track_angular_velocity = 1.
         env_cfg.rewards.scales.leg_motion_penalty = -.01
     if key == "g12_v10":
         env_cfg.rewards.scales.wheel_contact_loss = -.2
         env_cfg.rewards.platform_scales["smoothness"] = -.01
-    if key in ("g12_v2", "g12_v12", "g12_v13"):
+    if key in ("g12_v12", "g12_v13"):
         del env_cfg.rewards.scales.supported_stair_progress
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v11", "g12_v12", "g12_v13"):
+    if key in ("g12_v9", "g12_v11", "g12_v12", "g12_v13"):
         env_cfg.rewards.platform_scales["action_rate"] = -.011
         del env_cfg.rewards.platform_scales["smoothness"]
         env_cfg.rewards.dog27.clear()
@@ -382,13 +246,13 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
     cpu_task_registry.register(group.TASK_NAME, CpuPlatformEnv, env_cfg, train_cfg)
     args = restore_args("resume", saved)
     resumed_env, _ = cpu_task_registry.make_env(group.TASK_NAME, args=args)
-    if key in (*dual_values, *three_values):
+    if key in MIXED_COURSE_EXPERIMENT_KEYS:
         assert config_dict(cpu_task_registry, resumed_env.cfg.commands) == config_dict(
             cpu_task_registry, restored.commands)
         assert config_dict(cpu_task_registry, resumed_env.cfg.rewards) == config_dict(
             cpu_task_registry, restored.rewards)
     resumed, _ = cpu_task_registry.make_alg_runner(resumed_env, group.TASK_NAME, args=args, log_root=None)
-    if key in ("g12_v1", "g12_v2", "g12_v9", "g12_v12", "g12_v13"):
+    if key in ("g12_v9", "g12_v12", "g12_v13"):
         assert resumed.alg.critic_task_names == target.alg.critic_task_names
         assert resumed.initialization == target.initialization
     assert resumed.current_learning_iteration == target.current_learning_iteration
@@ -403,61 +267,6 @@ def test_compatible_warm_start_retains_target_terrain_commands_rewards_and_polic
         assert json.loads(exported.get_observation_config_json())["height_command"] == {
             "range_m": [.40, .62], "default_m": .53,
         }
-
-
-@pytest.mark.parametrize("old_revision", [
-    None, "task_heads", "m20_posture", "m20_posture_run_still_0p1", "v5_stop_smoothing_0p15", "v5_stop_all_speeds_0p04",
-    "v5_stop_platform_body_collision",
-])
-def test_g12_v3_checkpoint_uses_current_reward_revision(old_revision):
-    runner = {"experiment_key": "g12_v3"}
-    if old_revision is not None:
-        runner["experiment_revision"] = old_revision
-    checkpoint = {"train_config": {"runner": runner}}
-    with pytest.raises(ValueError):
-        validate_experiment_revision("g12_v3", checkpoint)
-    if old_revision not in (None, "task_heads"):
-        validate_experiment_revision("g12_v3", checkpoint, allow_archived=True)
-    else:
-        with pytest.raises(ValueError):
-            validate_experiment_revision("g12_v3", checkpoint, allow_archived=True)
-    runner["experiment_revision"] = get_experiment("g12_v3").RUNNER["experiment_revision"]
-    assert runner["experiment_revision"] == "v5_platform_collision_smoothing_0p015"
-    validate_experiment_revision("g12_v3", checkpoint)
-    with pytest.raises(ValueError):
-        validate_experiment_revision(PLATFORM_V1_EXPERIMENT, checkpoint)
-
-
-def test_replay_restores_g12_v1_before_maneuver_rewards_and_sampling(actual_config_module, cpu_task_registry):
-    previous = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment("g12_v3").configure_environment(previous)
-    previous.rewards.scales.lin_vel_z = -.8
-    previous.rewards.platform_scales.update(collision_trunk=-1.8, collision_hip=-1.8)
-    saved = config_dict(cpu_task_registry, previous)
-
-    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    get_experiment(PLATFORM_V1_EXPERIMENT).configure_environment(cfg)
-    cpu_task_registry.restore_environment_config(cfg, saved)
-    assert config_dict(cpu_task_registry, cfg.commands) == saved["commands"]
-    assert config_dict(cpu_task_registry, cfg.rewards) == saved["rewards"]
-
-
-def test_restore_preserves_pre_alignment_g12_v1_rewards_and_commands(actual_config_module, cpu_task_registry):
-    cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    configure_wf_platform(cfg)
-    previous = dict(platform_reward_scales(), tracking_ang_vel=1.5, orientation=-.5, base_height=-10.)
-    saved_rewards = {"platform_scales": previous, "platform_base_height_target": .52}
-    commands = config_dict(cpu_task_registry, cfg.commands)
-    commands["wf_settings"]["terrain_max_command_ranges"]["high_platform"]["lin_vel_x"] = [.4, .9]
-    saved = {"rewards": saved_rewards, "commands": commands}
-    cpu_task_registry.restore_environment_config(cfg, saved)
-    assert cfg.rewards.platform_scales == previous
-    assert cfg.rewards.platform_base_height_target == .52
-    assert getattr(cfg.rewards, "platform_reward_profile", None) != "dreamwaq_highplatform"
-    assert getattr(cfg.rewards, "platform_heading_target", None) is None
-    platform = cfg.commands.wf_settings["terrain_max_command_ranges"]["high_platform"]
-    assert platform["lin_vel_x"] == [.4, .9]
-    assert "resampling_time" not in platform
 
 
 def test_intermediate_highplatform_pitch_rate_snapshot_restores_until_v1_warm_start(actual_config_module, cpu_task_registry):

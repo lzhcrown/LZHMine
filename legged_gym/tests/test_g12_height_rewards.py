@@ -1,17 +1,20 @@
-"""Verify the G12 v1/v9 and v2/v12 clearance ablations on CPU."""
+"""Verify the optional Dog27 clearance cost on CPU."""
+
+from copy import deepcopy
 
 import pytest
 import torch
 
 from test_g12_v11_dog27 import (
-    actual_config_module, counterpart, env, make_dog27_course, mixed, robot, tick,
+    actual_config_module, env, make_dog27_course, mixed, robot, tick,
 )
 
 
-@pytest.mark.parametrize("mixed,parent", [("g12_v1", "g12_v9"), ("g12_v2", "g12_v12")], indirect=["mixed"])
+@pytest.mark.parametrize("mixed", ["g12_v9", "g12_v12"], indirect=True)
 @pytest.mark.parametrize("error", [0., .10, -.10])
-def test_platform_clearance_cost_once_on_ground_stairs_and_platform(mixed, actual_config_module, parent, error):
-    baseline = make_dog27_course(counterpart(mixed, actual_config_module, parent))
+def test_platform_clearance_cost_once_on_ground_stairs_and_platform(mixed, error):
+    baseline = make_dog27_course(deepcopy(mixed))
+    mixed.cfg.rewards.scales.base_height = mixed.cfg.rewards.platform_scales["base_height"]
     current = make_dog27_course(mixed)
     for e in (baseline, current):
         # Vary terrain height across the scan and between tiles. Leave the

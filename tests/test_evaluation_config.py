@@ -32,14 +32,11 @@ def test_upload_and_training_run_paths_are_selected_without_crossing_groups():
             resolve_checkpoint(args, EXPERIMENT_KEYS[0])
 
 
-@pytest.mark.parametrize(('group', 'iteration'), [
-    ('g12_v1', 20000),
-    ('g12_v2', 23000), ('g12_v3', 20000), ('g12_v6', 23000), ('g12_v7', 20000), ('g12_v8', 20000),
-    ('g12_v9', 20000), ('g12_v10', 20000), ('g12_v11', 20000), ('g12_v12', 20000),
-    ('g12_v13', 20000),
-    *((key, 20000) for key in G12_V13_ABLATION_KEYS),
+@pytest.mark.parametrize('group', [
+    'g12_v9', 'g12_v10', 'g12_v11', 'g12_v12', 'g12_v13', 'g12_v14', *G12_V13_ABLATION_KEYS,
 ])
-def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group, iteration):
+def test_g12_w1w2_preview_finds_the_uploaded_checkpoint(tmp_path, group):
+    iteration = 20000
     path = tmp_path / group / f'model_{iteration}.pt'
     path.parent.mkdir()
     path.touch()
@@ -73,51 +70,6 @@ def test_v9_inference_recovers_legbot_critic_without_changing_dog27_policy(revis
     checkpoint['train_config']['runner']['experiment_revision'] = v11.REVISION
     with pytest.raises(ValueError, match='earlier revision'):
         inference_experiment_config(v9.KEY, checkpoint)
-
-
-@pytest.mark.parametrize(('revision', 'value_heads'), [
-    ('w1w2_platform', 2), ('v5_thigh_calf_smoothness_wheel_0p02', 2),
-    ('v6_turn_orientation_maneuver_ang_vel_xy', 2), ('v1_genesis_maneuver_gait', 2),
-    ('v8_genesis_maneuver', 3), ('v8_genesis_nezha', 3), ('v8_genesis_nezha_raw', 3),
-    ('v8_genesis_nezha_raw_reserved', 3),
-])
-def test_evaluation_accepts_the_previous_g12_v2_revision_only_for_its_own_group(revision, value_heads):
-    runner = {'experiment_key': 'g12_v2', 'experiment_revision': revision}
-    checkpoint = {'train_config': {'runner': runner}}
-    with pytest.raises(ValueError, match='earlier revision'):
-        validate_experiment_revision('g12_v2', checkpoint)
-    validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
-    group = get_experiment('g12_v2')
-    task, archived_policy = inference_experiment_config('g12_v2', checkpoint)
-    assert task == group.TASK_NAME
-    assert archived_policy == dict(group.POLICY, critic_task_count=value_heads)
-    assert group.POLICY['critic_task_count'] == 2
-    for other_group in ('g12_v1', 'g12_v3', 'g12_v6', 'g12_v8', 'g12_v12'):
-        with pytest.raises(ValueError):
-            validate_experiment_revision(other_group, checkpoint, allow_archived=True)
-    runner['experiment_revision'] = 'unknown'
-    with pytest.raises(ValueError):
-        validate_experiment_revision('g12_v2', checkpoint, allow_archived=True)
-
-
-def test_v7_evaluation_uses_the_critic_layout_from_the_saved_revision():
-    group = get_experiment('g12_v7')
-    runner = {'experiment_key': group.KEY, 'experiment_revision': 'v6_maneuver_tilt_high_freq'}
-    checkpoint = {'train_config': {'runner': runner}}
-    task, archived = inference_experiment_config(group.KEY, checkpoint)
-    assert task == group.TASK_NAME
-    assert archived == dict(group.POLICY, critic_task_count=2)
-    assert group.POLICY['critic_task_count'] == 3
-    with pytest.raises(ValueError, match='earlier revision'):
-        validate_experiment_revision(group.KEY, checkpoint)
-    with pytest.raises(ValueError, match='checkpoint from'):
-        inference_experiment_config('g12_v8', checkpoint)
-    runner['experiment_revision'] = 'v8_reserved_maneuvers'
-    validate_experiment_revision(group.KEY, checkpoint)
-    assert inference_experiment_config(group.KEY, checkpoint) == (group.TASK_NAME, group.POLICY)
-    runner['experiment_revision'] = 'three_task_maneuver_thresholds_0p10'
-    with pytest.raises(ValueError, match='earlier revision'):
-        inference_experiment_config(group.KEY, checkpoint)
 
 
 def test_evaluation_overrides_do_not_mutate_training_snapshot():
@@ -198,12 +150,12 @@ def test_joint_angle_csv_cannot_replace_the_final_summary(tmp_path, monkeypatch)
     monkeypatch.setattr(entry, 'resolve_checkpoint', lambda *args: Path('model_20000.pt'))
     output = tmp_path / 'capture'
     with pytest.raises(ValueError, match='joint angle CSV path'):
-        entry.main(['--group', 'g12_v1', '--output-dir', str(output),
+        entry.main(['--group', 'g12_v13', '--output-dir', str(output),
                     '--joint-angles-csv', str(output / 'summary.csv')])
     assert not output.exists()
 
 
-@pytest.mark.parametrize('group', ['g7_v2', 'g12_v1'])
+@pytest.mark.parametrize('group', ['g7_v2', 'g12_v13'])
 def test_stair_and_platform_preview_selection(group):
     terrains = ['stairs_convex_35cm'] + [f'platform_{cm}cm' for cm in range(45, 111, 5)]
     args = parse_args(['--group', group, '--terrain-types', ','.join(terrains),
@@ -228,7 +180,7 @@ def test_only_explicit_all_selects_all_locomotion_groups():
     batch = selected_groups(parse_args(['--group', 'all']).group)
     assert set(batch) == set(EXPERIMENT_KEYS) - set(RECOVERY_EXPERIMENT_KEYS)
     assert len(batch) == len(set(batch))
-    assert {'g7_v1', 'g7_v2', 'g12_v12', 'g12_v12_single', 'g12_v12_random_dual'} <= set(batch)
+    assert {'g7_v1', 'g7_v2', 'g12_v12', 'g12_v13', 'g12_v14', *G12_V13_ABLATION_KEYS} <= set(batch)
 
 
 @pytest.mark.parametrize('group', ['g12_v13', *G12_V13_ABLATION_KEYS])

@@ -41,17 +41,10 @@ from rsl_rl.utils.cts_initialization import WARM_START_TARGET_KEYS, validate_ini
 
 from legged_gym import LEGGED_GYM_ROOT_DIR
 from legged_gym.terrains.wf import PLATFORM_TYPES
-from experiments.g12_v2 import training as genesis_training
-from experiments.registry import (COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT,
-                                  RECOVERY_EXPERIMENT_KEYS, G12_W1W2_REVISIONS, G12_V12_ABLATION_KEYS,
-                                  G12_V13_ABLATION_KEYS, G13_V1_EXPERIMENT,
-                                  MIXED_COURSE_EXPERIMENT_KEYS, PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT,
-                                  PLATFORM_V4_EXPERIMENT,
-                                  PLATFORM_V4_SINGLE_VALUE_EXPERIMENT, PLATFORM_V6_EXPERIMENT,
-                                  PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
-                                  PLATFORM_V10_EXPERIMENT, PLATFORM_V11_EXPERIMENT, PLATFORM_V12_EXPERIMENT,
-                                  PLATFORM_V13_EXPERIMENT, PLATFORM_V14_EXPERIMENT, clone_config,
-                                  validate_experiment_revision)
+from experiments.registry import (
+    COURSE_EXPERIMENT_KEYS, G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, G13_V1_EXPERIMENT,
+    MIXED_COURSE_EXPERIMENT_KEYS, RECOVERY_EXPERIMENT_KEYS, clone_config, validate_experiment_revision,
+)
 from .helpers import (
     get_args, update_cfg_from_args, class_to_dict, update_class_from_dict,
     get_load_path, set_seed, parse_sim_params,
@@ -256,14 +249,12 @@ class TaskRegistry:
             )
         resume_path = self._resume_path(train_cfg)
         source_path = init_path or resume_path
-        saved_runner = None
         if source_path is not None:
             checkpoint = load_cts_checkpoint(source_path)
             if init_path:
                 validate_initialization_source(checkpoint, class_to_dict(train_cfg.policy))
             else:
                 self._validate_experiment_checkpoint(train_cfg, checkpoint)
-                saved_runner = checkpoint.get("train_config", {}).get("runner", {})
             experiment_key = getattr(train_cfg.runner, "experiment_key", None)
             saved_environment = checkpoint.get("environment_config", {})
             # Native training tasks own their terrain, commands and observation schema.
@@ -271,7 +262,7 @@ class TaskRegistry:
                 experiment_key in (G7_V1_EXPERIMENT, G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS,
                                    *MIXED_COURSE_EXPERIMENT_KEYS)
                 or checkpoint.get("train_config", {}).get("runner", {}).get("experiment_key") in (
-                    G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *G12_W1W2_REVISIONS)
+                    G7_V2_EXPERIMENT, *RECOVERY_EXPERIMENT_KEYS, *MIXED_COURSE_EXPERIMENT_KEYS)
                 or saved_environment.get("terrain", {}).get("generator_profile") in (
                     "dreamwaq_highplatform", "w1w2_stair_course", "w1w2_with_platforms")
             )
@@ -285,8 +276,6 @@ class TaskRegistry:
                 args.cts_init_from = init_path
             else:
                 args.cts_resume_path = resume_path
-        if genesis_training.enabled(args, train_cfg.runner, saved_runner) and not resume_path:
-            genesis_training.configure_domain_randomization(env_cfg)
         env_cfg, _ = update_cfg_from_args(env_cfg, None, args)
         set_seed(env_cfg.seed)
         sim_params = parse_sim_params(args, {"sim": class_to_dict(env_cfg.sim)})
@@ -311,7 +300,6 @@ class TaskRegistry:
             raise ValueError("This branch trains Nezha with MoECTSOnPolicyRunner")
         init_path = self._initialization_path(train_cfg, args)
         resume_path = getattr(args, "cts_resume_path", None) or self._resume_path(train_cfg, log_root)
-        saved_runner = None
         if resume_path is not None:
             checkpoint = load_cts_checkpoint(resume_path)
             self._validate_experiment_checkpoint(train_cfg, checkpoint)
@@ -333,7 +321,6 @@ class TaskRegistry:
                 for key in ("wandb_tags", "wandb_notes"):
                     if key in saved_runner:
                         setattr(train_cfg.runner, key, copy.deepcopy(saved_runner[key]))
-        use_genesis = genesis_training.enabled(args, train_cfg.runner, saved_runner)
         if init_path is not None:
             checkpoint = load_cts_checkpoint(init_path)
             validate_initialization_source(checkpoint, class_to_dict(train_cfg.policy))
@@ -342,17 +329,12 @@ class TaskRegistry:
             for key, value in checkpoint["policy_config"].items():
                 if key not in DIMENSION_KEYS and key not in WARM_START_TARGET_KEYS:
                     setattr(train_cfg.policy, key, copy.deepcopy(value))
-            # Switching either way between the v2 training profiles transfers
-            # learned weights, but the new run owns its optimizer settings.
-            source_genesis = checkpoint["train_config"]["runner"].get("genesis_training", False)
-            if not use_genesis and not source_genesis:
+            # Historical Genesis checkpoints used a different PPO profile.
+            if not checkpoint["train_config"]["runner"].get("genesis_training", False):
                 temporal_coef = getattr(train_cfg.algorithm, "temporal_loss_coef", 0.0)
                 update_class_from_dict(train_cfg.algorithm, checkpoint["train_config"]["algorithm"])
                 train_cfg.algorithm.temporal_loss_coef = temporal_coef
             train_cfg.runner.num_steps_per_env = checkpoint["train_config"]["runner"]["num_steps_per_env"]
-        if use_genesis:
-            genesis_training.configure_learner(train_cfg, resuming=resume_path is not None,
-                                               warm_start=init_path is not None)
         if log_root == "default":
             log_root = os.path.join(LEGGED_GYM_ROOT_DIR, "logs", train_cfg.runner.experiment_name)
         log_dir = None if log_root is None else os.path.join(
@@ -364,10 +346,7 @@ class TaskRegistry:
             env, class_to_dict(train_cfg), log_dir, device=args.rl_device,
             map_encoder_checkpoint=getattr(args, "map_encoder_checkpoint", None), resume_path=resume_path,
             log_task_value_diagnostics=getattr(train_cfg.runner, "experiment_key", None) in (
-                PLATFORM_V1_EXPERIMENT, PLATFORM_V2_EXPERIMENT, PLATFORM_V4_EXPERIMENT, PLATFORM_V4_SINGLE_VALUE_EXPERIMENT,
-                PLATFORM_V6_EXPERIMENT, PLATFORM_V7_EXPERIMENT, PLATFORM_V8_EXPERIMENT, PLATFORM_V9_EXPERIMENT,
-                PLATFORM_V10_EXPERIMENT, PLATFORM_V11_EXPERIMENT, PLATFORM_V12_EXPERIMENT, PLATFORM_V13_EXPERIMENT,
-                PLATFORM_V14_EXPERIMENT, G13_V1_EXPERIMENT, *G12_V12_ABLATION_KEYS, *G12_V13_ABLATION_KEYS),
+                *MIXED_COURSE_EXPERIMENT_KEYS, G13_V1_EXPERIMENT),
         )
         if init_path is not None:
             print("Initializing CTS policy with fresh optimizers from: " + init_path)

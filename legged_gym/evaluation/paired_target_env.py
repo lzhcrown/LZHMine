@@ -2,10 +2,10 @@
 
 import math
 
-from .patch_env import PatchEvaluationEnv
+from .w1w2_env import W1W2PatchEvaluationEnv
 
 
-class PairedTargetEnv(PatchEvaluationEnv):
+class PairedTargetEnv(W1W2PatchEvaluationEnv):
     """Keep the Actor's action and observation history intact during a target pulse."""
 
     def __init__(self, *args, **kwargs):

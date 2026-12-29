@@ -251,7 +251,7 @@ def test_runtime_rejects_the_earlier_export_with_student_id(tmp_path, attention)
 
     schema = add_skill_id(default_observation_config())
     legacy = ActorCriticMoECTS(
-        **get_experiment("g12_v1").POLICY, num_actor_obs=232, num_one_step_obs=58,
+        **get_experiment("g12_v12").POLICY, num_actor_obs=232, num_one_step_obs=58,
         num_critic_obs=296, history_length=4, num_actions=16, observation_config=schema,
         observation_dims=[term["dim"] for term in schema["proprioceptive_terms"]],
         teacher_map_attention=(attention is True), actor_hidden_dims=[24], critic_hidden_dims=[24],

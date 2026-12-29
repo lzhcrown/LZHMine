@@ -1,6 +1,6 @@
 """G12 v4 with revised stability, action smoothing and contact costs."""
 
-from experiments.g12_v4.config import POLICY, RUNNER as V4_RUNNER, configure_environment as configure_v4
+from experiments.g12_base import POLICY, configure_environment as configure_base
 from experiments.registry import PLATFORM_V10_EXPERIMENT
 
 
@@ -9,7 +9,6 @@ TASK_NAME = "nezha_cts_" + KEY
 EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
 REVISION = "v4_stability_contact"
 RUNNER = {
-    **V4_RUNNER,
     "experiment_key": KEY,
     "experiment_revision": REVISION,
     "experiment_name": "nezha_moe_cts/" + KEY,
@@ -22,7 +21,7 @@ RUNNER = {
 
 
 def configure_environment(cfg):
-    configure_v4(cfg)
+    configure_base(cfg)
     ordinary = cfg.rewards.scales
     ordinary.orientation = -1.5
     ordinary.action_rate = -0.02

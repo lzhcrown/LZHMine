@@ -21,7 +21,7 @@ from test_student_terrain_encoder import geometry_policy
 
 def archived_labelled_runner(actual_config_module, attention):
     cfg = clone_config(actual_config_module.NezhaMoECTSCfg())
-    base = get_experiment("g12_v1")
+    base = get_experiment("g12_v12")
     configure_wf_platform(cfg)
     cfg.terrain.ordinary_max_level = 9
     schema = add_skill_id(default_observation_config())
@@ -107,7 +107,7 @@ def test_labelled_to_geometry_student_round_trip(tmp_path, actual_config_module,
     assert torch.equal(restored.act_inference(history, scan), target.alg.actor_critic.act_inference(history, scan))
     assert torch.equal(restored.teacher_encoder(privileged), target.alg.actor_critic.teacher_encoder(privileged))
     with pytest.raises(ValueError, match="discard trained teacher map attention"):
-        validate_initialization_source(checkpoint, get_experiment("g12_v1").POLICY)
+        validate_initialization_source(checkpoint, get_experiment("g12_v12").POLICY)
     del checkpoint["policy_config"]["teacher_map_attention"]
     with pytest.raises(ValueError, match="teacher_map_attention disagrees"):
         validate_cts_checkpoint(checkpoint)

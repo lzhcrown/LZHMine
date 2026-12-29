@@ -133,9 +133,8 @@ def _configure_traversal_play(env_cfg, args):
 
 
 def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
-         expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None, archived_group=None):
+         expected_actor_type=None, expected_actor_expert_num=None, expected_policy=None):
     from experiments.common import inference_experiment_config
-    from experiments.registry import validate_archived_checkpoint
 
     if args.play_num_envs < 1 or (args.play_steps is not None and args.play_steps < 1):
         raise ValueError("play_num_envs and play_steps must be positive")
@@ -160,14 +159,10 @@ def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
         filename = "best_policy.pt" if args.checkpoint == "best_policy" else "model_{}.pt".format(args.checkpoint)
         path = os.path.join(os.path.dirname(path), filename)
     checkpoint = load_cts_checkpoint(path, map_location="cpu")
-    if archived_group is None:
-        env_task_name, expected_policy = inference_experiment_config(
-            train_cfg.runner.experiment_key, checkpoint, expected_policy)
-        if env_task_name != task_name:
-            env_cfg, _ = task_registry.get_cfgs(env_task_name)
-    else:
-        validate_archived_checkpoint(archived_group, checkpoint)
-        expected_policy = checkpoint["policy_config"]
+    env_task_name, expected_policy = inference_experiment_config(
+        train_cfg.runner.experiment_key, checkpoint, expected_policy)
+    if env_task_name != task_name:
+        env_cfg, _ = task_registry.get_cfgs(env_task_name)
     validate_checkpoint_policy(checkpoint, expected_policy, inference=True)
     validate_checkpoint_actor(checkpoint, expected_actor_type, expected_actor_expert_num)
     if checkpoint.get("environment_config"):
@@ -225,7 +220,7 @@ def play(args, task_name=DEFAULT_TASK_NAME, export_path=None,
     terrains = env.terrain_names() if joint_csv else ()
     with torch.inference_mode(), open_platform_trace(args.platform_trace, env, command,
                                                     args.platform_shape, height) as trace, \
-            open_joint_angles(joint_csv, env, archived_group or train_cfg.runner.experiment_key, terrains,
+            open_joint_angles(joint_csv, env, train_cfg.runner.experiment_key, terrains,
                               student_experts=policy.expert_num, actor_experts=policy.actor_expert_num) as joint_angles:
         env.joint_angles = joint_angles
         if joint_angles is not None:

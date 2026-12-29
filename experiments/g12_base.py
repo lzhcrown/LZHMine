@@ -1,26 +1,13 @@
-"""Train at 0.53 m clearance with a platform run_still weight of -0.07."""
+"""Shared dual-value G12 course with a fixed 0.53 m height command."""
 
 from copy import copy
 
 from experiments.g7_v1.config import configure_environment as configure_ordinary
 from experiments.g7_v2.config import configure_platform_task
 from experiments.moe_policy import POLICY as MOE_POLICY
-from experiments.registry import PLATFORM_V4_EXPERIMENT
 
 
-KEY = PLATFORM_V4_EXPERIMENT
 POLICY = dict(MOE_POLICY, critic_task_count=2)
-TASK_NAME = "nezha_cts_" + KEY
-EXPORT_PATH = "deploy/deploy_mujoco/nezha/policy/" + KEY + ".pt"
-RUNNER = {
-    "experiment_key": KEY,
-    "experiment_revision": "m20_posture_height_0p53_run_still_0p07",
-    "experiment_name": "nezha_moe_cts/" + KEY,
-    "run_name": KEY,
-    "wandb_group": KEY,
-    "wandb_tags": ["nezha", "cts", KEY, "w1w2", "m20_posture_height_0p53_run_still_0p07"],
-    "wandb_notes": "G12 mixed course with 0.53 m clearance on all terrains and a -0.07 platform run_still weight.",
-}
 
 
 def set_target_height(cfg, height_m):

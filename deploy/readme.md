@@ -7,7 +7,7 @@
 在 [nezha_moe_cts.yaml](deploy_mujoco/configs/nezha_moe_cts.yaml) 中修改 `policy_path`。策略统一放在 `deploy/deploy_mujoco/nezha/policy/`，YAML 中的相对路径以 `deploy/deploy_mujoco/` 为基准。
 
 ```yaml
-policy_path: "nezha/policy/g12_v1.pt"
+policy_path: "nezha/policy/g12_v12.pt"
 ```
 
 ```bash
@@ -38,7 +38,7 @@ policy_path: "nezha/policy/g12_v1.pt"
 
 ## 用 play 导出
 
-批量导出所有已有检查点的实验。在 Isaac Gym 中逐组回放一个控制步，生成 TorchScript 策略和同名 JSON 元数据。
+批量导出已注册且已有检查点的实验。在 Isaac Gym 中逐组回放一个控制步，生成 TorchScript 策略和同名 JSON 元数据。
 
 ```bash
 .venv/bin/python experiments/play_all.py
@@ -47,23 +47,21 @@ policy_path: "nezha/policy/g12_v1.pt"
 用单组入口指定检查点的示例：
 
 ```bash
-.venv/bin/python experiments/g12_v1/play.py \
-  --checkpoint_path logs/g12_v1/model_20000.pt --terrain plane \
+.venv/bin/python experiments/g12_v13/play.py \
+  --checkpoint_path logs/g12_v13/model_20000.pt --terrain plane \
   --headless --sim_device cpu --rl_device cpu --pipeline cpu \
   --num_threads 1 --play_num_envs 1 --play_steps 1
 ```
 
-批量命令会按 `g12_v4` 的检查点版本选择混合地形或旧版 WF 回放入口。要导出加入髋关节平滑奖励后微调的 `g12_v5`，可用 `experiments/g12_v5/play.py --checkpoint_path <本次训练的模型路径>` 指定模型。
-
 只重新导出指定策略时，可给批量命令传入组名。
 
 ```bash
-.venv/bin/python experiments/play_all.py --groups g7_v2 g12_v1
+.venv/bin/python experiments/play_all.py --groups g7_v2 g12_v13
 ```
 
 ## 策略输入与控制
 
-原 WF 的学生输入为 57 维 × 4 帧，共 228 维。G12 v4、v5 和 v12 还包含目标净高指令，学生输入为 58 维 × 4 帧，共 232 维。两者均输出 16 个动作。观测维数、尺度、裁剪、轮关节位置掩码和 term-major 历史顺序读取模型元数据。runtime 保留真实轮速。reset 清除旧历史，下一次传感器帧填满历史。
+原 WF 的学生输入为 57 维 × 4 帧，共 228 维。G12 v12 和 v13 还包含目标净高指令，学生输入为 58 维 × 4 帧，共 232 维。两者均输出 16 个动作。观测维数、尺度、裁剪、轮关节位置掩码和 term-major 历史顺序读取模型元数据。runtime 保留真实轮速。reset 清除旧历史，下一次传感器帧填满历史。
 
 MuJoCo 日志中的 `expert_i` 权重表示学生编码器的门控概率。Actor 权重可通过导出模型的 `get_actor_expert_probabilities` 查询，参数与策略推理相同。
 
